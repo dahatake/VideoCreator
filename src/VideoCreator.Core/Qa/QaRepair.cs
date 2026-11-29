@@ -313,7 +313,7 @@ public static class QaRepair
             for (int k = 0; k < ctx.Transcript.Words.Count; k++) WordIndex.TryAdd(ctx.Transcript.Words[k].Id, k);
             double acc = 0;
             foreach (var c in plan.Timeline) { acc += c.Length; Cuts.Add(acc); }
-            Checks = new CaptionChecks(ctx.Preset, plan.Canvas.Width, ctx.Transcript);
+            Checks = new CaptionChecks(ctx.Preset, plan.Canvas.Width, ctx.Transcript, plan.ProperNouns);
         }
 
         /// <summary>Output time of the caption's first and last recognised word.</summary>

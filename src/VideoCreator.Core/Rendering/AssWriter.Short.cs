@@ -102,7 +102,7 @@ public static partial class AssWriter
             int speaker = caption && p.Telop.SpeakerColors && t.Speaker is > 0 ? (t.Speaker.Value - 1) % Short.SpeakerFills.Length : -1;
             if (speaker >= 0) style = $"CapS{speaker + 1}";
             var (size, outline, scaleX) = ShortMetrics(style, p);
-            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language) : [t.Text];
+            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL));
             if (placement.Positioned && t.Type != TelopType.Caption) fit = placement.FontSize;   // a moved caption keeps its per-line size
             var fx = Fx(t, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY);

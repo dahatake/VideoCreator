@@ -84,7 +84,23 @@ main { padding: var(--s24); width: 100%; margin: 0 auto; outline: none; }
 .cols-auto { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .cols-cands { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 /* Steps 1-3 always sit side by side (never stacked); below ~780px wide main scrolls horizontally instead. */
-.cols-steps { grid-template-columns: minmax(220px, .9fr) minmax(260px, 1.15fr) minmax(280px, 1.2fr); align-items: start; }
+.cols-steps { grid-template-columns: var(--source-col, minmax(220px, .9fr)) var(--pattern-col, minmax(260px, 1.15fr)) var(--settings-col, minmax(280px, 1.2fr)); align-items: start; }
+.cols-steps:has(> [data-panel="source"].is-collapsed) { --source-col: 52px; }
+.cols-steps:has(> [data-panel="pattern"].is-collapsed) { --pattern-col: 52px; }
+.cols-steps:has(> [data-panel="settings"].is-collapsed) { --settings-col: 52px; }
+.step-col { min-width: 0; }
+.step-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--s8); width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.step-toggle > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.step-toggle:hover { color: var(--colorBrandForeground1, #0f6cbd); }
+.step-toggle:focus-visible { outline: 2px solid var(--colorStrokeFocus2, #000); outline-offset: 3px; border-radius: var(--borderRadiusMedium, 4px); }
+.step-toggle-icon { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--colorNeutralStroke1, #d1d1d1); border-radius: var(--borderRadiusMedium, 4px); font-size: 20px; line-height: 1; writing-mode: horizontal-tb; }
+.step-toggle-icon::before { content: "-"; }
+.step-toggle[aria-expanded="false"] .step-toggle-icon::before { content: "+"; }
+.step-col.is-collapsed { align-self: start; padding: var(--s8); }
+.step-col.is-collapsed > h2 { margin: 0; }
+.step-col.is-collapsed .step-toggle { writing-mode: vertical-rl; justify-content: flex-start; gap: var(--s12); }
+.step-col.is-collapsed .step-toggle-icon { order: -1; }
+.step-content[hidden] { display: none; }
 .col-body { align-content: start; }
 .col-foot { margin-top: var(--s12); padding-top: var(--s8); border-top: 1px solid var(--colorNeutralStroke2, #e0e0e0); display: grid; gap: var(--s8); }
 .col-foot fluent-message-bar { margin: var(--s8) 0 0; }
@@ -96,7 +112,10 @@ body.fit main { flex: 1; min-height: 0; display: flex; flex-direction: column; o
 body.fit .fit-top { flex: none; height: 100%; min-height: 440px; display: flex; flex-direction: column; }
 body.fit .cols-steps { flex: 1 0 260px; min-height: 0; align-items: stretch; }
 body.fit .step-col { display: flex; flex-direction: column; min-height: 0; }
+body.fit .step-content:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 body.fit .col-body { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--s8)); padding: var(--s4) var(--s8); }
+body.fit .fit-top.all-collapsed { height: auto; min-height: 0; }
+body.fit .fit-top.all-collapsed .cols-steps { flex: none; }
 @media (max-width: 900px) { .cols-2, .cols-review { grid-template-columns: 1fr; } }
 /* review: preview/settings | 自動チェック (sticky, own scroll) | telops */
 .cols-review.with-qa { grid-template-columns: 300px 360px minmax(0, 1fr); }
@@ -308,7 +327,7 @@ fieldset.proper-noun-row legend { padding: 0 var(--s4); }
 fieldset.proper-noun-row label { display: flex; flex-direction: column; gap: var(--s4); }
 fieldset.proper-noun-row input { min-width: 180px; }
 fieldset.proper-noun-row label:last-of-type { flex: 1; }
-/* "3. 生成する" groups follow the Windows Settings expander: the header shows the current value while collapsed */
+/* Editing settings groups show the current value while collapsed. */
 .setgroup { border-bottom: 1px solid var(--colorNeutralStroke2, #e0e0e0); padding-bottom: var(--s8); }
 .setgroup:last-child { border-bottom: 0; }
 .setgroup > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--s8); align-items: center; padding: var(--s4); border-radius: var(--borderRadiusMedium, 4px); }

@@ -13,10 +13,11 @@ public sealed class CaptionChecks
     readonly int canvasWidth;
     readonly Transcript tr;
     readonly Dictionary<string, int> wordIndex = [];
+    readonly IReadOnlyList<string>? keep;
 
-    public CaptionChecks(Preset preset, int canvasWidth, Transcript transcript)
+    public CaptionChecks(Preset preset, int canvasWidth, Transcript transcript, IReadOnlyList<string>? properNouns = null)
     {
-        p = preset; this.canvasWidth = canvasWidth; tr = transcript;
+        p = preset; this.canvasWidth = canvasWidth; tr = transcript; keep = properNouns;
         for (int i = 0; i < tr.Words.Count; i++) wordIndex.TryAdd(tr.Words[i].Id, i);
     }
 
@@ -29,14 +30,14 @@ public sealed class CaptionChecks
         ? $"毎秒 {Cps(t):F1} 字（{t.End - t.Start:F1} 秒に {JapaneseText.DisplayWidth(t.Text)} 字）" : null;
 
     /// <summary>S-02 for a caption: a wrapped line wider than the safe zone allows.</summary>
-    public string? Width(Telop t) => AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language).Any(l => JapaneseText.DisplayWidth(l) > LineChars)
+    public string? Width(Telop t) => AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language, keep).Any(l => JapaneseText.DisplayWidth(l) > LineChars)
         ? $"{JapaneseText.DisplayWidth(t.Text)} 字" : null;
 
     static string Bare(string s) => new(JapaneseText.NormalizeTelop(s).Where(c => !char.IsWhiteSpace(c)).ToArray());
 
     /// <summary>S-08: a line breaks a JIS X 4051 rule, or the caption starts with a particle/auxiliary left over from the previous caption.</summary>
     public string? Kinsoku(Telop t, IEnumerable<Telop> caps) =>
-        JapaneseText.KinsokuViolations(AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language)).FirstOrDefault() ?? (tr.Language == "ja-JP" ? DetachedHead(t, caps) : null);
+        JapaneseText.KinsokuViolations(AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language, keep)).FirstOrDefault() ?? (tr.Language == "ja-JP" ? DetachedHead(t, caps) : null);
 
     string? DetachedHead(Telop t, IEnumerable<Telop> caps)
     {

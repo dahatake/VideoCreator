@@ -58,7 +58,10 @@ public sealed class PipelineException(string code, string message, Exception? in
 
 public sealed class PipelineRunner(PipelineServices s)
 {
-    string CacheDir(SourceAsset a) => Path.Combine(s.DataDir, "cache", a.Sha256[..16]);
+    /// <summary>Analysis of the picture actually used: a meeting recording's participant-free copy gets its own folder inside the file's.</summary>
+    string CacheDir(SourceAsset a) => Path.Combine(BaseCacheDir(a), a.ViewFolder);
+    /// <summary>The registered file's folder: what depends only on its sound (the paid transcript, laughs) is shared by the original and the copy.</summary>
+    string BaseCacheDir(SourceAsset a) => Path.Combine(s.DataDir, "cache", a.Sha256[..16]);
 
     // JobOptions.ReuseAnalysis = false: every cached analysis is made again once in this run; the files rebuilt so far are reused within the run
     HashSet<string>? _redo;
@@ -81,6 +84,89 @@ public sealed class PipelineRunner(PipelineServices s)
         var tmp = file + ".tmp";
         await File.WriteAllTextAsync(tmp, json, ct);
         File.Move(tmp, file, true);
+    }
+
+    /// <summary>
+    /// A meeting recording (Teams / Zoom / Webex / Google Meet) as it is used: with participant removal on, the shared screen is found
+    /// (<see cref="MeetingLayout"/>) and cut out of the registered file into a working copy that keeps the timestamps and the audio stream
+    /// untouched (so sync, transcript and selected scenes are unchanged); otherwise the asset as registered. Returns the asset unchanged
+    /// when it already is in the wanted state.
+    /// </summary>
+    public async Task<SourceAsset> MeetingViewAsync(SourceAsset a, List<string> warnings, CancellationToken ct, IProgress<double>? progress = null)
+    {
+        bool want = a.MeetingRecording && !a.KeepParticipants;
+        if (!want) return a.MeetingView == null ? a : a.Registered();
+        var reg = a.Registered();
+        string name = Path.GetFileName(reg.Path);
+        if (a.MeetingView is { } cur && File.Exists(a.Path) && _redo == null)
+        {
+            warnings.Add($"{name}: 会議録画の参加者の映像を除き、画面共有の部分（{cur.Crop.W}×{cur.Crop.H}、元 {reg.Media.Width}×{reg.Media.Height}）だけを使います");
+            MeetingWarnings(name, a, cur.Coverage, cur.Shares, warnings);
+            return a;
+        }
+        if (!File.Exists(reg.Path)) throw new PipelineException("E-ING-UNSUPPORTED", $"素材のファイルが見つかりません: {reg.Path}");
+        var (proxy, _) = await ProxyAsync(reg, ct);
+        var layout = await MeetingLayout.DetectAsync(s.Ff, proxy, reg.Media.Width, reg.Media.Height, reg.Media.Duration,
+            Path.Combine(BaseCacheDir(reg), $"meeting-layout.v{MeetingLayout.Version}.json"), ct, Redo(Path.Combine(BaseCacheDir(reg), $"meeting-layout.v{MeetingLayout.Version}.json")));
+        s.Log($"meeting layout {name}: {layout.Status} crop {layout.Crop} coverage {layout.Coverage:P0} ({layout.Samples} samples)");
+        if (layout.Crop is not { } crop)
+        {
+            warnings.Add(layout.Status == "full"
+                ? $"{name}: 会議録画ですが、画面共有が画面全体に映っていて、除く参加者の映像はありませんでした"
+                : $"{name}: 会議録画の画面共有の位置を判別できなかったため（ギャラリー表示だけの録画など）、参加者の映像を含む元の映像のまま使います");
+            return reg;
+        }
+        // same extension as the source keeps every audio codec it already holds (stream copy); other containers go to Matroska
+        var srcExt = Path.GetExtension(reg.Path).ToLowerInvariant();
+        var ext = srcExt is ".mp4" or ".m4v" or ".mov" or ".mkv" ? srcExt : ".mkv";
+        var dir = Path.Combine(BaseCacheDir(reg), $"meeting-{crop.X}_{crop.Y}_{crop.W}_{crop.H}");
+        var file = Path.Combine(dir, Path.GetFileNameWithoutExtension(reg.Path) + ext);
+        var gate = CacheLocks.GetOrAdd(file, _ => new(1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            MediaInfo? media = null;
+            if (File.Exists(file) && !Redo(file))
+                try { media = await s.Probe.ProbeAsync(file, ct); } catch (IngestException) { }
+            if (media == null || Math.Abs(media.Duration - reg.Media.Duration) > 0.25)
+            {
+                Directory.CreateDirectory(dir);
+                var tmp = Path.Combine(dir, "tmp-" + Guid.NewGuid().ToString("N")[..8] + ext);
+                try
+                {
+                    // near-lossless intermediate (it is encoded once more by the render); source timestamps kept (VFR screen recordings)
+                    await s.Ff.RunFfmpegCheckedAsync(["-y", "-v", "error", "-nostdin", "-i", reg.Path, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+                        "-vf", $"crop={crop.W}:{crop.H}:{crop.X}:{crop.Y}", "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p",
+                        "-fps_mode", "passthrough", "-c:a", "copy", tmp], ct, progress: progress, duration: reg.Media.Duration);
+                    media = await s.Probe.ProbeAsync(tmp, ct);
+                    if (Math.Abs(media.Duration - reg.Media.Duration) > 0.25 || media.AudioChannels != reg.Media.AudioChannels)
+                        throw new PipelineException("E-MEETING", $"{name}: 参加者の映像を除いた映像の長さか音声が元と一致しません（元 {reg.Media.Duration:0.##} 秒、作成 {media.Duration:0.##} 秒）");
+                    File.Move(tmp, file, true);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
+            }
+            // the copy keeps the source's audio; its frame timing is the source's (a VFR file stays VFR)
+            media = media with { Vfr = media.Vfr || reg.Media.Vfr, AudioBitrate = reg.Media.AudioBitrate, AudioSampleRate = reg.Media.AudioSampleRate, AudioCodec = reg.Media.AudioCodec };
+            var view = new MeetingView { OriginalPath = reg.Path, OriginalMedia = reg.Media, Crop = crop, Coverage = Math.Round(layout.Coverage, 3), Shares = layout.Shares };
+            warnings.Add($"{name}: 会議録画の参加者の映像を除き、画面共有の部分（{crop.W}×{crop.H}、元 {reg.Media.Width}×{reg.Media.Height}）だけを使います");
+            MeetingWarnings(name, a, view.Coverage, view.Shares, warnings);
+            return reg with { Path = file, Media = media, MeetingView = view };
+        }
+        finally { gate.Release(); }
+    }
+
+    static void MeetingWarnings(string name, SourceAsset a, double coverage, List<Interval> shares, List<string> warnings)
+    {
+        if (coverage >= 0.9) return;
+        var dur = a.MeetingView?.OriginalMedia.Duration ?? a.Media.Duration;
+        var gaps = new List<Interval>();
+        double t = 0;
+        foreach (var sh in shares) { if (sh.T0 - t >= 5) gaps.Add(new Interval(t, sh.T0)); t = sh.T1; }
+        if (dur - t >= 5) gaps.Add(new Interval(t, dur));
+        if (gaps.Count == 0) return;
+        static string Ts(double x) => TimeSpan.FromSeconds(Math.Round(x)).ToString(x >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
+        warnings.Add($"{name}: 次の時間帯は画面共有が映っていない（ギャラリー表示など）ため、切り抜いた範囲に別の映像が映ります: "
+            + string.Join("、", gaps.Take(5).Select(g => $"{Ts(g.T0)}〜{Ts(g.T1)}")) + (gaps.Count > 5 ? $" ほか {gaps.Count - 5} か所" : ""));
     }
 
     /// <summary>Face detections an earlier run cached for this source (empty when it has not been analysed).</summary>
@@ -228,7 +314,7 @@ public sealed class PipelineRunner(PipelineServices s)
         language ??= LanguageFor(a);
         var localeKey = language == "ja-JP" ? "" : language + "|";
         var key = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(provider + "|" + localeKey + string.Join("|", phrases))))[..12];
-        return Path.Combine(CacheDir(a), $"transcript_{key}.json");
+        return Path.Combine(BaseCacheDir(a), $"transcript_{key}.json");
     }
 
     public async Task<SignalSet> SignalsAsync(SourceAsset a, string proxy, string? audio, CancellationToken ct, IProgress<double>? progress = null)
@@ -326,6 +412,13 @@ public sealed class PipelineRunner(PipelineServices s)
         if (!preset.Available) throw new PipelineException("E-PRESET-UNAVAILABLE", $"{preset.Name} は未対応です: {preset.UnavailableReason}");
         job = job with { Options = preset.Apply(job.Options) };
         var warnings = new List<string>();
+        // "パターンに任せる" with music registered for this project (its own, or shared ones it uses): the music was supplied on purpose,
+        // so it is always used, chosen per scene, even when the pattern itself would run without BGM
+        if (EffectiveBgm(job.Options.Bgm, RegisteredBgm(project.Id).Count) is { } effectiveBgm && effectiveBgm != job.Options.Bgm)
+        {
+            job = job with { Options = job.Options with { Bgm = effectiveBgm } };
+            warnings.Add($"BGM: 登録済みの BGM {RegisteredBgm(project.Id).Count} 曲から、場面に合わせて選びました");
+        }
         var used = new List<SourceAsset> { main };
         if (preset.Planner == "switch")
         {
@@ -352,6 +445,23 @@ public sealed class PipelineRunner(PipelineServices s)
             throw new PipelineException("E-SOL-INFEASIBLE", $"素材が{preset.Id}の尺の下限（{preset.Target.Min:0.#}秒）より短い");
         if (preset.HasTelop("caption") && main.Media.AudioChannels > 0 && s.Asr == null)
             throw new PipelineException("E-ASR-PROVIDER", "字幕には書き起こしが必要ですが、書き起こしサービス（Azure Speech）が設定されていません。設定を確認してください。");
+
+        if (used.Any(a => a.MeetingRecording || a.MeetingView != null))
+        {
+            const string meetMsg = "会議録画から参加者の映像を除いています";
+            for (int i = 0; i < used.Count; i++)
+            {
+                var a = used[i];
+                if (!a.MeetingRecording && a.MeetingView == null) continue;
+                Stage(JobStatus.Ingesting, 0.01, meetMsg);
+                var v = await MeetingViewAsync(a, warnings, ct, Sub(JobStatus.Ingesting, 0.01, 0.02, meetMsg, Path.GetFileName(a.OriginalPath)));
+                if (v == a) continue;
+                s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
+                used[i] = v;
+                assets = assets.Select(x => x.Id == v.Id ? v : x).ToList();
+                if (main.Id == v.Id) main = v;
+            }
+        }
 
         const string proxyMsg = "解析用のプロキシを作成しています";
         bool reuse = _redo == null;
@@ -431,6 +541,10 @@ public sealed class PipelineRunner(PipelineServices s)
                 // no scenes chosen by hand: show the screen while it is changing (typing, slides, scrolling) and a few seconds after
                 var auto = scr.PipScenes.Count > 0 ? [] : ScreenScenes.Auto(await ScreenActivity.AnalyzeAsync(s.Ff, (await ProxyAsync(scr, ct)).Item1,
                     Path.Combine(CacheDir(scr), ScreenActivityFile), ct, Redo(Path.Combine(CacheDir(scr), ScreenActivityFile))), scr.Media.Duration);
+                // a meeting recording without its participants: only while the screen was shared does the crop show it
+                if (scr.MeetingView is { Shares.Count: > 0 } mv && mv.Coverage < 0.999)
+                    auto = auto.SelectMany(x => mv.Shares.Where(sh => sh.T1 > x.T0 && sh.T0 < x.T1).Select(sh => new Interval(Math.Max(x.T0, sh.T0), Math.Min(x.T1, sh.T1))))
+                        .Where(x => x.T1 - x.T0 >= 1).ToList();
                 if (!auto.SequenceEqual(scr.AutoPipScenes)) scr = scr with { AutoPipScenes = auto };
                 if (scr.EffectiveScenes.Count == 0) throw new PipelineException("E-PIP-SCENES", $"{Path.GetFileName(scr.Path)} に使える画面のシーンがありません。使うシーンを選んでください");
                 if (scr.PipScenes.Count == 0) warnings.Add($"{Path.GetFileName(scr.Path)}: 使うシーンを選んでいないため、画面の動きと発話から {scr.AutoPipScenes.Sum(x => x.Length):0.#} 秒分を自動で選びました");
@@ -442,7 +556,7 @@ public sealed class PipelineRunner(PipelineServices s)
                 {
                     var missing = deck.Slides.Where(x => !File.Exists(x.Path)).ToList();
                     if (missing.Count > 0) throw new PipelineException("E-DECK", "スライドの画像が見つかりません。副画面のスライド資料を追加し直してください");
-                    var slides = await SlideDecks.AnalyzeAsync(s.Ff, scr, Path.Combine(s.DataDir, "cache", scr.Sha256), ct);   // shared with the scene-split API
+                    var slides = await SlideDecks.AnalyzeAsync(s.Ff, scr, Path.Combine(s.DataDir, "cache", scr.Sha256, scr.ViewFolder), ct);   // shared with the scene-split API
                     if (!slides.Spans.SequenceEqual(scr.SlideSpans)) scr = scr with { SlideSpans = slides.Spans };
                     double inScenes = scr.EffectiveScenes.Sum(sc => scr.SlideSpans.Where(p => p.T1 > sc.T0 && p.T0 < sc.T1).Sum(p => Math.Min(sc.T1, p.T1) - Math.Max(sc.T0, p.T0)));
                     warnings.Add(inScenes > 0
@@ -525,17 +639,14 @@ public sealed class PipelineRunner(PipelineServices s)
         var exclude = job.ExcludeCandidateIds.Select(id => s.Store.Get<Candidate>(Kinds.Candidate, id)).Where(c => c != null).SelectMany(c => c!.Segments).ToList();
         SelectionOutcome outcome;
         var seriesParts = new Dictionary<string, SeriesPart>();
+        BodyWindow? window = null;
         if (job.Options.BodyTrim is { } trim)
         {
             var picture = BodyTrimmer.Main(used) ?? throw new PipelineException("E-TRIM-RANGE", "主動画がありません。");
             Interval body;
             try { body = BodyTrimmer.MasterRange(trim, picture, main); }
             catch (PlanException ex) { throw new PipelineException(ex.Code, ex.Message, ex); }
-            outcome = new SelectionOutcome([new Candidate
-            {
-                Id = "body", Rank = 1, Segments = [body], Source = "manual",
-                Reason = "主動画で指定した本編全体を保持します。冒頭・末尾以外は削除しません。",
-            }], "none", 0, 0, false, [], 0, 0);
+            window = new BodyWindow(body);
             foreach (var a in used.Where(a => a.Id != picture.Id))
             {
                 double lo = a.CameraTime(body.T0, main.Id), hi = a.CameraTime(body.T1, main.Id);
@@ -543,10 +654,20 @@ public sealed class PipelineRunner(PipelineServices s)
                     + (lo < 0 || hi > a.Media.Duration ? "（範囲外では主動画だけを使います）" : ""));
             }
         }
-        else if (job.Options.IsSeries)
+        if (job.Options.IsSeries)
         {
-            var (o, partsById) = await SelectSeriesAsync(tr, sig, preset, main, job.Options.PartMinutes, job.Options.Parts, await laughsTask, warnings, ct);
+            var seriesLaughs = await laughsTask;
+            var (o, partsById) = await SelectSeriesAsync(window?.Slice(tr) ?? tr, window?.Slice(sig) ?? sig, preset, main,
+                job.Options.PartMinutes, job.Options.Parts, window?.Slice(seriesLaughs) ?? seriesLaughs, warnings, ct, window);
             outcome = o; seriesParts = partsById;
+        }
+        else if (window != null && !preset.Short)
+        {
+            outcome = new SelectionOutcome([new Candidate
+            {
+                Id = "body", Rank = 1, Segments = [window.Range], Source = "manual",
+                Reason = "主動画で指定した本編全体を保持します。冒頭・末尾以外は削除しません。",
+            }], "none", 0, 0, false, [], 0, 0);
         }
         else if (preset.Planner == "speed")
         {
@@ -561,8 +682,15 @@ public sealed class PipelineRunner(PipelineServices s)
             if (pipWindows.Count > 0)
                 instruction = (string.IsNullOrWhiteSpace(instruction) ? "" : instruction + "\n")
                     + $"副画面（資料）が映るのは次の時間帯だけです。この時間帯の会話を含む候補にしてください: {string.Join(", ", pipWindows.Select(w => $"{w.T0:F1}-{w.T1:F1}"))}";
+            // a meeting recording used without its participants shows the shared screen only while it was shared
+            else if (preset.Planner != "pip" && main.MeetingView is { Coverage: < 0.9, Shares: { Count: > 0 and <= 40 } shares })
+                instruction = (string.IsNullOrWhiteSpace(instruction) ? "" : instruction + "\n")
+                    + $"画面共有が映るのは次の時間帯だけです。できるだけこの時間帯から候補を選んでください: {string.Join(", ", shares.Select(w => $"{w.T0:F1}-{w.T1:F1}"))}";
             int want = preset.Short ? job.Options.ShortCount : SelectionService.PresentCount;
-            outcome = await selector.SelectAsync(tr, sig, preset, main.Media.Duration, instruction, exclude, ct, job.Options.Scope, want);
+            outcome = await selector.SelectAsync(window?.Slice(tr) ?? tr, window?.Slice(sig) ?? sig, preset,
+                window?.Range.Length ?? main.Media.Duration, instruction, window?.Slice(exclude) ?? exclude, ct, job.Options.Scope, want);
+            if (window != null)
+                outcome = outcome with { Candidates = outcome.Candidates.Select(c => c with { Segments = c.Segments.Select(window.Absolute).ToList() }).ToList() };
             if (preset.Planner == "pip" && pipWindows.Count > 0)
             {
                 var (pref, built) = PipPlanner.PreferScenes(outcome.Candidates, pipWindows, tr, sig, preset, main.Media.Duration);
@@ -584,6 +712,9 @@ public sealed class PipelineRunner(PipelineServices s)
                 var ranges = outcome.Candidates.SelectMany(c => c.Segments).Select(x => new Interval(Math.Max(0, a.CameraTime(x.T0, main.Id)), a.CameraTime(x.T1, main.Id))).ToList();
                 var apx = a.Id == main.Id ? proxy : (await ProxyAsync(a, ct)).Item1;
                 faces[a.Id] = await fs.AnalyzeAsync(apx, ranges, Path.Combine(CacheDir(a), "faces.json"), ct, refresh: !reuse);
+                // Zoom / Meet can lay the active speaker's thumbnail over the shared screen itself: that cannot be cropped away
+                if (a.MeetingView != null && faces[a.Id] is { Count: >= 10 } fsmp && fsmp.Count(x => x.Boxes.Count > 0) > 0.2 * fsmp.Count)
+                    warnings.Add($"{Path.GetFileName(a.OriginalPath)}: 画面共有の中に人の顔が映っています（会議アプリが共有画面の上に重ねた話し手の映像など）。気になる場合は、会議アプリの表示を変えて録画した素材を使ってください");
             }
             Mark("faces");
         }
@@ -627,7 +758,7 @@ public sealed class PipelineRunner(PipelineServices s)
         if (candidates.Count == 0) throw new PipelineException("E-SOL-INFEASIBLE", "条件を満たす区間が見つかりませんでした。別のパターンを試してください。");
         if (seriesParts.Count > 0 && candidates.Count != seriesParts.Count) throw new PipelineException("E-SOL-INFEASIBLE", "一部のパートの編集計画を作れませんでした: " + string.Join(" / ", warnings.TakeLast(seriesParts.Count - candidates.Count)));
         int presented = preset.Short ? job.Options.ShortCount : SelectionService.PresentCount;
-        if (job.Options.BodyTrim == null && !job.Options.IsSeries && candidates.Count < presented)
+        if ((window == null || preset.Short) && !job.Options.IsSeries && candidates.Count < presented)
             warnings.Add($"条件を満たす重複しない区間が{candidates.Count}件だけのため、候補は{candidates.Count}本です（希望{presented}本）。重複する区間や条件外の区間は追加しません");
         Mark("plan");
 
@@ -661,7 +792,7 @@ public sealed class PipelineRunner(PipelineServices s)
     public const string SeriesPromptVersion = "series-1.1.0";
 
     /// <summary>Series mode: chapters (AI, or TextTiling without AI) → split into exactly <paramref name="parts"/> parts, or parts of about <paramref name="partMinutes"/> → one candidate per part, in order.</summary>
-    async Task<(SelectionOutcome, Dictionary<string, SeriesPart>)> SelectSeriesAsync(Transcript tr, SignalSet sig, Preset preset, SourceAsset main, double? partMinutes, int? parts0, IReadOnlyList<Interval> laughs, List<string> warnings, CancellationToken ct)
+    async Task<(SelectionOutcome, Dictionary<string, SeriesPart>)> SelectSeriesAsync(Transcript tr, SignalSet sig, Preset preset, SourceAsset main, double? partMinutes, int? parts0, IReadOnlyList<Interval> laughs, List<string> warnings, CancellationToken ct, BodyWindow? window)
     {
         if (preset.Planner is not ("speech" or "switch" or "screen" or "pip")) throw new PipelineException("E-SERIES-PRESET", $"「{preset.Name}」は前編・後編の分割に使えません。発話を軸に編集するパターン（P1〜P4・P6・P7・P9〜P11）を選んでください");
         if (tr.Sentences.Count == 0) throw new PipelineException("E-SERIES-NOSPEECH", "前編・後編の分割は、話の切れ目を書き起こしから探します。発話のある動画を選んでください");
@@ -677,7 +808,8 @@ public sealed class PipelineRunner(PipelineServices s)
         {
             try
             {
-                var vecs = await TopicEmbedding.LoadOrEmbedAsync(s.Embedder, tr, Path.Combine(CacheDir(main), "topic_embed.json"), ct, Redo(Path.Combine(CacheDir(main), "topic_embed.json")));
+                var cache = Path.Combine(CacheDir(main), window == null ? "topic_embed.json" : "topic_embed_body.json");
+                var vecs = await TopicEmbedding.LoadOrEmbedAsync(s.Embedder, tr, cache, ct, Redo(cache));
                 if (vecs != null) semantic = TopicEmbedding.Depth(tr, vecs);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { s.Log("topic embedding failed: " + ex.Message); }
@@ -686,8 +818,9 @@ public sealed class PipelineRunner(PipelineServices s)
         outline ??= SeriesPlanner.FallbackOutline(tr, sig, semantic);
         var notes = new List<string>();
         List<SeriesPart> parts;
-        try { parts = SeriesPlanner.Split(tr, sig, preset, main.Media.Duration, partMinutes * 60, parts0, outline, notes, laughs, semantic); }
+        try { parts = SeriesPlanner.Split(tr, sig, preset, window?.Range.Length ?? main.Media.Duration, partMinutes * 60, parts0, outline, notes, laughs, semantic); }
         catch (PlanException ex) { throw new PipelineException(ex.Code, ex.Message); }
+        if (window != null) parts = parts.Select(pt => pt with { Body = window.Absolute(pt.Body) }).ToList();
         warnings.AddRange(notes);
         var cands = parts.Select(pt => new Candidate
         {
@@ -702,7 +835,35 @@ public sealed class PipelineRunner(PipelineServices s)
     public async Task<(EditPlan plan, List<string> notes)> BuildPlanAsync(Candidate c, Transcript tr, SignalSet sig, Preset p, SourceAsset main, IReadOnlyList<SourceAsset> assets, string projectId, Job job,
         IReadOnlyDictionary<string, List<FaceSample>> faces, BgmTrack? bgm, IReadOnlyList<Interval>? overrideSegments, CancellationToken ct, IReadOnlyList<Interval>? bursts = null, SeriesPart? part = null, ScreenContext? screen = null,
         IReadOnlyList<BgmTrack>? bgmPool = null)
-        => await PlanBuilder.BuildAsync(new PlanRequest(c, tr, sig, p, assets, main, projectId, job, faces, bgm, s.Llm, overrideSegments, bursts, part, BrandKitFor(projectId), screen, bgmPool), ct);
+        => await PlanBuilder.BuildAsync(new PlanRequest(c, tr, sig, p, assets, main, projectId, job, faces, bgm, s.Llm, overrideSegments, bursts, part, BrandKitFor(projectId), screen, bgmPool,
+            KeepWholeTerms(projectId)), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
+
+    /// <summary>The picture each meeting recording was planned on: its crop ("meeting-x_y_w_h"), or "" for the frame as registered.</summary>
+    static Dictionary<string, string> SourceViews(IEnumerable<SourceAsset> assets) =>
+        assets.Where(a => a.MeetingRecording || a.MeetingView != null).ToDictionary(a => a.Id, a => a.ViewFolder);
+
+    /// <summary>A plan is drawn in the pixels of the picture it was planned on (crops, faces, zooms): rendering it on another one is refused.</summary>
+    static void EnsureSourceViews(EditPlan plan, IReadOnlyDictionary<string, SourceAsset> assets)
+    {
+        var ids = plan.Timeline.Select(c => c.AssetId).Concat(plan.Timeline.Where(c => c.Pip != null).Select(c => c.Pip!.AssetId))
+            .Concat(plan.Timeline.SelectMany(c => c.Panels ?? []).Select(x => x.AssetId)).Append(plan.Audio.Master).Distinct();
+        var now = SourceViews(assets.Values);
+        foreach (var id in ids)
+            if (plan.SourceViews?.GetValueOrDefault(id) != now.GetValueOrDefault(id))
+                throw new PipelineException("E-PLAN-STALE", "素材の設定（Teams/Zoom などの動画・参加者の映像を除く）が変わったため、この編集計画は使えません。もう一度生成してください");
+    }
+
+    /// <summary>
+    /// The BGM a job really runs with. A chosen track, "scene" and "none" are kept as chosen; "パターンに任せる" (auto) becomes
+    /// "scene" as soon as the project has music registered, so supplied music is always used.
+    /// </summary>
+    public static string? EffectiveBgm(string? chosen, int registeredTracks) =>
+        chosen is null or "" or "auto" && registeredTracks > 0 ? "scene" : chosen;
+
+    /// <summary>The project's registered proper nouns as written on screen (display text and spelling variants): telops never cut inside one.</summary>
+    public List<string> KeepWholeTerms(string projectId) =>
+        (s.Store.Get<Project>(Kinds.Project, projectId)?.ProperNouns ?? []).SelectMany(n => new[] { n.DisplayText }.Concat(n.Variants))
+            .Select(text => text?.Trim() ?? "").Where(text => text.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public const string ScreenActivityFile = "screen_activity.v3.json";
 
@@ -802,7 +963,7 @@ public sealed class PipelineRunner(PipelineServices s)
     }
 
     string LocalLaughsFile(SourceAsset a, string? language = null) =>
-        Path.Combine(CacheDir(a), "laughs_" + Path.GetFileNameWithoutExtension(TranscriptFile(a, DictionaryFor(a.ProjectId), language)) + ".json");
+        Path.Combine(BaseCacheDir(a), "laughs_" + Path.GetFileNameWithoutExtension(TranscriptFile(a, DictionaryFor(a.ProjectId), language)) + ".json");
 
     public List<Interval> LoadLaughs(SourceAsset a, string? language = null)
     {
@@ -851,7 +1012,7 @@ public sealed class PipelineRunner(PipelineServices s)
     public Transcript LoadTranscript(SourceAsset a, string? language = null)
     {
         language ??= LanguageFor(a);
-        var dir = CacheDir(a);
+        var dir = BaseCacheDir(a);
         var expected = TranscriptFile(a, DictionaryFor(a.ProjectId), language);
         if (File.Exists(expected)) return Json.Deserialize<Transcript>(File.ReadAllText(expected));
         var previous = Directory.Exists(dir) ? Directory.GetFiles(dir, "transcript_*.json").OrderByDescending(File.GetLastWriteTimeUtc)
@@ -862,7 +1023,7 @@ public sealed class PipelineRunner(PipelineServices s)
     /// <summary>FR-ASR-06: correct misrecognised words. Timing is kept; sentence texts are rebuilt; the cached transcript is overwritten so later runs use the fix.</summary>
     public Transcript EditTranscript(SourceAsset a, IEnumerable<(string WordId, string Text)> edits)
     {
-        var dir = CacheDir(a);
+        var dir = BaseCacheDir(a);
         var expected = TranscriptFile(a, DictionaryFor(a.ProjectId));
         var f = File.Exists(expected) ? expected : Directory.Exists(dir) ? Directory.GetFiles(dir, "transcript_*.json").OrderByDescending(File.GetLastWriteTimeUtc)
             .FirstOrDefault(file => Json.Deserialize<Transcript>(File.ReadAllText(file)).Language == LanguageFor(a)) : null;
@@ -895,6 +1056,16 @@ public sealed class PipelineRunner(PipelineServices s)
     {
         var project = s.Store.Get<Project>(Kinds.Project, plan.ProjectId)!;
         var assets = s.Store.Assets(plan.ProjectId).ToDictionary(a => a.Id);
+        EnsureSourceViews(plan, assets);
+        // the participant-free copy of a meeting recording is a cache file: made again when it was removed (or the project came from another PC)
+        foreach (var a in assets.Values.Where(a => a.MeetingView != null && !File.Exists(a.Path)).ToList())
+        {
+            progress?.Report((0, "会議録画から参加者の映像を除いています"));
+            var v = await MeetingViewAsync(a, [], ct);
+            if (v.ViewFolder != a.ViewFolder) throw new PipelineException("E-PLAN-STALE", "会議録画の画面共有の位置が前回と変わったため、この編集計画は使えません。もう一度生成してください");
+            s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
+            assets[v.Id] = v;
+        }
         var preset = s.Presets[plan.Preset.Id];
         var ctx = QaContextFor(plan);
         var persist = renderId == null;
@@ -912,9 +1083,12 @@ public sealed class PipelineRunner(PipelineServices s)
         if (!preview) EnsureInside(ProjectsRootOf(project), file);
         var encodeStep = preview ? "映像と音声を合成しています" : "映像を書き出し、音量を 2 パスで合わせています";
         var toRender = plan; var notes = new List<string>();
+        // plans made before proper nouns were stored on them still keep the project's registered nouns whole on screen (render copy only: the plan hash is unchanged)
+        var shown = plan.ProperNouns == null && KeepWholeTerms(plan.ProjectId) is { Count: > 0 } terms ? plan with { ProperNouns = terms } : plan;
+        toRender = shown;
         if (!preview)
         {
-            (toRender, notes) = await ScreenEnhancer.ApplyAsync(s.Ff, s.UpscaleModel, plan, assets, Path.Combine(s.DataDir, "cache"),
+            (toRender, notes) = await ScreenEnhancer.ApplyAsync(s.Ff, s.UpscaleModel, shown, assets, Path.Combine(s.DataDir, "cache"),
                 progress == null ? null : new SyncProgress<double>(v => progress.Report((0, $"拡大表示する画面録画を高画質化しています（{v:P0}）"))), ct);
             foreach (var n in notes) s.Log(n);
         }
@@ -940,7 +1114,7 @@ public sealed class PipelineRunner(PipelineServices s)
                 throw new QaBlockedException(hard);
             }
             progress?.Report((0.97, "字幕ファイルとサムネイル候補を作っています"));
-            var srt = Path.ChangeExtension(file, ".srt"); await File.WriteAllTextAsync(srt, AssWriter.Srt(plan, preset), new UTF8Encoding(false), ct); outputs["srt"] = srt;
+            var srt = Path.ChangeExtension(file, ".srt"); await File.WriteAllTextAsync(srt, AssWriter.Srt(shown, preset), new UTF8Encoding(false), ct); outputs["srt"] = srt;
             var epj = Path.ChangeExtension(file, ".editplan.json"); await File.WriteAllTextAsync(epj, Json.Serialize(plan, true), ct); outputs["editplan"] = epj;
             Func<double, Task<double>>? faceScore = s.Faces is { Available: true } fs
                 ? async t => (await fs.DetectAtAsync(file, t, ct)).Select(f => f.W * f.H).DefaultIfEmpty(0).Max()
@@ -950,7 +1124,7 @@ public sealed class PipelineRunner(PipelineServices s)
             for (int i = 0; i < thumbs.Count; i++) outputs[$"thumb{i + 1}"] = thumbs[i];
             var ass = Path.ChangeExtension(file, ".ass"); if (File.Exists(ass)) outputs["ass"] = ass;
             if (!File.Exists(ass))
-                await File.WriteAllTextAsync(ass, AssWriter.Write(plan, preset), new UTF8Encoding(false), ct);
+                await File.WriteAllTextAsync(ass, AssWriter.Write(shown, preset), new UTF8Encoding(false), ct);
             outputs["ass"] = ass;
             var sourcePaths = plan.Timeline.Select(c => assets[c.AssetId].Path)
                 .Concat(plan.Timeline.Where(c => c.Pip != null).Select(c => assets[c.Pip!.AssetId].Path))

@@ -15,10 +15,11 @@ public static class Api
     public sealed record CreateProject(string? Name, string Language = "ja-JP", string? DefaultName = null);
     public sealed record RenameProject(string? Name, string? Language = null);
     public sealed record PutProjectProperNouns(List<ProjectProperNoun?>? ProperNouns);
-    public sealed record AddAsset(string Path);
+    public sealed record AddAsset(string Path, bool? MeetingRecording = null);
     public sealed record ConfirmRights(string AssetId, bool Confirmed);
     public sealed record StartJob(List<string> PresetIds, string? Instruction, JobOptions? Options = null, string? DerivedFromJobId = null);
-    public sealed record PatchAsset(AssetRole? Role, int? Speaker, double? SyncOffset, bool? ClearSpeaker, List<Interval>? PipScenes = null, bool? AudioRef = null);
+    public sealed record PatchAsset(AssetRole? Role, int? Speaker, double? SyncOffset, bool? ClearSpeaker, List<Interval>? PipScenes = null, bool? AudioRef = null,
+        bool? MeetingRecording = null, bool? KeepParticipants = null);
     public sealed record Regenerate(string? Instruction, List<string>? ExcludeCandidateIds);
     public sealed record PatchPlan(List<PlanOp> Ops);
     /// <summary>A BGM file that could not be added (the others in the same upload still are).</summary>
@@ -450,7 +451,7 @@ public static class Api
             if (rt.Store.Get<Project>(Kinds.Project, id) == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
             var path = req.Path?.Trim().Trim('"') ?? "";
             if (path.Length == 0 || !Path.IsPathFullyQualified(path)) return Error(422, "E-VALIDATION", "動画ファイルのフルパスを指定してください");
-            return await RegisterAsset(rt, id, Path.GetFullPath(path), ct);
+            return await RegisterAsset(rt, id, Path.GetFullPath(path), ct, meeting: req.MeetingRecording);
         });
         api.MapPost("/projects/{id}/assets/upload", async (Runtime rt, string id, HttpRequest request, CancellationToken ct) =>
         {
@@ -478,7 +479,8 @@ public static class Api
                 (dest, created) = await PlaceUploadAsync(dir, stem, ext, part, ct);
             }
             finally { File.Delete(part); }
-            return await RegisterAsset(rt, id, dest, ct, onRejected: created ? () => File.Delete(dest) : null);
+            bool? meeting = form.TryGetValue("meeting_recording", out var mr) ? string.Equals(mr.ToString(), "true", StringComparison.OrdinalIgnoreCase) : null;
+            return await RegisterAsset(rt, id, dest, ct, onRejected: created ? () => File.Delete(dest) : null, meeting: meeting);
         }).DisableAntiforgery();
         api.MapPost("/projects/{id}/rights", (Runtime rt, string id, ConfirmRights req) =>
         {
@@ -498,11 +500,19 @@ public static class Api
             // series preview: the length after jump cuts when the source has been transcribed before (the transcript is cached), else null
             var tr = runner.LoadTranscript(main);
             var p = rt.Presets.GetValueOrDefault(preset ?? "P4") ?? rt.Presets["P4"];
-            double? edited = tr.Sentences.Count > 0 ? Math.Round(Planning.SeriesPlanner.EditedLength(tr, p, main.Media.Duration), 1) : null;
+            double seriesDuration = main.Media.Duration;
+            var trim = rt.Store.Get<Project>(Kinds.Project, id)?.BodyTrim;
+            if (trim != null && BodyTrimmer.Main(assets) is { } picture && BodyTrimmer.Valid(trim, picture))
+            {
+                seriesDuration = trim.End - trim.Start;
+                if (picture.Id == main.Id) tr = new BodyWindow(new(trim.Start, trim.End)).Slice(tr);
+                else tr = tr with { Sentences = [] }; // Sync may still change at ingest; only the raw trim length is known.
+            }
+            double? edited = tr.Sentences.Count > 0 ? Math.Round(Planning.SeriesPlanner.EditedLength(tr, p, seriesDuration), 1) : null;
             var series = new
             {
-                edited_sec = edited,
-                max_parts = Planning.SeriesPlanner.MaxPartsFor(edited ?? main.Media.Duration, tr.Sentences.Count > 0 ? tr.Sentences.Count : int.MaxValue),
+                edited_sec = edited, duration = seriesDuration,
+                max_parts = Planning.SeriesPlanner.MaxPartsFor(edited ?? seriesDuration, tr.Sentences.Count > 0 ? tr.Sentences.Count : int.MaxValue),
             };
             var (transcriptCached, analyzedAt) = runner.CachedAnalysis(main);
             // reuse = what the default run costs (a cached transcript is free); redo = the same with the transcript made and paid for again
@@ -531,7 +541,7 @@ public static class Api
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
             if (a == null) return Error(404, "E-NOT-FOUND", "素材がありません");
-            var cacheDir = Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256);
+            var cacheDir = Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256, a.ViewFolder);
             var analysis = await ScreenActivity.AnalyzeAsync(rt.Ff, a.Path, Path.Combine(cacheDir, "pip-scenes.v1.json"), ct);
             // suggestions: the scenes that show the deck's slides (or, without a deck, a full-screen app such as a slideshow); the editor confirms
             var slides = await SlideDecks.AnalyzeAsync(rt.Ff, a, cacheDir, ct);
@@ -568,7 +578,7 @@ public static class Api
                 await using (var fs = File.Create(dest)) await file.CopyToAsync(fs, ct);
                 try { deck = await SlideDecks.RenderAsync(rt.Ff, dest, slidesDir, ct); }
                 catch (SlideDeckException ex) { return Error(422, "E-DECK", ex.Message); }
-                slides = await SlideDecks.AnalyzeAsync(rt.Ff, a with { Deck = deck }, Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256), ct);
+                slides = await SlideDecks.AnalyzeAsync(rt.Ff, a with { Deck = deck }, Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256, a.ViewFolder), ct);
                 SlideDeck? replaced = null;
                 var result = rt.Store.Atomic<IResult>(() =>
                 {
@@ -632,10 +642,18 @@ public static class Api
             if (result.ExitCode != 0 || image.Length == 0) return Error(422, "E-RND-FFMPEG", "候補フレームを読み込めませんでした: " + FFmpeg.Tail(result.StdErr));
             return Results.File(image.ToArray(), "image/jpeg");
         });
-        api.MapPatch("/assets/{id}", (Runtime rt, string id, PatchAsset req) => rt.Store.Atomic<IResult>(() =>
+        api.MapPatch("/assets/{id}", (Runtime rt, JobQueue q, string id, PatchAsset req) => rt.Store.Atomic<IResult>(() =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
             if (a == null) return Error(404, "E-NOT-FOUND", "素材がありません");
+            // Teams / Zoom recording settings: the picture changes (participant tiles in or out), so the asset goes back to the registered file
+            // and the next generation finds the shared screen again; a running job would write its own version back over it
+            bool meetingChanged = req.MeetingRecording is bool mrec && mrec != a.MeetingRecording || req.KeepParticipants is bool kp && kp != a.KeepParticipants;
+            if (meetingChanged)
+            {
+                if (q.IsBusy(a.ProjectId)) return Error(409, "E-PROJECT-BUSY", "生成または書き出しの途中は「Teams/Zoom などの動画」の設定を変更できません。終わってから、もう一度お試しください");
+                a = a.Registered() with { MeetingRecording = req.MeetingRecording ?? a.MeetingRecording, KeepParticipants = req.KeepParticipants ?? a.KeepParticipants };
+            }
             if (req.PipScenes != null && !ScreenScenes.Valid(req.PipScenes, a.Media.Duration))
                 return Error(422, "E-VALIDATION", "シーンの開始・終了は素材内の重ならない区間にしてください");
             var siblings = rt.Store.Assets(a.ProjectId);
@@ -1383,8 +1401,6 @@ public static class Api
         if (project == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
         if (presetIds is not { Count: > 0 } || presetIds.Any(id => !rt.Presets.ContainsKey(id))) return Error(422, "E-VALIDATION", "パターンを選んでください");
         options = options with { BodyTrim = project.BodyTrim };
-        if (options.BodyTrim != null && (options.IsSeries || presetIds.Any(id => rt.Presets.GetValueOrDefault(id)?.Short == true)))
-            return Error(422, "E-TRIM-RANGE", "本編全体の保持では、前編・後編とショートの追加をオフにしてください。");
         if (presetIds.Any(a => presetIds.Any(b => rt.Presets[a].IncompatibleWith.Contains(b)))) return Error(422, "E-PRESET-CONFLICT", "同時に選べないパターンの組み合わせです（§8.2）");
         // A short (Preset.Short) chosen together with another template becomes a second, linked job; both are validated before either is queued.
         var shorts = presetIds.Where(id => rt.Presets[id].Short).Distinct().ToList();
@@ -1402,6 +1418,7 @@ public static class Api
         if (instruction is { Length: > 200 }) return Error(422, "E-VALIDATION", "追加指示は200文字以内にしてください");
         var runner = rt.CreateRunner();
         var mainAsset = AssetRoles.Master(assets)!;
+        double duration = options.BodyTrim is { } body ? body.End - body.Start : mainAsset.Media.Duration;
         var jobs = new List<Job>();
         foreach (var ids in groups)
         {
@@ -1414,20 +1431,20 @@ public static class Api
                 if (o.Opening && kit?.Files.Any(f => f.Kind == "opening") != true) return Error(422, "E-BRANDKIT", "オープニング動画が登録されていません。「オープニング・クロージング」で登録してください");
                 if (o.Closing && kit?.Files.Any(f => f.Kind == "closing") != true) return Error(422, "E-BRANDKIT", "クロージング動画が登録されていません。「オープニング・クロージング」で登録してください");
             }
-            if (o.BodyTrim == null && !o.IsSeries && mainAsset.Media.Duration < main.Target.Min)
+            if ((o.BodyTrim == null || main.Short) && !o.IsSeries && duration < main.Target.Min)
                 return Error(422, "E-SOL-INFEASIBLE", $"素材が{main.Id}の尺の下限（{main.Target.Min:0.#}秒）より短い");
             if (o.PartMinutes != null && o.Parts != null) return Error(422, "E-VALIDATION", "本数と1本あたりの長さは、どちらか一方だけを指定してください");
             if (o.Parts is int np)
             {
                 if (np < 2 || np > Planning.SeriesPlanner.MaxParts) return Error(422, "E-VALIDATION", $"本数は 2〜{Planning.SeriesPlanner.MaxParts} 本で指定してください");
-                int max = Planning.SeriesPlanner.MaxPartsFor(mainAsset.Media.Duration, int.MaxValue);
-                if (np > max) return Error(422, "E-SERIES-PARTS", max < 2 ? $"動画（{mainAsset.Media.Duration / 60:F1}分）が短いため分けられません" : $"{np}本に分けると1本あたり{Planning.SeriesPlanner.MinPartSec / 60:0}分未満になります。この動画（{mainAsset.Media.Duration / 60:F1}分）は最大 {max} 本まで分けられます");
+                int max = Planning.SeriesPlanner.MaxPartsFor(duration, int.MaxValue);
+                if (np > max) return Error(422, "E-SERIES-PARTS", max < 2 ? $"動画（{duration / 60:F1}分）が短いため分けられません" : $"{np}本に分けると1本あたり{Planning.SeriesPlanner.MinPartSec / 60:0}分未満になります。この動画（{duration / 60:F1}分）は最大 {max} 本まで分けられます");
             }
             if (o.IsSeries && main.Planner is not ("speech" or "switch" or "screen")) return Error(422, "E-SERIES-PRESET", $"「{main.Name}」は前編・後編の分割に使えません。発話を軸に編集するパターン（P1〜P4・P6・P7・P9・P10）を選んでください");
             if (o.PartMinutes is double pm)
             {
                 if (!double.IsFinite(pm) || pm < MinPartMinutes || pm > MaxPartMinutes) return Error(422, "E-VALIDATION", $"1本あたりの長さは {MinPartMinutes}〜{MaxPartMinutes} 分で指定してください");
-                if (mainAsset.Media.Duration < 1.5 * pm * 60) return Error(422, "E-SERIES-SHORT", $"動画（{mainAsset.Media.Duration / 60:F1}分）が短いため、{pm:0.#}分ずつに分けられません。1本あたりの長さを {Math.Floor(mainAsset.Media.Duration / 60 / 2 * 10) / 10:0.#}分以下にしてください");
+                if (duration < 1.5 * pm * 60) return Error(422, "E-SERIES-SHORT", $"動画（{duration / 60:F1}分）が短いため、{pm:0.#}分ずつに分けられません。1本あたりの長さを {Math.Floor(duration / 60 / 2 * 10) / 10:0.#}分以下にしてください");
             }
             // the second job runs after the first in the queue and reuses the analysis the first one just made
             bool after = jobs.Count > 0;
@@ -1448,7 +1465,7 @@ public static class Api
             Json.Options, statusCode: 202);
     }
 
-    static async Task<IResult> RegisterAsset(Runtime rt, string projectId, string path, CancellationToken ct, Action? onRejected = null)
+    static async Task<IResult> RegisterAsset(Runtime rt, string projectId, string path, CancellationToken ct, Action? onRejected = null, bool? meeting = null)
     {
         try
         {
@@ -1465,7 +1482,9 @@ public static class Api
                 Role = prev?.Role ?? (existing.Count == 0 ? AssetRole.Main : AssetRole.CamB), Added = prev?.Added ?? DateTimeOffset.UtcNow,
                 Speaker = prev?.Speaker, SyncOffset = prev?.SyncOffset ?? 0, SyncConfidence = prev?.SyncConfidence,
                 SyncDriftPpm = prev?.SyncDriftPpm ?? 0, SyncMethod = prev?.SyncMethod, SyncResidualMs = prev?.SyncResidualMs, SyncWindows = prev?.SyncWindows, SyncMap = prev?.SyncMap ?? [],
-                PipScenes = prev?.PipScenes ?? [], PipContent = prev?.PipContent, AudioRef = prev?.AudioRef ?? false, AutoPipScenes = prev?.AutoPipScenes ?? [],
+                PipScenes = prev?.PipScenes ?? [], PipContent = prev?.MeetingView == null ? prev?.PipContent : null, AudioRef = prev?.AudioRef ?? false, AutoPipScenes = prev?.AutoPipScenes ?? [],
+                // registered again: the file as it is (the participant-free copy is made again by the next generation)
+                MeetingRecording = meeting ?? prev?.MeetingRecording ?? false, KeepParticipants = prev?.KeepParticipants ?? false,
             };
             rt.Store.Put(Kinds.Asset, asset.Id, projectId, asset);
             return Results.Json(asset, Json.Options, statusCode: 201);

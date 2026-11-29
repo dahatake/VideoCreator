@@ -43,6 +43,11 @@ public sealed class MediaProbe(FFmpeg ff)
             Duration = dur, Width = w, Height = h, Rotation = rot,
             Fps = avg > 0 ? avg : rFr, Vfr = vfr,
             AudioChannels = a.ValueKind == JsonValueKind.Undefined ? 0 : a.GetProperty("channels").GetInt32(),
+            AudioCodec = a.ValueKind == JsonValueKind.Undefined ? "" : a.TryGetProperty("codec_name", out var acn) ? acn.GetString() ?? "" : "",
+            AudioSampleRate = a.ValueKind != JsonValueKind.Undefined && a.TryGetProperty("sample_rate", out var asr) && int.TryParse(asr.GetString(), NumberStyles.Integer, IC, out var asri) ? asri : 0,
+            AudioBitrate = a.ValueKind != JsonValueKind.Undefined && a.TryGetProperty("bit_rate", out var abr) && long.TryParse(abr.GetString(), NumberStyles.Integer, IC, out var abri) ? abri
+                // Matroska keeps it as a tag
+                : a.ValueKind != JsonValueKind.Undefined && a.TryGetProperty("tags", out var atg) && atg.TryGetProperty("BPS", out var bps) && long.TryParse(bps.GetString(), NumberStyles.Integer, IC, out var bpsi) ? bpsi : 0,
             VideoCodec = v.GetProperty("codec_name").GetString() ?? "",
             Container = fmt.GetProperty("format_name").GetString() ?? "",
         };

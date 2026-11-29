@@ -30,6 +30,7 @@ export const helpText = {
   'tip.settings': ['AI の接続先・作業フォルダ・ヘルプ表示などを設定します。', 'Set the AI connection, work folder, help display and more.', '设置 AI 连接、工作文件夹、帮助显示等。', 'AI 연결, 작업 폴더, 도움말 표시 등을 설정합니다.'],
   'tip.language': ['画面の表示言語を切り替えます。動画の言語は変わりません。', 'Switch the display language of the screen. The video language is not changed.', '切换界面显示语言，不会改变视频语言。', '화면 표시 언어를 바꿉니다. 영상 언어는 바뀌지 않습니다.'],
   'tip.step': ['この手順の画面へ移動します。やり直すと新しいパターンになり、前の結果は残ります。', 'Go to this step. Redoing it starts a new pattern; earlier results are kept.', '前往此步骤。重做会生成新的模式，之前的结果会保留。', '이 단계 화면으로 이동합니다. 다시 하면 새 패턴이 되고 이전 결과는 남습니다.'],
+  'tip.stepPanel': ['この欄を折りたたむ・開くと、作業領域を広く使えます。入力中の内容は保持されます。', 'Collapse or expand this column to make room. Your current inputs are kept.', '折叠或展开此列以腾出空间，当前输入内容会保留。', '이 열을 접거나 펼쳐 작업 공간을 넓힙니다. 입력 중인 내용은 유지됩니다.'],
   'tip.create': ['入力した名前と動画の言語でプロジェクトを新しく作ります。', 'Create a new project with the name and video language entered.', '用输入的名称和视频语言新建项目。', '입력한 이름과 영상 언어로 새 프로젝트를 만듭니다.'],
   'tip.projectDelete': ['このプロジェクトと、そのフォルダー・出力ファイルを削除します（確認画面が出ます。元の素材ファイルは消えません）。', 'Delete this project with its folder and output files (you will be asked to confirm; your original footage is not touched).', '删除此项目及其文件夹和输出文件（会先确认；原始素材不会被删除）。', '이 프로젝트와 폴더·출력 파일을 삭제합니다(확인 창이 나옵니다. 원본 소재는 지워지지 않습니다).'],
   'tip.deleteConfirm': ['確認した内容で削除を実行します。', 'Carry out the deletion described above.', '按上述内容执行删除。', '안내한 내용대로 삭제를 실행합니다.'],

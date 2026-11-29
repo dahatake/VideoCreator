@@ -147,6 +147,20 @@ public sealed class BodyTrimTests
     }
 
     [Fact]
+    public void Body_window_excludes_words_outside_its_bounds_even_within_one_sentence()
+    {
+        var tr = new Transcript
+        {
+            Provider = "fixture", Language = "en-US", Duration = 20,
+            Words = [new("w0", 2, 3, "before", 1), new("w1", 5, 6, "inside", 1), new("w2", 9, 10, "after", 1)],
+            Sentences = [new(0, 2, 10, "before inside after", 1, 0, 2)],
+        };
+        var sliced = new BodyWindow(new(4, 8)).Slice(tr);
+        Assert.Equal(new Word("w1", 1, 2, "inside", 1), Assert.Single(sliced.Words));
+        Assert.Equal(new Sentence(0, 1, 2, "inside", 1, 0, 0), Assert.Single(sliced.Sentences));
+    }
+
+    [Fact]
     public async Task Body_plan_keeps_the_whole_interval_not_the_presets_short_highlight_or_internal_silence_cuts()
     {
         var main = Asset(duration: 300);
@@ -273,6 +287,11 @@ public sealed class BodyTrimTests
             var applied = runtime.Store.Get<Project>(Kinds.Project, project.Id)!.BodyTrim!;
             Assert.InRange(applied.Start, 1.5, 1.8);
             Assert.InRange(applied.End, 9.4, 9.7);
+            using var tooShortForSeries = await http.PostAsJsonAsync("/api/projects/p/jobs",
+                new { preset_ids = new[] { "P4" }, options = new { bgm = "none", parts = 2 } }, ct);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, tooShortForSeries.StatusCode);
+            var validation = await tooShortForSeries.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            Assert.Equal("E-SERIES-PARTS", validation.GetProperty("error").GetProperty("code").GetString());
             using var response = await http.PostAsJsonAsync("/api/projects/p/jobs",
                 new { preset_ids = new[] { "P8" }, options = new { bgm = "none", sfx = false } }, ct);
             Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);

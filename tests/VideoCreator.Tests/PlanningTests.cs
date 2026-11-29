@@ -9,6 +9,18 @@ public class PlanningTests
 {
     static readonly Transcript Tr = Fixtures.Talk;
 
+    [Fact] // a chosen BGM is always added; "パターンに任せる" uses registered music even when the pattern itself has no BGM
+    public void Registered_or_chosen_bgm_is_always_used()
+    {
+        foreach (var auto in new string?[] { null, "", "auto" })
+        {
+            Assert.Equal("scene", Pipeline.PipelineRunner.EffectiveBgm(auto, 3));
+            Assert.Equal(auto, Pipeline.PipelineRunner.EffectiveBgm(auto, 0));
+        }
+        foreach (var chosen in new[] { "bgm_user", "scene", "none" })
+            Assert.Equal(chosen, Pipeline.PipelineRunner.EffectiveBgm(chosen, 3));
+    }
+
     [Fact]
     public void Transcript_fixture_is_parsed_into_sentences_with_word_ranges()
     {

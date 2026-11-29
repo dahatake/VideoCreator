@@ -115,9 +115,30 @@ public sealed record MediaInfo
     public double Fps { get; init; }
     public bool Vfr { get; init; }
     public int AudioChannels { get; init; }
+    /// <summary>First audio stream: codec, sample rate (Hz) and bit rate (bit/s); 0 / "" = unknown (assets probed by older versions).</summary>
+    public string AudioCodec { get; init; } = "";
+    public int AudioSampleRate { get; init; }
+    public long AudioBitrate { get; init; }
     public string VideoCodec { get; init; } = "";
     public string Container { get; init; } = "";
     public double Aspect => Height == 0 ? 0 : (double)Width / Height;
+}
+
+/// <summary>
+/// A meeting recording (Teams / Zoom / Webex / Google Meet) used without its participant tiles: <see cref="SourceAsset.Path"/> and
+/// <see cref="SourceAsset.Media"/> then describe a cropped working copy of the shared screen, and this keeps the registered file.
+/// The copy has the source's timestamps and audio stream unchanged, so sync, transcript and selected scenes stay valid.
+/// </summary>
+public sealed record MeetingView
+{
+    public required string OriginalPath { get; init; }
+    public required MediaInfo OriginalMedia { get; init; }
+    /// <summary>The shared screen in the registered file's pixels (rotation applied).</summary>
+    public required PixelRect Crop { get; init; }
+    /// <summary>Share of the analysed frames that showed this layout (0..1).</summary>
+    public double Coverage { get; init; }
+    /// <summary>When the recording showed the shared screen (own time); outside these the crop may show other content.</summary>
+    public List<Interval> Shares { get; init; } = [];
 }
 
 public sealed record SourceAsset
@@ -165,6 +186,20 @@ public sealed record SourceAsset
     /// <summary>Where the recording shows a slide of <see cref="Deck"/> (this asset's own time); empty without a deck.</summary>
     public List<SlideSpan> SlideSpans { get; init; } = [];
     public List<string> Warnings { get; init; } = [];
+    /// <summary>A Teams / Zoom / Webex / Google Meet recording: participant faces and icons beside the shared screen are removed unless <see cref="KeepParticipants"/>.</summary>
+    public bool MeetingRecording { get; init; }
+    /// <summary>Meeting recordings only: use the whole frame, participant tiles included (default false = only the shared screen).</summary>
+    public bool KeepParticipants { get; init; }
+    /// <summary>Set while <see cref="Path"/>/<see cref="Media"/> are the participant-free working copy of a meeting recording.</summary>
+    public MeetingView? MeetingView { get; init; }
+    /// <summary>The registered file (the original, also while a meeting recording is used through its cropped copy).</summary>
+    [JsonIgnore] public string OriginalPath => MeetingView?.OriginalPath ?? Path;
+    /// <summary>Identifies the picture of <see cref="Path"/>: the file hash, plus the crop while the cropped working copy is used.</summary>
+    [JsonIgnore] public string ContentKey => MeetingView == null ? Sha256 : $"{Sha256}|{ViewFolder}";
+    /// <summary>Sub-folder for analysis of the cropped working copy inside the file's cache folder ("" for the registered picture).</summary>
+    [JsonIgnore] public string ViewFolder => MeetingView is { Crop: var c } ? $"meeting-{c.X}_{c.Y}_{c.W}_{c.H}" : "";
+    /// <summary>This asset as registered (the meeting crop undone).</summary>
+    public SourceAsset Registered() => MeetingView is { } v ? this with { Path = v.OriginalPath, Media = v.OriginalMedia, MeetingView = null, PipContent = null } : this;
 
     /// <summary>This asset's own time for master time <paramref name="masterT"/> (identity for the master itself).</summary>
     public double CameraTime(double masterT, string masterId) => Id == masterId ? masterT : masterT + (SyncMap.Count > 0 ? MapDelay(masterT) : SyncOffset + SyncDriftPpm * 1e-6 * masterT);
@@ -540,6 +575,8 @@ public sealed record AudioSpec
     public double BgmSpeechLd { get; init; } = 14;
     /// <summary>Loudness of the edited dialogue (LUFS): estimated when planning; the renderer measures the edited dialogue and uses that.</summary>
     public double? SpeechLufs { get; init; }
+    /// <summary>Rate (Hz) the renderer mixes at: set for each final render from the source (Renderer.FinalAudioFormat), never stored in the plan.</summary>
+    [JsonIgnore] public int SampleRate { get; init; } = 48000;
 }
 
 /// <summary>
@@ -625,6 +662,12 @@ public sealed record EditPlan
     /// <summary>News pattern: the fixed lower ticker with related items found by web search (each with its source and retrieval time). Null = no ticker.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NewsTicker? Ticker { get; init; }
+    /// <summary>Registered proper nouns of the project (display text and variants): captions, line wraps and staged reveals never cut inside one. Null = none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ProperNouns { get; init; }
+    /// <summary>Meeting recordings planned on their participant-free copy: asset id → the crop ("meeting-x_y_w_h", "" = whole frame). Rendering refuses a plan whose sources were changed since.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? SourceViews { get; init; }
     /// <summary>Length of the edited body (the timeline) — what the preset's duration range applies to.</summary>
     public double Duration => Timeline.Sum(c => c.Length);
     /// <summary>Length of the rendered file: body + enabled inserts.</summary>

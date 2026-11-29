@@ -155,7 +155,7 @@ public static class ProjectSnapshot
                     var name = file.ProjectName;
                     restored.Add(new(file.ProjectId, name, folder));
                     foreach (var r in imported.Where(r => r.Kind == Kinds.Asset))
-                        if (Json.Deserialize<SourceAsset>(r.Json) is { } a && !File.Exists(a.Path)) missing.Add(new(name, a.Path));
+                        if (Json.Deserialize<SourceAsset>(r.Json) is { } a && !File.Exists(a.OriginalPath)) missing.Add(new(name, a.OriginalPath));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
                 {

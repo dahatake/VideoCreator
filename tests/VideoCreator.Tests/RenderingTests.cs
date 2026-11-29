@@ -144,6 +144,29 @@ public class RenderingTests : IAsyncLifetime
         Assert.Equal(Ff.Threads, pa.EncoderThreads);
     }
 
+    [Fact] // the output audio is never below the source: a 96 kHz lossless master keeps its rate and its content above 24 kHz (lost by a 48 kHz mix), losslessly
+    public async Task Hi_res_lossless_source_renders_lossless_audio_at_the_source_rate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var src = Path.Combine(_dir, "hires.mkv");
+        await Ff.RunFfmpegCheckedAsync(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=130",
+            "-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*330*t)+0.05*sin(2*PI*30000*t)':s=96000:d=130",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "flac", "-ac", "2", "-shortest", src], ct);
+        var media = await new MediaProbe(Ff).ProbeAsync(src, ct);
+        Assert.Equal(("flac", 96000), (media.AudioCodec, media.AudioSampleRate));
+        var (plan, assets, ctx) = Build(src, 1280, 720);
+        assets["a1"] = assets["a1"] with { Media = media };
+
+        var outp = await new Renderer(Ff).RenderAsync(plan, ctx.Preset, assets, Path.Combine(_dir, "hires_final.mp4"), preview: false, ct);
+        var probe = await Ff.RunProbeAsync(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels,bits_per_raw_sample", "-of", "csv=p=0", outp.Path], ct);
+        Assert.Equal("flac,96000,2,24", probe.StdOut.Trim());
+        Assert.InRange(outp.LoudnessI, -15, -13);
+        Assert.True(outp.TruePeak <= -1.0, $"true peak {outp.TruePeak}");
+        var hf = await Ff.RunFfmpegAsync(["-hide_banner", "-ss", "2", "-t", "4", "-i", outp.Path, "-vn", "-af", "highpass=f=26000:poles=2,highpass=f=26000:poles=2,astats=measure_overall=RMS_level:measure_perchannel=none", "-f", "null", "-"], ct);
+        double rms = double.Parse(Regex.Matches(hf.StdErr, @"RMS level dB: (-?[\d.]+|-inf)").Last().Groups[1].Value.Replace("-inf", "-200"), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(rms > -50, $"30 kHz content lost: {rms:F1} dB above 26 kHz");
+    }
+
     [Fact]
     public async Task Preview_marks_final_only_checks_as_not_run_and_binds_plan_checks_to_the_plan()
     {

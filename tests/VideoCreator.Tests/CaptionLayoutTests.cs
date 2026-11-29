@@ -160,6 +160,49 @@ public class CaptionLayoutTests
 
     static string Compact(string s) => s.Replace(" ", "").Replace("　", "");
 
+    [Fact] // real case: the study look's two-stage reveal showed 「Ignit」 alone for 0.8 s ("Ignite 2026" split at the middle of its width)
+    public void Study_reveal_never_cuts_a_word_or_registered_noun()
+    {
+        var p = Fixtures.Presets["P10"];
+        Assert.True(p.Telop.IsStudy);
+        var plan = new EditPlan { EditplanId = "e", ProjectId = "p", Preset = p.Ref, Audio = new AudioSpec { Master = "a1" },
+            Telops = [new Telop { Id = "t1", Type = TelopType.Emphasis, Start = 0, End = 3, Text = "Ignite 2026", Style = "Emph", Animation = "two-stage" }] };
+        var ass = AssWriter.Write(plan, p);
+        Assert.DoesNotContain(@"Ignit{\alpha", ass);
+        Assert.Contains(@"Ignite{\alpha&HFF&} 2026", ass);
+
+        foreach (var text in new[] { "Ignite", "MicrosoftIgnite", "1234567", "パワープラットフォーム" })
+            Assert.Equal(-1, AssWriter.StudyRevealBoundary(text));
+        string[] keep = ["畠山", "Microsoft Ignite"];
+        foreach (var text in new[] { "畠山さん登場", "今日は畠山", "Microsoft Ignite 会場" })
+        {
+            int k = AssWriter.StudyRevealBoundary(text, keep);
+            Assert.False(JapaneseText.InsideTerm(text, k, keep), $"{text} @ {k}");
+        }
+    }
+
+    [Fact] // registered proper nouns stay whole in captions and line breaks, whatever their script (kanji names break freely otherwise)
+    public void Registered_proper_nouns_are_never_cut()
+    {
+        string[] keep = ["畠山", "Microsoft Ignite"];
+        var words = Words("今日", "は", "畠", "山", "さん", "が", "来", "ます", "。");
+        for (int max = 3; max <= 8; max++)
+        {
+            var caps = Texts(TelopBuilder.Chunk(words, max, keep: keep));
+            Assert.Contains(caps, c => c.Contains("畠山"));
+            Assert.DoesNotContain(caps, c => c.EndsWith('畠'));
+        }
+        for (double width = 2; width <= 10; width++)
+        {
+            var lines = JapaneseText.WrapLines("今日は畠山さんが来ます", width, 2, keep);
+            Assert.Contains(lines, l => l.Contains("畠山"));
+        }
+        var en = CaptionText.WrapLines("We all met at Microsoft Ignite this year", 12, 2, "en-US", keep);
+        Assert.Contains(en, l => l.Contains("Microsoft Ignite"));
+        Assert.Contains(AssWriter.CaptionLines("今日は畠山さんが来ます", Fixtures.Presets["P4"] with { Telop = Fixtures.Presets["P4"].Telop with
+            { Caption = Fixtures.Presets["P4"].Telop.Caption with { MaxLines = 2, MaxCharsPerLine = 4 } } }, 1920, "ja-JP", keep), l => l.Contains("畠山"));
+    }
+
     [Fact] // every writer, every telop type and the cards: not one displayed line starts or ends against the rules
     public void Ass_output_has_no_kinsoku_violation_in_any_item()
     {

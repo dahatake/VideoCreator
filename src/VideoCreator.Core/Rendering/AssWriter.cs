@@ -80,9 +80,9 @@ public static partial class AssWriter
         return Math.Clamp(fit, 1, p.Telop.Caption.MaxCharsPerLine);
     }
 
-    /// <summary>Displayed lines of a caption: one line, or up to caption.max_lines broken where kinsoku allows.</summary>
-    public static List<string> CaptionLines(string text, Preset p, int canvasWidth = 1080, string language = "ja-JP") =>
-        Planning.CaptionText.WrapLines(text, CaptionLineChars(p, canvasWidth), p.Telop.Caption.MaxLines, language);
+    /// <summary>Displayed lines of a caption: one line, or up to caption.max_lines broken where kinsoku allows and never inside a <paramref name="keep"/> term.</summary>
+    public static List<string> CaptionLines(string text, Preset p, int canvasWidth = 1080, string language = "ja-JP", IReadOnlyList<string>? keep = null) =>
+        Planning.CaptionText.WrapLines(text, CaptionLineChars(p, canvasWidth), p.Telop.Caption.MaxLines, language, keep);
 
     /// <summary>Font size that keeps the telop inside the horizontal safe zone (C-4): shrink instead of overflowing. <paramref name="scaleX"/> is the style's ScaleX (%).</summary>
     public static int FitFontSize(string text, int fontPx, int outline, int canvasWidth, int marginR, int scaleX = 100, string language = "ja-JP", int marginL = MarginL)
@@ -288,7 +288,7 @@ public static partial class AssWriter
             var style = t.Style;
             if (caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
             var (size, outline, scaleX) = Metrics(style, p);
-            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language) : [t.Text];
+            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL));
             if (placement.Positioned && t.Type != TelopType.Caption) fit = placement.FontSize;   // a moved caption keeps its per-line size
             var fx = Fx(t with { Animation = null }, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY, t.Type == TelopType.Tsukkomi ? Variety.TsukkomiPad : -1);
@@ -358,7 +358,7 @@ public static partial class AssWriter
             var style = t.Style;
             if (caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
             var (size, outline, _) = Metrics(style, p);
-            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language) : [t.Text];
+            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, language: plan.Language, marginL: g.MarginL));
             if (placement.Positioned && t.Type != TelopType.Caption) fit = placement.FontSize;   // a moved caption keeps its per-line size
             var fx = Fx(t with { Animation = null }, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY);
@@ -373,7 +373,7 @@ public static partial class AssWriter
             };
             int layer = caption ? CaptionLayer : top ? TopLayer : PunchLayer;
             var text = string.Join(@"\N", lines.Select(Escape));
-            foreach (var (phaseStart, phaseEnd, phaseText) in StudyStages(t, p, text))
+            foreach (var (phaseStart, phaseEnd, phaseText) in StudyStages(t, p, text, plan.ProperNouns))
             foreach (var (s, e) in ins.Count == 0 ? [(phaseStart, phaseEnd)] : Planning.InsertMap.Span(ins, phaseStart, phaseEnd))
             {
                 if (under != null) sb.AppendLine($"Dialogue: {(top ? TopUnder : CaptionUnder)},{Time(s)},{Time(e)},{under},,0,0,0,,{fx}{phaseText}");
@@ -386,10 +386,10 @@ public static partial class AssWriter
 
     const double StudyRevealDelay = 0.8;
 
-    static List<(double Start, double End, string Text)> StudyStages(Telop telop, Preset preset, string text)
+    static List<(double Start, double End, string Text)> StudyStages(Telop telop, Preset preset, string text, IReadOnlyList<string>? keep)
     {
         int split = preset.Telop.IsStudy && telop.Type == TelopType.Emphasis && telop.Animation == "two-stage"
-            ? StudyRevealBoundary(telop.Text) : -1;
+            ? StudyRevealBoundary(telop.Text, keep) : -1;
         if (split < 0 || telop.End - telop.Start < 2 * StudyRevealDelay)
             return [(telop.Start, telop.End, text)];
 
@@ -401,7 +401,9 @@ public static partial class AssWriter
         ];
     }
 
-    static int StudyRevealBoundary(string text)
+    /// <summary>Where stage one of a two-stage reveal ends: near the middle of the phrase, but only at a point a line could break —
+    /// never inside a word (「Ignit｜e」), a number or a registered proper noun. -1 = show the phrase at once.</summary>
+    public static int StudyRevealBoundary(string text, IReadOnlyList<string>? keep = null)
     {
         var boundaries = StringInfo.ParseCombiningCharacters(text);
         if (boundaries.Length < 2) return -1;
@@ -410,10 +412,14 @@ public static partial class AssWriter
         int split = -1; double distance = double.MaxValue;
         for (int i = 1; i < boundaries.Length; i++)
         {
-            double left = Planning.JapaneseText.DisplayWidth(text[..boundaries[i]]);
+            int k = boundaries[i];
+            double left = Planning.JapaneseText.DisplayWidth(text[..k]);
             if (left < 2 || width - left < 2) continue;
-            double candidate = Math.Abs(left - target);
-            if (candidate < distance) { split = boundaries[i]; distance = candidate; }
+            double penalty = Planning.JapaneseText.BreakPenalty(text[k - 1], text[k]);
+            if (penalty >= Planning.JapaneseText.Forbidden || Planning.JapaneseText.InsideWord(text[..k], text[k..])
+                || Planning.JapaneseText.InsideTerm(text, k, keep)) continue;
+            double candidate = Math.Abs(left - target) + penalty * 0.15;
+            if (candidate < distance) { split = k; distance = candidate; }
         }
         return split;
     }
@@ -528,7 +534,7 @@ public static partial class AssWriter
             var style = t.Style;
             if (t.Type == TelopType.Caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
             var (size, outline, _) = Metrics(style, p);
-            var lines = t.Type == TelopType.Caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language) : [t.Text];
+            var lines = t.Type == TelopType.Caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, language: plan.Language, marginL: g.MarginL));
             if (placement.Positioned && t.Type != TelopType.Caption) fit = placement.FontSize;   // a moved caption keeps its per-line size
             var fx = Fx(t, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY);
@@ -654,7 +660,7 @@ public static partial class AssWriter
             {
                 sb.AppendLine((++i).ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine($"{SrtTime(s)} --> {SrtTime(e)}");
-                foreach (var line in p == null ? [Planning.JapaneseText.KinsokuSafe(t.Text)] : CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language)) sb.AppendLine(line);
+                foreach (var line in p == null ? [Planning.JapaneseText.KinsokuSafe(t.Text)] : CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns)) sb.AppendLine(line);
                 sb.AppendLine();
             }
         return sb.ToString();

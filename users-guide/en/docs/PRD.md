@@ -171,7 +171,7 @@
 | Duration | 10 s–3 h; >3 h warn/suggest split, not error. Below preset minimum/few scenes may yield fewer than three FR-SEL-08 |
 | Audio | Required; silent warns except P9 |
 | Video output | H.264 High,1080×1920, source fps≤60/default30, CRF18–20,+faststart |
-| Audio output | AAC-LC48k stereo192kbps,−14±1 LUFS,TP≤−1 dBTP |
+| Audio output | Stereo, −14±1 LUFS, TP≤−1 dBTP. The format follows the source (master audio) so the output never falls below it: lossy sources at or below 48 kHz and 512 kbps (meeting recordings, typical camera footage) get AAC-LC 48k at least 256 kbps (higher when the source bitrate is higher, up to 512 kbps); uncompressed or lossless audio (PCM, FLAC, ALAC…), sources above 48 kHz and sources above 512 kbps get 24-bit FLAC (lossless, in the MP4) at the source sample rate (48–192 kHz), and are edited and mixed at that rate |
 | Sidecars | Full selected speech SRT, distinct from burned-in①/exempt S-01; EditPlan JSON; three PNG thumbnails; same plan_hash |
 
 ---

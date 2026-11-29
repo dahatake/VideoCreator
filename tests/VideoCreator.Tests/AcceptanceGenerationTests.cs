@@ -52,6 +52,53 @@ public sealed class AcceptanceGenerationTests : IDisposable
         Assert.True(File.Exists(store.Get<Render>(Kinds.Render, candidate.PreviewRenderId!)!.Path));
     }
 
+    [Fact]
+    public async Task Trimmed_series_and_shorts_render_only_from_the_saved_body()
+    {
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        Directory.CreateDirectory(_root);
+        var src = Path.Combine(_root, "trimmed-source.mp4");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=150",
+            "-f", "lavfi", "-i", "sine=f=330:d=150", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", src], Ct);
+        var data = Path.Combine(_root, "data");
+        using var store = new Store(Path.Combine(data, "db.sqlite"));
+        var project = new Project { Id = "p_trim_modes", Name = "Trimmed output", Directory = Path.Combine(_root, "project") };
+        var asset = new SourceAsset { Id = "main", ProjectId = project.Id, Path = src, Sha256 = new string('b', 64),
+            Role = AssetRole.Main, Media = Fixtures.Landscape(150) with { Width = 320, Height = 180 } };
+        store.Put(Kinds.Project, project.Id, null, project);
+        store.Put(Kinds.Asset, asset.Id, project.Id, asset);
+        store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
+        var runner = new PipelineRunner(new() { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, Asr = new FixedTranscriber(150) });
+        var options = new JobOptions { Bgm = "none", Sfx = false, BodyTrim = new(asset.Id, 10.25, 139.75), Parts = 2, ShortCount = 1 };
+        var progress = new VideoCreator.Media.SyncProgress<JobUpdate>(_ => { });
+        var series = await runner.GenerateAsync(new Job { Id = "series", ProjectId = project.Id, PresetIds = ["P4"], Options = options }, progress, Ct);
+        var shorts = await runner.GenerateAsync(new Job { Id = "short", ProjectId = project.Id, PresetIds = ["P12"], Options = options }, progress, Ct);
+
+        EditPlan LoadPlan(string id)
+        {
+            var candidate = store.Get<Candidate>(Kinds.Candidate, id)!;
+            Assert.NotNull(candidate.PreviewRenderId);
+            var plan = store.Get<EditPlan>(Kinds.EditPlan, candidate.EditPlanId!)!;
+            Assert.Null(plan.BodyRange);
+            Assert.All(plan.Timeline, c =>
+            {
+                Assert.InRange(c.MasterIn, 10.25, 139.75);
+                Assert.InRange(c.MasterOut, 10.25, 139.75 + 1e-8);
+            });
+            return plan;
+        }
+
+        Assert.Equal(2, series.CandidateIds.Count);
+        var seriesPlans = series.CandidateIds.Select(LoadPlan).ToList();
+        Assert.Equal([1, 2], seriesPlans.Select(p => p.Series!.Part));
+        Assert.Equal(10.25, seriesPlans[0].Series!.Body.T0);
+        Assert.Equal(139.75, seriesPlans[1].Series!.Body.T1);
+        var shortPlan = LoadPlan(Assert.Single(shorts.CandidateIds));
+        Assert.Null(shortPlan.Series);
+        Assert.False(shortPlan.Canvas.IsLandscape);
+        Assert.InRange(shortPlan.Duration, Fixtures.Presets["P12"].Target.Min, Fixtures.Presets["P12"].Target.Max);
+    }
+
     sealed class FixedTranscriber(double duration) : ITranscriber
     {
         public int Calls;

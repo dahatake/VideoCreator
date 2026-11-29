@@ -29,7 +29,9 @@ public static class TelopBuilder
         return res;
     }
 
-    public static List<Telop> Build(IReadOnlyList<Clip> clips, Transcript tr, Preset p, string hook, string headline, IReadOnlyList<string> emphasis, List<string> notes)
+    /// <param name="keep">Registered proper nouns: captions and emphasis phrases are never cut inside one.</param>
+    public static List<Telop> Build(IReadOnlyList<Clip> clips, Transcript tr, Preset p, string hook, string headline, IReadOnlyList<string> emphasis, List<string> notes,
+        IReadOnlyList<string>? keep = null)
     {
         var telops = new List<Telop>();
         double total = clips.Sum(c => c.Length);
@@ -43,7 +45,7 @@ public static class TelopBuilder
             foreach (var group in mapped.GroupBy(m => m.ClipIndex))
             {
                 double clipEnd = clips.Take(group.Key + 1).Sum(c => c.Length);
-                foreach (var chunk in Chunk(group.ToList(), Rendering.AssWriter.CaptionLineChars(p) * cap.MaxLines, tr.Language))
+                foreach (var chunk in Chunk(group.ToList(), Rendering.AssWriter.CaptionLineChars(p) * cap.MaxLines, tr.Language, keep))
                 {
                     var text = CaptionText.Join(chunk.Select(c => c.Word.Text), tr.Language);
                     if (text.Length == 0) continue;
@@ -88,7 +90,7 @@ public static class TelopBuilder
             }
             // Fill sparse stretches with short, verbatim phrases; never invent text or change captions.
             foreach (var group in mapped.GroupBy(m => m.ClipIndex))
-            foreach (var chunk in Chunk(group.ToList(), 8, tr.Language))
+            foreach (var chunk in Chunk(group.ToList(), 8, tr.Language, keep))
             {
                 var text = CaptionText.Join(chunk.Select(m => m.Word.Text), tr.Language);
                 double start = chunk[0].Start, end = Math.Min(clips.Take(group.Key + 1).Sum(c => c.Length), Math.Max(chunk[^1].End, start + EmphasisSeconds));
@@ -122,11 +124,11 @@ public static class TelopBuilder
     /// preferring 文節 boundaries and breath pauses, and avoiding flickering captions shorter than <see cref="MinCaptionSec"/>
     /// and greedy orphans like 「…いっぱい」+「ですよ」.
     /// </summary>
-    public static List<List<Mapped>> Chunk(List<Mapped> words, int maxChars, string language = "ja-JP")
+    public static List<List<Mapped>> Chunk(List<Mapped> words, int maxChars, string language = "ja-JP", IReadOnlyList<string>? keep = null)
     {
         var res = new List<List<Mapped>>();
         var phrase = new List<Mapped>();
-        void Flush() { if (phrase.Count > 0) res.AddRange(Balance(phrase, maxChars, language)); phrase = []; }
+        void Flush() { if (phrase.Count > 0) res.AddRange(Balance(phrase, maxChars, language, keep)); phrase = []; }
         for (int i = 0; i < words.Count; i++)
         {
             if (phrase.Count > 0 && (words[i].Start - phrase[^1].End > 0.6 || words[i].Word.Speaker != phrase[^1].Word.Speaker)) Flush();
@@ -137,7 +139,7 @@ public static class TelopBuilder
         return res.Where(c => c.Any(x => !JapaneseText.IsPunct(x.Word.Text))).ToList();
     }
 
-    static List<List<Mapped>> Balance(List<Mapped> ws, int maxChars, string language)
+    static List<List<Mapped>> Balance(List<Mapped> ws, int maxChars, string language, IReadOnlyList<string>? keep)
     {
         int n = ws.Count;
         // width as displayed (、→ full-width space inside a caption, trimmed at its edges), not a sum of per-word widths
@@ -159,6 +161,15 @@ public static class TelopBuilder
         Array.Fill(best, double.PositiveInfinity); best[0] = 0;
         // a katakana/Latin/number word split by ASR into several tokens is one unit: never cut, shrunk to fit if longer than a caption
         var unitStart = Enumerable.Range(0, n + 1).Select(k => language != "ja-JP" || k == 0 || k == n || !JapaneseText.InsideWord(raw[k - 1], raw[k])).ToArray();
+        // so is a registered proper noun, whatever its script (「畠｜山」, "Microsoft｜Ignite"); matched with spaces removed, as ASR tokens carry none
+        if (keep is { Count: > 0 })
+        {
+            static string Bare(string s) => new(s.Where(c => !char.IsWhiteSpace(c)).ToArray());
+            var terms = keep.Select(Bare).Where(t => t.Length >= 2).ToList();
+            var joined = string.Concat(raw.Select(Bare));
+            for (int k = 1, at = Bare(raw[0]).Length; k < n; at += Bare(raw[k]).Length, k++)
+                if (JapaneseText.InsideTerm(joined, at, terms)) unitStart[k] = false;
+        }
         for (int j = 1; j <= n; j++)
         {
             if (!unitStart[j]) continue;

@@ -963,7 +963,6 @@ async function project(id, showSettings = false) {
   const mainAsset = assets.find(a => a.audio_ref && a.media.audio_channels > 0) ?? assets.find(a => a.role === 'main') ?? assets[0];
   const trimMain = assets.find(a => a.role === 'main' && a.media.width > 0) ?? assets.find(a => a.role === 'cam_a') ?? assets.find(a => a.role === 'cam_b') ?? mainAsset;
   const savedTrim = d.project.body_trim?.asset_id === trimMain?.id ? d.project.body_trim : null;
-  if (d.project.body_trim) { opts.series = false; opts.short = 'off'; }
   const mainLandscape = !!mainAsset && mainAsset.media.width > mainAsset.media.height * 1.05;
   const orientationLabel = (o) => ({ portrait: trUi('out.portrait'), landscape: trUi('out.landscape') }[o] ?? trUi('out.auto', [mainLandscape ? trUi('out.shapeLandscape') : trUi('out.shapePortrait')]));
   const multiPlanner = (p) => ['switch', 'screen', 'pip'].includes(p.planner);
@@ -993,12 +992,20 @@ async function project(id, showSettings = false) {
   try {
     const savedGroups = JSON.parse(localStorage.getItem('vc.genGroups') ?? '{}');
     if (savedGroups && typeof savedGroups === 'object' && !Array.isArray(savedGroups)) groupState = savedGroups;
-  } catch { /* Storage restrictions must not prevent editing a project. */ }
+  } catch (error) { console.warn('Could not restore project panel state:', error); }
   const group = (key, title, body, { open = true, id = '', titleId = '' } = {}) => `
         <details class="setgroup" data-group="${key}" ${id ? `id="${id}"` : ''} ${(groupState[key] ?? open) ? 'open' : ''}>
           <summary><h3 ${titleId ? `id="${titleId}"` : ''}>${title}</h3><span class="caption group-sum" id="sum-${key}"></span></summary>
           <div class="stack setgroup-body">${body}</div>
         </details>`;
+  // scene-card thumbnails are re-rendered in place after (re)creation, so the panel keeps its scroll position and unsaved inputs
+  const cardAt = (t) => t < 60 ? trUi('m247', [t.toFixed(1)]) : fmt(t);
+  const cardOrigin = (img) => (img.brand_path ?? assets.find(a => a.id === img.asset_id)?.path ?? trUi('m248')).split(/[\\/]/).pop();
+  const cardThumbs = (made) => made.length ? `<div class="row" style="flex-wrap:wrap">${made.map((img, i) => {
+    const revision = encodeURIComponent(img.path.split(/[\\/]/).at(-2) ?? '');
+    return `<figure style="margin:0;width:120px"><img src="/api/projects/${encodeURIComponent(id)}/scene-cards/${i}?v=${revision}" alt="${trUi('card.imageAlt', [i + 1, esc(cardAt(img.source_t))])}" style="width:120px;height:90px;object-fit:contain"><figcaption class="caption">${esc(cardOrigin(img))} · ${esc(cardAt(img.source_t))}</figcaption></figure>`;
+  }).join('')}</div><p class="caption">${trUi('m252', [made.length])}</p>` : '';
+  const cardSkipNote = (made) => trUi('m264', [made.length ? trUi('m251', [made.length]) : '']);
 
   main.innerHTML = `
     <div class="fit-top">
@@ -1017,8 +1024,9 @@ async function project(id, showSettings = false) {
       <p class="caption" id="video-language-help">${trUi('video.languageHelp')}</p><div id="video-language-message" role="status"></div>
     </div>
     <div class="grid cols-steps">
-      <section class="card step-col" aria-labelledby="h-src">
-        <h2 id="h-src">${trUi('m281')}</h2>
+      <section class="card step-col" data-panel="source" aria-labelledby="h-src">
+        <h2 id="h-src"><button type="button" class="step-toggle" aria-expanded="true" aria-controls="source-panel"><span>${trUi('m281')}</span><span class="step-toggle-icon" aria-hidden="true"></span></button></h2>
+        <div class="step-content" id="source-panel">
         <div class="col-body">
         <div class="drop" id="drop">
           <p><b>${trUi('m282')}</b></p>
@@ -1027,6 +1035,8 @@ async function project(id, showSettings = false) {
           <fluent-button id="pick">${trUi('m284')}</fluent-button>
           <div id="upload" class="stack" style="margin-top:12px"></div>
         </div>
+        <label class="caption meeting-new" style="display:block;margin-top:8px"><input type="checkbox" id="meetingNew"> <b>${trUi('meeting.label')}</b></label>
+        <p class="caption">${trUi('meeting.newHelp')}</p>
         <details style="margin-top:12px"><summary class="caption">${trUi('m285')}</summary>
           <form id="byPath" class="row" style="margin-top:8px"><fluent-text-input id="path" placeholder="C:\\Videos\\stream.mp4" style="flex:1" aria-label="${trUi('m286')}"></fluent-text-input><fluent-button type="submit">${trUi('m287')}</fluent-button></form>
         </details>
@@ -1035,8 +1045,13 @@ async function project(id, showSettings = false) {
         ${assets.map((a, ai) => `
           <div class="asset">
             <div>
-              ${assets.length > 1 ? assetChip(ai) : ''}<b id="asset-name-${esc(a.id)}">${esc(a.path.split(/[\\/]/).pop())}</b>
+              ${assets.length > 1 ? assetChip(ai) : ''}<b id="asset-name-${esc(a.id)}">${esc((a.meeting_view?.original_path ?? a.path).split(/[\\/]/).pop())}</b>
               <div class="caption">${fmt(a.media.duration)} · ${a.media.width}×${a.media.height} · ${a.media.fps.toFixed(2)}fps${a.media.vfr ? '（VFR）' : ''} · ${a.media.audio_channels ? trUi('m165') : trUi('m166')} · ${esc(a.media.video_codec)}</div>
+              <div class="stack meeting-box">
+                <label class="caption" style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" class="meeting" data-asset="${esc(a.id)}" ${a.meeting_recording ? 'checked' : ''}> ${trUi('meeting.label')}</label>
+                ${a.meeting_recording ? `<label class="caption" style="display:flex;gap:6px;align-items:flex-start;margin-left:24px"><input type="checkbox" class="removeTiles" data-asset="${esc(a.id)}" ${a.keep_participants ? '' : 'checked'}> <span>${trUi('meeting.remove')}</span></label>
+                <span class="caption" style="margin-left:24px">${a.keep_participants ? trUi('meeting.kept') : a.meeting_view ? trUi('meeting.cropped', [a.meeting_view.crop.w, a.meeting_view.crop.h, a.meeting_view.original_media.width, a.meeting_view.original_media.height]) : trUi('meeting.pending')}</span>` : ''}
+              </div>
               ${a.warnings.map(w => `<div class="caption warn">${esc(serverText(w))}</div>`).join('')}
               ${assets.length > 1 ? `<div class="role-field"><span class="caption" id="role-label-${esc(a.id)}">${trUi('m167')}</span>
                 <div class="role-pick" role="radiogroup" aria-labelledby="role-label-${esc(a.id)} asset-name-${esc(a.id)}" data-asset="${esc(a.id)}">${Object.entries(roleLabel).map(([k, v]) => {
@@ -1063,28 +1078,13 @@ async function project(id, showSettings = false) {
             </div>
             <fluent-badge appearance="tint" color="${rights.has(a.id) ? 'success' : 'warning'}">${rights.has(a.id) ? trUi('m171') : trUi('m172')}</fluent-badge>
           </div>`).join('')}
-        ${trimMain ? `<section class="stack" aria-labelledby="trim-title">
-          <h3 id="trim-title">${trUi('trim.title')}</h3>
-          <p class="caption">${trUi('trim.help')}</p>
-          <p class="caption">${trUi('trim.cost')}</p>
-          <video id="trim-player" controls preload="none" src="/api/assets/${encodeURIComponent(trimMain.id)}/source-preview" style="width:100%;max-width:480px" aria-label="${trUi('trim.title')}"></video>
-          <div class="row"><label>${trUi('pip.start')} <input class="native" id="trim-start" type="number" min="0" max="${trimMain.media.duration}" step="0.01" value="${savedTrim?.start ?? 0}"></label>
-            <label>${trUi('pip.end')} <input class="native" id="trim-end" type="number" min="0" max="${trimMain.media.duration}" step="0.01" value="${savedTrim?.end ?? trimMain.media.duration}"></label></div>
-          <div class="row"><fluent-button id="trim-current-start">${trUi('trim.currentStart')}</fluent-button><fluent-button id="trim-current-end">${trUi('trim.currentEnd')}</fluent-button></div>
-          <div class="row"><fluent-button id="trim-preview-start">${trUi('trim.previewStart')}</fluent-button><fluent-button id="trim-preview-end">${trUi('trim.previewEnd')}</fluent-button></div>
-          <fluent-button id="trim-analyze">${trUi('trim.analyze')}</fluent-button>
-          <div id="trim-analysis" class="stack" aria-live="polite"></div>
-          <fluent-button id="trim-suggest" disabled>${trUi('trim.suggest')}</fluent-button>
-          <fluent-button id="trim-auto">${trUi('trim.auto')}</fluent-button>
-          <fluent-button id="trim-save">${trUi('trim.save')}</fluent-button>
-          <fluent-button id="trim-reset">${trUi('trim.reset')}</fluent-button>
-          <div id="trim-message" role="status">${savedTrim ? info(trUi('trim.saved', [savedTrim.start, savedTrim.end])) : d.project.body_trim ? info(trUi('trim.mainChanged'), 'warning') : ''}</div>
-        </section>` : ''}
         ${assets.length > 1 ? '<div id="layoutPreview" aria-live="polite"></div>' : ''}
         </div>
+        </div>
       </section>
-      <section class="card step-col" aria-labelledby="h-pat">
-        <h2 id="h-pat">${trUi('m288')}</h2>
+      <section class="card step-col" data-panel="pattern" aria-labelledby="h-pat">
+        <h2 id="h-pat"><button type="button" class="step-toggle" aria-expanded="true" aria-controls="pattern-panel"><span>${trUi('m288')}</span><span class="step-toggle-icon" aria-hidden="true"></span></button></h2>
+        <div class="step-content" id="pattern-panel">
         <div class="col-body stack">
         <section class="stack" aria-labelledby="engage-image-title">
           <h3 id="engage-image-title">${trUi('engageImage.title')}</h3>
@@ -1115,11 +1115,29 @@ async function project(id, showSettings = false) {
           <p class="caption" id="short-help">${trUi('short.help', [shortPreset.target.duration_sec[0], shortPreset.target.duration_sec[1]])}</p>
         </section>` : ''}
         </div>
+        </div>
       </section>
-      <section class="card step-col" aria-labelledby="h-gen">
-        <h2 id="h-gen">${trUi('m290')}</h2>
+      <section class="card step-col" data-panel="settings" aria-labelledby="h-gen">
+        <h2 id="h-gen"><button type="button" class="step-toggle" aria-expanded="true" aria-controls="settings-panel"><span>${trUi('m290')}</span><span class="step-toggle-icon" aria-hidden="true"></span></button></h2>
+        <div class="step-content" id="settings-panel">
         <div id="settingsSaveMsg" aria-live="polite"></div>
         <div class="col-body stack" style="gap:var(--s8)">
+        ${trimMain ? group('trim', trUi('trim.title'), `
+          <p class="caption">${trUi('trim.help')}</p>
+          <p class="caption">${trUi('trim.cost')}</p>
+          <video id="trim-player" controls preload="none" src="/api/assets/${encodeURIComponent(trimMain.id)}/source-preview" style="width:100%;max-width:480px" aria-label="${trUi('trim.title')}"></video>
+          <div class="row"><label>${trUi('pip.start')} <input class="native" id="trim-start" type="number" min="0" max="${trimMain.media.duration}" step="0.01" value="${savedTrim?.start ?? 0}"></label>
+            <label>${trUi('pip.end')} <input class="native" id="trim-end" type="number" min="0" max="${trimMain.media.duration}" step="0.01" value="${savedTrim?.end ?? trimMain.media.duration}"></label></div>
+          <div class="row"><fluent-button id="trim-current-start">${trUi('trim.currentStart')}</fluent-button><fluent-button id="trim-current-end">${trUi('trim.currentEnd')}</fluent-button></div>
+          <div class="row"><fluent-button id="trim-preview-start">${trUi('trim.previewStart')}</fluent-button><fluent-button id="trim-preview-end">${trUi('trim.previewEnd')}</fluent-button></div>
+          <fluent-button id="trim-analyze">${trUi('trim.analyze')}</fluent-button>
+          <div id="trim-analysis" class="stack" aria-live="polite"></div>
+          <fluent-button id="trim-suggest" disabled>${trUi('trim.suggest')}</fluent-button>
+          <fluent-button id="trim-auto">${trUi('trim.auto')}</fluent-button>
+          <fluent-button id="trim-save">${trUi('trim.save')}</fluent-button>
+          <fluent-button id="trim-reset">${trUi('trim.reset')}</fluent-button>
+          <div id="trim-message" role="status">${savedTrim ? info(trUi('trim.saved', [savedTrim.start, savedTrim.end])) : d.project.body_trim ? info(trUi('trim.mainChanged'), 'warning') : ''}</div>
+        `, { open: !!d.project.body_trim, titleId: 'trim-title' }) : ''}
         ${group('output', trUi('out.title'), `
           <fluent-radio-group id="orientation" orientation="vertical" aria-labelledby="orientationTitle" value="${esc(opts.orientation)}">
             ${field(orientationLabel('auto'), '<fluent-radio slot="input" value="auto"></fluent-radio>')}
@@ -1154,15 +1172,6 @@ async function project(id, showSettings = false) {
           </select></label>
           <p class="caption">${trUi('m217')}</p>
           ${field(trUi('m202'), `<fluent-switch slot="input" id="sfx" ${opts.sfx ? 'checked' : ''}></fluent-switch>`)}
-          ${field(trUi('m203'), `<fluent-switch slot="input" id="tsukkomi" ${opts.tsukkomi ? 'checked' : ''}></fluent-switch>`)}
-          <div class="stack" id="tsukkomiStyleBox" style="margin-left:16px" ${opts.tsukkomi ? '' : 'hidden'}>
-            <span class="caption" id="tsukkomiStyleLabel">${trUi('m218')}</span>
-            <fluent-radio-group id="tsukkomiStyle" orientation="vertical" aria-labelledby="tsukkomiStyleLabel" value="${esc(opts.tsukkomi_style)}" ${opts.tsukkomi ? '' : 'disabled'}>
-              ${field(trUi('m204'), '<fluent-radio slot="input" value="auto"></fluent-radio>')}
-              ${field(trUi('m205'), '<fluent-radio slot="input" value="telop"></fluent-radio>')}
-              ${field(trUi('m206'), '<fluent-radio slot="input" value="card"></fluent-radio>')}
-            </fluent-radio-group>
-          </div>
           <label class="caption">${trUi('m219')}<input type="text" class="native" id="maskWords" maxlength="400" style="display:block;width:100%;margin-top:4px" value="${esc(opts.mask_words.join('、'))}" placeholder="${trUi('m220')}"></label>
           <details ${userBgm.length ? 'open' : ''}><summary class="caption">${trUi('m221', [userBgm.length ? trUi('m207', [userBgm.length]) : trUi('m208')])}</summary>
             ${userBgm.length ? `<ul class="notes bgm-list">${userBgm.map(b => `<li>${bgmItem(b)}
@@ -1205,6 +1214,15 @@ async function project(id, showSettings = false) {
           ${field(trUi('m238'), `<fluent-switch slot="input" id="openingSw" ${opts.opening ? 'checked' : ''} ${kitView.opening ? '' : 'disabled'}></fluent-switch>`)}
           ${field(trUi('m239'), `<fluent-switch slot="input" id="closingSw" ${opts.closing ? 'checked' : ''} ${kitView.closing ? '' : 'disabled'}></fluent-switch>`)}
           ${field(trUi('m240'), `<fluent-switch slot="input" id="cardsSw" ${opts.scene_cards ? 'checked' : ''}></fluent-switch>`)}
+          ${field(trUi('m203'), `<fluent-switch slot="input" id="tsukkomi" ${opts.tsukkomi ? 'checked' : ''}></fluent-switch>`)}
+          <div class="stack" id="tsukkomiStyleBox" style="margin-left:16px" ${opts.tsukkomi ? '' : 'hidden'}>
+            <span class="caption" id="tsukkomiStyleLabel">${trUi('m218')}</span>
+            <fluent-radio-group id="tsukkomiStyle" orientation="vertical" aria-labelledby="tsukkomiStyleLabel" value="${esc(opts.tsukkomi_style)}" ${opts.tsukkomi ? '' : 'disabled'}>
+              ${field(trUi('m204'), '<fluent-radio slot="input" value="auto"></fluent-radio>')}
+              ${field(trUi('m205'), '<fluent-radio slot="input" value="telop"></fluent-radio>')}
+              ${field(trUi('m206'), '<fluent-radio slot="input" value="card"></fluent-radio>')}
+            </fluent-radio-group>
+          </div>
           <details><summary class="caption">${kitView.registered ? trUi('m241') : trUi('m242')}</summary>
             <form id="kitForm" class="stack" style="margin-top:8px">
               <p class="caption">${trUi('m265')}</p>
@@ -1226,8 +1244,6 @@ async function project(id, showSettings = false) {
               const name = (p) => esc(p.split(/[\\/]/).pop());
               const bumpers = (kitView.kit?.files ?? []).filter(f => f.kind === 'opening' || f.kind === 'closing');
               const videos = assets.filter(a => a.media.duration > 0);
-              const at = (t) => t < 60 ? trUi('m247', [t.toFixed(1)]) : fmt(t);
-              const origin = (img) => (img.brand_path ?? assets.find(a => a.id === img.asset_id)?.path ?? trUi('m248')).split(/[\\/]/).pop();
               const previousSource = made[0]?.brand_path ? `brand:${made[0].brand_path}` : made[0]?.asset_id ? `asset:${made[0].asset_id}` : null;
               const sources = [
                 ...videos.map(a => ({ value: `asset:${a.id}`, label: `${name(a.path)}${rights.has(a.id) ? '' : trUi('m253')}`, group: 'project' })),
@@ -1243,12 +1259,9 @@ async function project(id, showSettings = false) {
                   ${field(trUi('m249'), '<fluent-radio slot="input" value="make"></fluent-radio>')}
                   ${field(trUi('m250'), '<fluent-radio slot="input" value="skip"></fluent-radio>')}
                 </fluent-radio-group>
-                <p class="caption" id="cardSkipNote" ${make ? 'hidden' : ''}>${trUi('m264', [made.length ? trUi('m251', [made.length]) : ''])}</p>
+                <p class="caption" id="cardSkipNote" ${make ? 'hidden' : ''}>${cardSkipNote(made)}</p>
                 <div class="stack" id="cardMakeBody" ${make ? '' : 'hidden'}>
-                ${made.length ? `<div class="row" style="flex-wrap:wrap">${made.map((img, i) => {
-                  const revision = encodeURIComponent(img.path.split(/[\\/]/).at(-2) ?? '');
-                  return `<figure style="margin:0;width:120px"><img src="/api/projects/${encodeURIComponent(id)}/scene-cards/${i}?v=${revision}" alt="${trUi('card.imageAlt', [i + 1, esc(at(img.source_t))])}" style="width:120px;height:90px;object-fit:contain"><figcaption class="caption">${esc(origin(img))} · ${esc(at(img.source_t))}</figcaption></figure>`;
-                }).join('')}</div><p class="caption">${trUi('m252', [made.length])}</p>` : ''}
+                <div class="stack" id="cardThumbs" ${made.length ? '' : 'hidden'}>${cardThumbs(made)}</div>
                   <label class="caption">${trUi('m260')}
                     <select class="native" id="cardSource" aria-label="${trUi('m261')}">
                       ${sourceOptions}
@@ -1256,7 +1269,8 @@ async function project(id, showSettings = false) {
                   </label>
                   <label class="caption">${trUi('m262')} <input class="native" type="number" id="cardCount" min="2" max="6" step="1" value="${made.length ? Math.max(2, made.length) : 4}" style="width:72px"></label>
                   <fluent-button id="makeCards" size="small" ${sources.length ? '' : 'disabled'}>${trUi(made.length ? 'card.recreate' : 'm263')}</fluent-button>
-                  ${made.length ? `<p class="caption">${trUi('card.recreateHelp')}</p>` : sources.length ? '' : `<p class="caption">${trUi('m259')}</p>`}
+                  <p class="caption" id="cardRecreateHelp" ${made.length ? '' : 'hidden'}>${trUi('card.recreateHelp')}</p>
+                  ${sources.length ? '' : `<p class="caption">${trUi('m259')}</p>`}
                 </div>`;
             })()}
             <div id="cardImageMsg" aria-live="polite"></div>
@@ -1278,6 +1292,7 @@ async function project(id, showSettings = false) {
             ${notReady ? `<span class="caption warnc" id="genHint">${notReady}</span>` : ''}
           </div>
         </div>
+        </div>
       </section>
     </div>
     </div>
@@ -1297,6 +1312,32 @@ async function project(id, showSettings = false) {
       </details>
     </section>`;
   document.body.classList.add('fit');
+  const panels = $$('.cols-steps > .step-col');
+  const saveGroupState = () => {
+    try { localStorage.setItem('vc.genGroups', JSON.stringify(groupState)); }
+    catch (error) { console.warn('Could not save project panel state:', error); }
+  };
+  const setPanelOpen = (panel, open, persist = true) => {
+    const button = $('.step-toggle', panel);
+    panel.classList.toggle('is-collapsed', !open);
+    button.setAttribute('aria-expanded', String(open));
+    $('.step-content', panel).hidden = !open;
+    groupState[`panel-${panel.dataset.panel}`] = open;
+    $('.fit-top').classList.toggle('all-collapsed', panels.every(p => p.classList.contains('is-collapsed')));
+    if (persist) saveGroupState();
+  };
+  panels.forEach(panel => {
+    const button = $('.step-toggle', panel);
+    setPanelOpen(panel, groupState[`panel-${panel.dataset.panel}`] !== false, false);
+    button.addEventListener('click', () => setPanelOpen(panel, button.getAttribute('aria-expanded') !== 'true'));
+  });
+  const hasUnsavedTrim = () => {
+    if (!trimMain) return false;
+    const trim = d.project.body_trim, start = $('#trim-start').value, end = $('#trim-end').value;
+    return !!(trim && trim.asset_id !== trimMain.id) || start === '' || end === '' ||
+      !Number.isFinite(Number(start)) || !Number.isFinite(Number(end)) ||
+      Number(start) !== (trim?.start ?? 0) || Number(end) !== (trim?.end ?? trimMain.media.duration);
+  };
   loadPatterns(id, presets);
   $('#project-video-language').addEventListener('change', async e => {
     const select = e.currentTarget, previous = d.project.language ?? 'ja-JP';
@@ -1407,7 +1448,10 @@ async function project(id, showSettings = false) {
         if (revision === saveRevision) status.textContent = trUi('m315');
         return true;
       } catch (e) {
-        if (revision === saveRevision) status.innerHTML = errorBar(e);
+        if (revision === saveRevision) {
+          if (!gone()) setPanelOpen($('.step-col[data-panel="settings"]'), true);
+          status.innerHTML = errorBar(e);
+        }
         return false;
       }
     };
@@ -1418,17 +1462,20 @@ async function project(id, showSettings = false) {
   let reuseAnalysis = true;
   const updateSums = () => {
     const set = (k, t) => { const el = $(`#sum-${k}`); if (el) el.textContent = t; };
+    const trim = d.project.body_trim, currentTrim = trim?.asset_id === trimMain?.id ? trim : null;
+    set('trim', trim && !currentTrim ? trUi('trim.mainChanged') : hasUnsavedTrim() ? trUi('trim.unsavedShort') :
+      currentTrim ? trUi('trim.range', [currentTrim.start, currentTrim.end]) : trUi('trim.off'));
     set('output', orientationLabel(opts.orientation));
     set('series', !opts.series ? trUi('m316') : opts.series_by === 'parts' ? trUi('m317', [opts.parts]) : trUi('m318', [opts.part_minutes]));
-    set('scope', opts.series ? trUi('m319') : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
+    set('scope', opts.series ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
     const bgm = $('#bgm'), bgmName = opts.bgm === 'auto' ? trUi('m169') : opts.bgm === 'none' ? trUi('m041') : opts.bgm === 'scene' ? trUi('m320') : bgm?.selectedOptions[0]?.textContent.trim() ?? trUi('m321');
-    set('sound', [`BGM ${bgmName}`, trUi('m324', [opts.sfx ? trUi('m322') : trUi('m323')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327'), ...(opts.mask_words.length ? [trUi('m328', [opts.mask_words.length])] : [])].join(trUi('m329')));
-    set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')])].join(trUi('m329')));
+    set('sound', [`BGM ${bgmName}`, trUi('m324', [opts.sfx ? trUi('m322') : trUi('m323')]), ...(opts.mask_words.length ? [trUi('m328', [opts.mask_words.length])] : [])].join(trUi('m329')));
+    set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327')].join(trUi('m329')));
     set('analysis', reuseAnalysis ? trUi('m334') : trUi('m335'));
   };
   $$('.setgroup').forEach(g => g.addEventListener('toggle', () => {
     groupState[g.dataset.group] = g.open;
-    try { localStorage.setItem('vc.genGroups', JSON.stringify(groupState)); } catch { /* Keep in-memory expander state. */ }
+    saveGroupState();
   }));
   const scopeCost = (list) => (list.find(s => s.scope === (opts.series ? 'full' : opts.scope)) ?? list[1]).cost;
   const showAnalysis = () => {
@@ -1461,15 +1508,14 @@ async function project(id, showSettings = false) {
     const on = opts.series, byParts = opts.series_by === 'parts', min = Number(opts.part_minutes), parts = Number(opts.parts);
     $('#partMin').disabled = !on || byParts; $('#partCount').disabled = !on || !byParts;
     $$('input[name=seriesBy]').forEach(r => { r.disabled = !on; });
-    $('#scopeBox').classList.toggle('muted-box', on); $('#scopeBox').inert = on; $('#scopeBox > .setgroup-body').hidden = on;
     $('#seriesHow').hidden = !on; updateSums();
     const el = $('#seriesInfo');
     if (!on) { $('#gen').textContent = trUi('m291'); el.textContent = trUi('m348'); return; }
     $('#gen').textContent = byParts && parts >= 2 ? trUi('m349', [seriesLabels(parts).length, seriesLabels(parts).slice(0, 3).join(trUi('m329')), parts > 3 ? '…' : '']) : trUi('m350');
     if (!estimate) { el.textContent = trUi('m351'); return; }
     // the length after jump cuts is known once the video has been transcribed (any earlier generation); otherwise the raw length is used
-    const se = estimate.series ?? {}, edited = se.edited_sec, base = edited ?? estimate.duration;
-    const basis = edited != null ? trUi('m352', [fmt(edited)]) : trUi('m353', [fmt(estimate.duration)]);
+    const se = estimate.series ?? {}, edited = se.edited_sec, duration = se.duration ?? estimate.duration, base = edited ?? duration;
+    const basis = edited != null ? trUi('m352', [fmt(edited)]) : trUi('m353', [fmt(duration)]);
     const max = se.max_parts ?? 0;
     $('#partCount').max = String(Math.max(2, max));
     if (byParts) {
@@ -1498,7 +1544,6 @@ async function project(id, showSettings = false) {
     saveOpts();
   });
   $('#sfx').addEventListener('change', () => { opts.sfx = $('#sfx').checked; saveOpts(); });
-  $('#tsukkomi').addEventListener('change', () => { opts.tsukkomi = $('#tsukkomi').checked; $('#tsukkomiStyle').disabled = !opts.tsukkomi; $('#tsukkomiStyleBox').hidden = !opts.tsukkomi; saveOpts(); });
   $('#orientation').addEventListener('change', async () => {
     const v = $$('#orientation fluent-radio').find(r => r.checked)?.value;
     if (!v || v === opts.orientation) return;
@@ -1508,7 +1553,6 @@ async function project(id, showSettings = false) {
     $$('#presets .preset').forEach((card, i) => { const icon = card.querySelector('.lp-card-icon'), html = layoutIcon(mainPresets[i]); if (icon && html) icon.outerHTML = html; });
     showLayout();
   });
-  $('#tsukkomiStyle').addEventListener('change', () => { const v = $$('#tsukkomiStyle fluent-radio').find(r => r.checked)?.value; if (v) { opts.tsukkomi_style = v; saveOpts(); } });
   const showShort = () => {
     const only = opts.short === 'only' && !!shortPreset, grid = $('#presets');
     grid.classList.toggle('muted-box', only); grid.inert = only; $('#shortOnlyNote').hidden = !only;
@@ -1523,6 +1567,8 @@ async function project(id, showSettings = false) {
   $('#openingSw').addEventListener('change', (e) => { opts.opening = e.target.checked; saveOpts(); });
   $('#closingSw').addEventListener('change', (e) => { opts.closing = e.target.checked; saveOpts(); });
   $('#cardsSw').addEventListener('change', (e) => { opts.scene_cards = e.target.checked; saveOpts(); });
+  $('#tsukkomi').addEventListener('change', () => { opts.tsukkomi = $('#tsukkomi').checked; $('#tsukkomiStyle').disabled = !opts.tsukkomi; $('#tsukkomiStyleBox').hidden = !opts.tsukkomi; saveOpts(); });
+  $('#tsukkomiStyle').addEventListener('change', () => { const v = $$('#tsukkomiStyle fluent-radio').find(r => r.checked)?.value; if (v) { opts.tsukkomi_style = v; saveOpts(); } });
   const cardRequests = new AbortController();
   { const prev = cleanup; cleanup = () => { cardRequests.abort(); prev?.(); }; }
   $('#kitBrowse').addEventListener('click', async () => {
@@ -1564,13 +1610,18 @@ async function project(id, showSettings = false) {
     msg.innerHTML = `<fluent-spinner size="small"></fluent-spinner> ${trUi('m367', [kind === 'brand' ? trUi('m366') : trUi('m248')])}`;
     try {
       const r = await api(`/api/projects/${id}/scene-cards`, { method: 'POST', body: kind === 'brand' ? { brand_path: ref, count, replace } : { asset_id: ref, count, replace }, signal: cardRequests.signal });
+      d.project.scene_card_images = r.images;
+      d.project.make_scene_card_images = true;
       opts.scene_cards = true; saveOpts();
-      sessionStorage.setItem(`cardImageMessage:${id}`, r.message);
-      router();
+      const cardsSw = $('#cardsSw'); if (cardsSw) cardsSw.checked = true;
+      const thumbs = $('#cardThumbs'); if (thumbs) { thumbs.innerHTML = cardThumbs(r.images); thumbs.hidden = !r.images.length; }
+      const skip = $('#cardSkipNote'); if (skip) skip.textContent = cardSkipNote(r.images);
+      const help = $('#cardRecreateHelp'); if (help) help.hidden = !r.images.length;
+      button.textContent = trUi(r.images.length ? 'card.recreate' : 'm263');
+      msg.innerHTML = info(serverText(r.message), 'success');
     } catch (e) { if (e.name !== 'AbortError') msg.innerHTML = errorBar(e); }
     finally { button.disabled = false; const gen = $('#gen'); if (gen) gen.disabled = false; $$('#cardMake fluent-radio').forEach(r => { r.disabled = false; }); }
   });
-  { const message = sessionStorage.getItem(`cardImageMessage:${id}`); sessionStorage.removeItem(`cardImageMessage:${id}`); if (message) $('#cardImageMsg').innerHTML = info(serverText(message), 'success'); }
   $('#kitForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!$('#kitRights').checked) { $('#kitMsg').innerHTML = info(trUi('m368'), 'warning'); $('#kitRights').focus(); return; }
@@ -1684,13 +1735,15 @@ async function project(id, showSettings = false) {
     if (roleFocus === aid) { roleFocus = null; setTimeout(() => { if (!gone()) group.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true }); }); }
   });
   $$('input.aref').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { audio_ref: i.checked })));
+  $$('input.meeting').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { meeting_recording: i.checked })));
+  $$('input.removeTiles').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { keep_participants: !i.checked })));
   $$('input.spk').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, i.value ? { speaker: Number(i.value) } : { clear_speaker: true })));
   $$('input.off').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { sync_offset: Number(i.value) })));
   if (trimMain) {
     const requests = new AbortController(), player = $('#trim-player'), message = $('#trim-message');
     { const prev = cleanup; cleanup = () => { requests.abort(); player.pause(); player.removeAttribute('src'); player.load(); prev?.(); }; }
     let analysis = null, stopAt = null;
-    const markUnsaved = () => { message.innerHTML = info(trUi('trim.unsaved'), 'warning'); };
+    const markUnsaved = () => { message.innerHTML = info(trUi('trim.unsaved'), 'warning'); updateSums(); };
     $('#trim-start').addEventListener('input', markUnsaved);
     $('#trim-end').addEventListener('input', markUnsaved);
     const showAnalysis = a => {
@@ -1733,13 +1786,11 @@ async function project(id, showSettings = false) {
         $('#trim-start').value = r.body_trim?.start ?? 0;
         $('#trim-end').value = r.body_trim?.end ?? trimMain.media.duration;
         message.innerHTML = info(r.body_trim ? trUi('trim.saved', [r.body_trim.start, r.body_trim.end]) : trUi('trim.cleared'), 'success');
-        if (r.body_trim) {
-          opts.series = false; opts.short = 'off';
-          $('#seriesSw').checked = false;
-          if ($('#shortMode')) $('#shortMode').value = 'off';
-          $('#shortCountRow')?.setAttribute('hidden', '');
-          showShort(); showSeries();
-        }
+        updateSums();
+        const nextEstimate = await api(`/api/projects/${id}/estimate?preset=${encodeURIComponent(selected)}`, { signal: requests.signal });
+        if (gone()) return;
+        estimate = nextEstimate;
+        showSeries();
       });
     };
     $('#trim-analyze').addEventListener('click', () => action(async () => {
@@ -1826,7 +1877,7 @@ async function project(id, showSettings = false) {
 
   // file input / drag & drop upload with progress (streams into the project folder)
   const upload = (file) => new Promise((resolve, reject) => {
-    const fd = new FormData(); fd.append('file', file);
+    const fd = new FormData(); fd.append('file', file); fd.append('meeting_recording', $('#meetingNew').checked ? 'true' : 'false');
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/projects/${id}/assets/upload`); xhr.setRequestHeader('X-VideoCreator', '1');
     $('#upload').innerHTML = `<span class="caption">${trUi('m376', [esc(file.name)])}</span><fluent-progress-bar id="up" max="100" value="0"></fluent-progress-bar>`;
@@ -1844,7 +1895,7 @@ async function project(id, showSettings = false) {
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) handle(f); });
   $('#byPath').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    try { await api(`/api/projects/${id}/assets`, { method: 'POST', body: { path: $('#path').value } }); router(); }
+    try { await api(`/api/projects/${id}/assets`, { method: 'POST', body: { path: $('#path').value, meeting_recording: $('#meetingNew').checked } }); router(); }
     catch (e) { $('#assetMsg').innerHTML = errorBar(e); }
   });
   $$('.rights').forEach(cb => cb.addEventListener('change', async () => {
@@ -1874,12 +1925,14 @@ async function project(id, showSettings = false) {
   $('#gen').addEventListener('click', async () => {
     if (notReady) {
       $('#genMsg').innerHTML = info(`${notReady}。`, 'warning');
+      setPanelOpen($('.step-col[data-panel="source"]'), true);
       (!assets.length ? $('#pick') : $$('.rights').find(c => !c.checked))?.focus();
       return;
     }
-    if (trimMain && (Number($('#trim-start').value) !== (d.project.body_trim?.start ?? 0) ||
-        Number($('#trim-end').value) !== (d.project.body_trim?.end ?? trimMain.media.duration))) {
-      $('#genMsg').innerHTML = info(trUi('trim.unsaved'), 'warning');
+    if (hasUnsavedTrim()) {
+      const mainChanged = d.project.body_trim && d.project.body_trim.asset_id !== trimMain.id;
+      $('#genMsg').innerHTML = info(mainChanged ? trUi('trim.mainChanged') : trUi('trim.unsaved'), 'warning');
+      $('[data-group="trim"]').open = true;
       $('#trim-save').focus();
       return;
     }

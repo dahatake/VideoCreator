@@ -18,7 +18,7 @@ export const TIPS = [
   ['#pdirBrowse', 'tip.pdirBrowse'], ['#pdirCheck', 'tip.pdirCheck'], ['#pdirApply', 'tip.pdirApply'], ['#pdirRestore', 'tip.pdirRestore'],
   ['#settings-body [id$="Pick"]', 'tip.aiPick'], ['#settings-body [id$="Test"]', 'tip.aiTest'], ['#settings-body [id$="Save"]', 'tip.aiSave'],
   ['#settings-body [id$="Forget"]', 'tip.aiForget'], ['#cLoad', 'tip.copilotLoad'], ['#replay-tour', 'tip.replayTour'],
-  ['#rename', 'tip.rename'], ['#rename-cancel', 'tip.renameCancel'], ['#pick', 'tip.pickFile'], ['#byPath fluent-button', 'tip.byPath'],
+  ['#rename', 'tip.rename'], ['#rename-cancel', 'tip.renameCancel'], ['.step-toggle', 'tip.stepPanel'], ['#pick', 'tip.pickFile'], ['#byPath fluent-button', 'tip.byPath'],
   ['.deck-del', 'tip.deckRemove'], ['.pip-scenes', 'tip.pipScenes'], ['.pip-save', 'tip.pipSave'],
   ['[data-share-bgm]', 'tip.bgmShare'], ['[data-del-bgm]', 'tip.bgmRemove'], ['#bgmForm fluent-button[type=submit]', 'tip.bgmAdd'],
   ['[data-del-shared]', 'tip.sharedBgmRemove'], ['#sharedBgmForm fluent-button[type=submit]', 'tip.sharedBgmAdd'],

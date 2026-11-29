@@ -97,7 +97,7 @@ public static class ScreenEnhancer
             var dir = Path.Combine(cacheRoot, asset.Sha256[..Math.Min(16, asset.Sha256.Length)], "sr");
             Directory.CreateDirectory(dir);
             string Key(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-                $"{asset.Sha256}|{group.Key.X},{group.Key.Y},{group.Key.W},{group.Key.H}|{fps}|{SuperResolution.Method}|{SuperResolution.DetailSigma}|{SuperResolution.DetailGain}|{s}")))[..16];
+                $"{asset.ContentKey}|{group.Key.X},{group.Key.Y},{group.Key.W},{group.Key.H}|{fps}|{SuperResolution.Method}|{SuperResolution.DetailSigma}|{SuperResolution.DetailGain}|{s}")))[..16];
             string I(double x) => x.ToString("0.###", CultureInfo.InvariantCulture);
             async Task Cut(Piece p, string dest) => await ff.RunFfmpegCheckedAsync(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-ss", I(p.T0), "-i", asset.Path, "-t", I(p.Len), "-an",
                 "-vf", $"crop={p.W}:{p.H}:{p.X}:{p.Y},fps={fps},format=yuv420p", "-c:v", "libx264", "-crf", "4", "-preset", "veryfast", dest], ct);

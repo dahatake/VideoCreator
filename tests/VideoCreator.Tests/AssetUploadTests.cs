@@ -82,6 +82,41 @@ public sealed class AssetUploadTests : IAsyncLifetime
             _app.Services.GetRequiredService<IOptions<FormOptions>>().Value.MultipartBodyLengthLimit);
     }
 
+    [Fact] // the 「Teams/Zoom などの動画」 choice at registration, and changing it later puts the registered picture back
+    public async Task Meeting_recording_choice_is_kept_and_changing_it_returns_to_the_registered_file()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        var source = Path.Combine(_root, "meeting.mp4");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=s=640x360:r=30:d=11", "-c:v", "libx264", "-preset", "ultrafast", source], ct);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(File.OpenRead(source)), "file", "meeting.mp4");
+        form.Add(new StringContent("true"), "meeting_recording");
+        using var response = await _http.PostAsync($"/api/projects/{_id}/assets/upload", form, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, body);
+        var store = _app.Services.GetRequiredService<Runtime>().Store;
+        var asset = Assert.Single(store.Assets(_id));
+        Assert.True(asset.MeetingRecording);
+        Assert.False(asset.KeepParticipants);   // removing the participant tiles is the default
+
+        // as a generation leaves it: working on a participant-free copy
+        var copy = Path.Combine(_root, "copy.mp4");
+        File.Copy(source, copy);
+        store.Put(Kinds.Asset, asset.Id, _id, asset with { Path = copy, Media = asset.Media with { Width = 480 },
+            MeetingView = new MeetingView { OriginalPath = asset.Path, OriginalMedia = asset.Media, Crop = new(0, 0, 480, 360), Coverage = 1, Shares = [new(0, 11)] } });
+        using (var patch = await _http.PatchAsJsonAsync($"/api/assets/{asset.Id}", new { keep_participants = true }, ct))
+            Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+        var kept = store.Get<SourceAsset>(Kinds.Asset, asset.Id)!;
+        Assert.True(kept.KeepParticipants);
+        Assert.Null(kept.MeetingView);
+        Assert.Equal(asset.Path, kept.Path);
+        Assert.Equal(640, kept.Media.Width);
+        using (var patch = await _http.PatchAsJsonAsync($"/api/assets/{asset.Id}", new { meeting_recording = false }, ct))
+            Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+        Assert.False(store.Get<SourceAsset>(Kinds.Asset, asset.Id)!.MeetingRecording);
+    }
+
     [Fact]
     public async Task Same_file_name_from_two_cameras_keeps_both_videos_and_a_re_upload_or_rejected_file_leaves_nothing_behind()
     {

@@ -216,7 +216,7 @@ export const translated = `
 214|I own the rights or have permission to use this music.|我拥有此曲目的使用权或已获得许可。|이 음악의 사용 권리를 보유하거나 허가받았습니다.
 215|Follow preset|按模式选择|프리셋에 맡기기
 216|Select for each scene ({0})|按场景自动选择（{0}）|장면에 맞게 자동 선택({0})
-217|BGM is automatically lowered during speech (normally at least 14 LU below voices; varies by preset). Review and adjust music and levels per scene before exporting.|讲话时自动降低 BGM 音量（通常比人声低至少 14 LU，依模式而异）。导出前可逐场景调整曲目和音量。|발화 중 BGM이 자동으로 작아집니다(프리셋별 기준, 기본 14 LU 이상 차이). 내보내기 전 장면별 곡과 음량을 조절할 수 있습니다.
+217|A selected track is always added. If you have registered tracks (including shared ones), "Follow preset" also picks from them per scene. BGM is automatically lowered during speech (normally at least 14 LU below voices; varies by preset). Review and adjust music and levels per scene before exporting.|选择曲目后一定会加入该 BGM。若已登记曲目（含共享 BGM），“按模式选择”也会从中按场景选曲。讲话时自动降低 BGM 音量（通常比人声低至少 14 LU，依模式而异）。导出前可逐场景调整曲目和音量。|곡을 선택하면 반드시 그 BGM을 넣습니다. 등록한 곡(공유 BGM 포함)이 있으면 "프리셋에 맡기기"도 그중에서 장면에 맞게 고릅니다. 발화 중 BGM이 자동으로 작아집니다(프리셋별 기준, 기본 14 LU 이상 차이). 내보내기 전 장면별 곡과 음량을 조절할 수 있습니다.
 218|Reaction presentation|吐槽显示方式|반응 표시 방식
 219|Mask words (comma-separated). Replaced by ● in captions/overlays and a beep in audio.|屏蔽词（逗号分隔）。字幕显示为 ●，音频替换为提示音。|가릴 단어(쉼표 구분). 자막은 ●, 음성은 삐 소리로 바뀝니다.
 220|Example: shop name, person name|示例：店名、人名|예: 가게 이름, 사람 이름
@@ -289,7 +289,7 @@ export const translated = `
 287|Add|添加|추가
 288|2. Choose preset|2. 选择模式|2. 프리셋 선택
 289|Editing preset|编辑模式|편집 프리셋
-290|3. Generate|3. 生成|3. 생성
+290|3. Edit settings|3. 编辑设置|3. 편집 설정
 291|Create 3 candidates|创建 3 个候选|후보 3개 만들기
 292|Generated variations|已创建的方案|생성한 변형
 293|items)|项）|개)

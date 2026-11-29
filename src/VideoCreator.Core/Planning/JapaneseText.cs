@@ -120,6 +120,20 @@ public static partial class JapaneseText
         return ka == kb && ka is Kind.Katakana or Kind.Latin or Kind.Digit;
     }
 
+    /// <summary>True when position <paramref name="k"/> of <paramref name="text"/> falls strictly inside an occurrence of one of <paramref name="terms"/>
+    /// (registered proper nouns, case-insensitive): a line, caption or reveal break there would show the noun cut (「Ignit｜e」「畠｜山」).</summary>
+    public static bool InsideTerm(string text, int k, IReadOnlyList<string>? terms)
+    {
+        if (terms == null || k <= 0 || k >= text.Length) return false;
+        foreach (var term in terms)
+        {
+            if (term.Length < 2) continue;
+            for (int a = text.IndexOf(term, StringComparison.OrdinalIgnoreCase); a >= 0 && a < k; a = text.IndexOf(term, a + 1, StringComparison.OrdinalIgnoreCase))
+                if (k < a + term.Length) return true;
+        }
+        return false;
+    }
+
     /// <summary>Cost of starting a new caption with token <paramref name="next"/> after token <paramref name="prev"/> (ASR words): token rules + character rules.</summary>
     public static double TokenBreakCost(string prev, string next)
     {
@@ -137,8 +151,9 @@ public static partial class JapaneseText
     /// <summary>
     /// Splits caption text into at most <paramref name="maxLines"/> (1..2) lines of ≤ <paramref name="maxWidth"/>, breaking only where kinsoku allows,
     /// preferring 文節 boundaries and balanced (slightly bottom-heavy) lines. Text that fits stays on one line.
+    /// Never breaks inside one of <paramref name="keep"/> (registered proper nouns).
     /// </summary>
-    public static List<string> WrapLines(string text, double maxWidth, int maxLines)
+    public static List<string> WrapLines(string text, double maxWidth, int maxLines, IReadOnlyList<string>? keep = null)
     {
         text = KinsokuSafe(text);
         if (maxLines <= 1 || text.Length < 2 || DisplayWidth(text) <= maxWidth) return [text];
@@ -149,7 +164,7 @@ public static partial class JapaneseText
             var left = text[..k].TrimEnd(' ', '　'); var right = text[k..].TrimStart(' ', '　');
             if (left.Length == 0 || right.Length == 0) continue;
             // kinsoku outranks fit and balance: a break that breaks a rule is never an option (the line then runs long and the font shrinks)
-            if (BreakPenalty(left[^1], right[0]) >= Forbidden) continue;
+            if (BreakPenalty(left[^1], right[0]) >= Forbidden || InsideTerm(text, k, keep)) continue;
             double wl = DisplayWidth(left), wr = DisplayWidth(right);
             // splitting a word across lines reads worse than shrinking a slightly long line
             double cost = BreakPenalty(text[k - 1], text[k]) + (InsideWord(text[..k], text[k..]) ? 30 : 0) + Math.Abs(wl - wr) * 0.6 + (wl > wr ? 0.5 : 0)

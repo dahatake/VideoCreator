@@ -146,7 +146,7 @@ public sealed class QaEngine(FFmpeg ff)
         }
 
         var caps = plan.Telops.Where(t => t.Enabled && t.Type == TelopType.Caption).ToList();
-        var cc = new CaptionChecks(p, plan.Canvas.Width, tr);
+        var cc = new CaptionChecks(p, plan.Canvas.Width, tr, plan.ProperNouns);
         var fast = caps.Select(t => (t, why: cc.Speed(t))).Where(x => x.why != null).ToList();
         res.Add(new("S-01", fast.Count == 0 ? QaStatus.Pass : QaStatus.Warn, fast.Count == 0 ? "ok" : string.Join(", ", fast.Take(3).Select(x => $"{x.t.Id} {JapaneseText.DisplayWidth(x.t.Text) / (x.t.End - x.t.Start):F1}cps")), $"≤{p.Telop.Caption.MaxCps} 文字/秒", "字幕速度")
             { Items = fast.Select(x => TelopItem(x.t, x.why!)).ToList() });

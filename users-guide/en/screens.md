@@ -10,7 +10,7 @@
 
 [App README](start.md) / [Guide index](README.md) / [First video](quickstart.md) / [QA/errors](troubleshooting.md) / [Configuration/API](configuration-api.md)
 
-Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440×1000; long pages use full-page captures. Controls vary with PC width, pattern, asset count. Scroll **inside each column**.
+Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440×1000; long pages use full-page captures. Refer to the text for current locations and names. Controls vary with PC width, pattern, asset count. Scroll **inside each column**.
 
 > **Display language:** app buttons and descriptions use your chosen app language. Native file/folder dialogs follow the operating system/browser language instead. Selected filenames are shown verbatim, not translated.
 
@@ -37,23 +37,17 @@ Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440
 
 **Deletion is cleanup, not finishing work.** Full-path originals remain; uploaded assets/exports go to Recycle Bin with the project. Restoring only the folder does not restore DB edits. Wait for completion/cancel when busy.
 
-## 2. Assets, pattern, generation
+## 2. Assets, pattern, edit settings
 
 These are **three columns of one project screen**, not separate screens.
 
 ![Three-column layout](../images/screen-project.svg)
 
+Use “−” in each column heading to minimize it and “+” on the narrow heading to reopen it. The remaining columns widen; minimizing all three exposes the workspace below. Expansion states are saved in this browser, and minimizing alone does not discard current inputs.
+
 Top **Rename** opens save/cancel input. Storage path also appears. Renaming does not move folders.
 
 ### Left: assets
-
-#### Trim the beginning and end
-
-In the assets column, “Trim beginning / end” sets the main video's body in its own seconds. “Analyze and suggest edit points” shows manual boundaries padded around the first and last timestamped speech (transcript times corrected by the measured sound), plus automatic boundaries supported by both black picture and silence. When unbroken sound (music, applause or noise) runs for 1 second or more before or after the speech, its length is shown too. New transcription can incur charges through the configured speech service; previous analysis is reused.
-
-Copy the manual suggestion to the inputs, review the picture and sound in the preview, adjust boundaries with the playhead, and save. Automatic application removes only continuous black, silent edges, keeping the whole recording when evidence is insufficient. It does not semantically identify greetings, setup conversations, silent demonstrations, conclusions or end screens.
-
-The next generation keeps the entire body rather than extracting highlights: no internal cuts, speed changes, series splitting or additional shorts. Secondary recordings with different start times follow the same body through their sync information; portions they do not cover use only the main video. If the audio source does not cover the body, or the main video changes, revise the boundaries or sync. Clear trimming to restore ordinary generation. Original files and previously generated videos remain unchanged. Separately configured inserts, including closing videos, are outside this source-trimming operation.
 
 ![Asset controls](../images/screen-assets.svg)
 
@@ -61,6 +55,7 @@ The next generation keeps the entire body rather than extracting highlights: no 
 |---|---|
 | Drop zone / Choose file | Upload/copy PC footage into project |
 | Specify full path → Add | Reference absolute path, e.g. `C:\Videos\talk.mp4`; unquoted easiest |
+| Teams/Zoom-style meeting recording | Tick before adding to register a Teams/Zoom/Webex/Google Meet recording; each video's own checkbox changes it later. With "Remove participant faces and icons; use only the shared screen" (on by default) the next generation finds where the shared screen sits for most of the recording and uses a copy without the participant faces/icons; the original file is unchanged and the cropped size is shown on the video. Recordings with no shared screen (gallery view only) are used as they are, with a warning. Faces drawn on top of the shared screen (Zoom/Meet speaker thumbnails) cannot be removed |
 | Asset information | Name/duration/display resolution/fps/VFR/audio/codec |
 | Warnings | Rotation/VFR/no audio; visible video does not guarantee subtitles |
 | Confirm rights / Confirmed | Personally check copyright/likeness etc.; confirmed checkbox not editable |
@@ -97,7 +92,15 @@ P13 needs presenter footage; visuals are overlaid from a Screen video (with two 
 
 These are not source durations. Inserts extend totals; series uses other rules. Preset `target.aspect` does not force the output orientation.
 
-### Right: basic generation
+### Right: edit settings
+
+#### Trim the beginning and end
+
+In “3. Edit settings,” open “Trim beginning / end” to set the main video's body in its own seconds. The collapsed heading shows the saved range or unsaved state. If no expansion preference has been set in this browser, it starts closed without a saved range and open with one. “Analyze and suggest edit points” shows manual boundaries padded around the first and last timestamped speech (transcript times corrected by the measured sound), plus automatic boundaries supported by both black picture and silence. When unbroken sound (music, applause or noise) runs for 1 second or more before or after the speech, its length is shown too. New transcription can incur charges through the configured speech service; previous analysis is reused.
+
+Copy the manual suggestion to the inputs, review the picture and sound in the preview, adjust boundaries with the playhead, and save. Automatic application removes only continuous black, silent edges, keeping the whole recording when evidence is insufficient. It does not semantically identify greetings, setup conversations, silent demonstrations, conclusions or end screens.
+
+Regular output keeps the entire saved body, without internal cuts or speed changes. Series and shorts can also be generated and use only the saved body range. Secondary recordings with different start times follow the same body through their sync information; portions they do not cover use only the main video. If the audio source does not cover the body, or the main video changes, revise the boundaries or sync. Clear trimming to restore ordinary generation. Original files and previously generated videos remain unchanged. Separately configured inserts, including closing videos, are outside this source-trimming operation.
 
 ![Basic generation controls](../images/screen-generation.svg)
 
@@ -115,7 +118,7 @@ These are not source durations. Inserts extend totals; series uses other rules. 
 | Destinations | Always above button: audio→ASR, text/signal summary→LLM, authentication; ASR independent of LLM. Cost breakdown expands amounts/costs |
 | Create 3 candidates | Requires assets/rights; shows blockers. Up to three results; estimated cost beside button |
 
-Groups: Output orientation, Series, Long-video narrowing, Audio, Opening/closing/transitions, Previous analysis. Click headings to expand/collapse; collapsed headings summarize settings (“BGM Auto / SFX On / Reactions Off”). Expansion persists in this browser. Packaging initially collapsed; series collapses narrowing because full text is sent. Scroll to Created patterns.
+Groups: Trim beginning / end, Output orientation, Series, Long-video narrowing, Audio, Opening/closing/transitions, Previous analysis. Click headings to expand/collapse; collapsed headings summarize settings (“BGM Auto / SFX On”). Reaction settings and their summary are in Opening/closing/transitions. Expansion persists in this browser. Packaging is initially collapsed. Long-video narrowing can always be expanded, collapsed and selected, even with series enabled or a warning displayed. Series generation uses full text regardless of that choice; the saved narrowing setting applies when series is turned off. If the main video changed or the saved range is invalid (`E-TRIM-RANGE`), set the body range again. Scroll to Created patterns.
 
 Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Specify one split method. **Each part must retain at least one minute after silence removal.** Teasers/recaps/headings/next previews make total duration differ from main splits.
 
@@ -125,16 +128,16 @@ Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Specify one split 
 
 | Component | Meaning/caution |
 |---|---|
-| BGM | Pattern default / none / automatic per scene (own registered tracks, else three built-ins) / whole-video track. All duck during speech; pattern target, normally ≥14 LU below voice |
+| BGM | Pattern default / none / automatic per scene (own registered tracks, else three built-ins) / whole-video track. A chosen track is always added; with registered tracks (own or shared in use), "Pattern default" also picks from them per scene. All duck during speech; pattern target, normally ≥14 LU below voice |
 | SFX | Pop/boom effects on/off |
-| Let AI suggest reactions | P3 only; read/approve before export |
-| Reaction presentation | Appears when enabled: Auto default (cards only at speech boundaries, overlays elsewhere; reasons in notes) / overlay / card (freeze 2–3 s, image/text/BGM). In P3 a card is a silent pause (off-white, dark text, no BGM or effect) and an overlay is a red box at the lower right from 0.6 s after the line for 2.4 s |
 | Mask words | Japanese/ordinary comma separated; `●` text, beep audio. Does not anonymize source/transcript |
 | Own BGM | Batch audio selection, rights registration scoped to project; enables scene auto. Shows loudness/tempo/energy (calm/normal/lively)/usable region excluding leading/trailing silence. Remove unregisters unless plan references it |
 | Use app-shared BGM in this project | On by default; includes shared tracks in automatic scene selection and whole-video choices. Off excludes them from future generation, without changing existing plans |
 | App-shared BGM | Register rights-cleared tracks for all projects, inspect measurements, or remove unless any plan uses them. Project tracks take precedence when filenames match; a project track can be promoted to shared |
 | Insert opening/closing | Available with shared registrations; opening after teaser, closing last |
 | Transition cards | Brief still/text/SFX at changes; AI audience reaction/praise text requires approval |
+| Let AI suggest reactions | P3 only; read/approve before export |
+| Reaction presentation | Appears when enabled: Auto default (cards only at speech boundaries, overlays elsewhere; reasons in notes) / overlay / card (freeze 2–3 s, image/text/BGM). In P3 a card is a silent pause (off-white, dark text, no BGM or effect) and an overlay is a red box at the lower right from 0.6 s after the line for 2.4 s |
 | Register/reregister | Folder video names containing `Opening` / `Closing`, PNG/JPG card images; shared across projects |
 | Choose folder… | Windows picker; cancel unchanged; check taskbar if hidden |
 | Card duration | 2–3 s, default 2.5; full-screen image/panel + text + dedicated BGM, then source resumes. Card BGM plays even when main BGM none |
@@ -146,7 +149,7 @@ Local extraction rejects black/white/similar images, not AI semantic highlights.
 
 ### Subtitle/caption proper nouns
 
-At the project bottom register people/places/companies/organizations/products/works. Enter desired spelling, optionally pronunciation and likely ASR variants. Next generation uses phrases as ASR hints and canonical spellings for caption proper-noun matching. Type is organizational only; ASR receives spelling/pronunciation/variants.
+At the project bottom register people/places/companies/organizations/products/works. Enter desired spelling, optionally pronunciation and likely ASR variants. Next generation uses phrases as ASR hints and canonical spellings for caption proper-noun matching. Type is organizational only; ASR receives spelling/pronunciation/variants. Registered spellings and variants are never cut by caption splits, line breaks or the two-stage emphasis reveal; they stay whole (shrunk to fit if too long).
 
 Saved transcripts/word timecodes do not change. A changed dictionary triggers new transcription on next candidate generation. Hints do not guarantee accuracy; review audio/subtitles and correct transcripts as necessary. Word times come from recognition.
 

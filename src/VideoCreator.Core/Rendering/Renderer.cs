@@ -245,15 +245,15 @@ public sealed partial class Renderer(FFmpeg ff)
         return res;
     }
 
-    static long Samples(int frames, int fps) => (long)Math.Round(frames * 48000.0 / fps);
+    static long Samples(int frames, int fps, int rate) => (long)Math.Round(frames * (double)rate / fps);
 
     static string DialogueClip(EditPlan plan, Inputs inp, int i, string label, long? samples = null)
     {
-        var c = plan.Timeline[i]; var m = inp.Media[plan.Audio.Master]; var (k, off) = inp.Audio[i];
+        var c = plan.Timeline[i]; var m = inp.Media[plan.Audio.Master]; var (k, off) = inp.Audio[i]; var sr = plan.Audio.SampleRate;
         var fit = samples is long n ? $",asetpts=N/SR/TB,apad=whole_len={n},atrim=end_sample={n}" : "";
         if (m.AudioChannels > 0 && c.Speed <= 2.001)
-            return $"[{k}:a]atrim=start={F(c.MasterIn - off)}:end={F(c.MasterOut - off)},asetpts=PTS-STARTPTS{(Math.Abs(c.Speed - 1) > 0.001 ? $",atempo={F(c.Speed)}" : "")},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo{fit}[{label}];";
-        return $"anullsrc=r=48000:cl=stereo,{(samples is long s ? $"atrim=end_sample={s}" : $"atrim=duration={F(c.Length)}")},asetpts=PTS-STARTPTS[{label}];";
+            return $"[{k}:a]atrim=start={F(c.MasterIn - off)}:end={F(c.MasterOut - off)},asetpts=PTS-STARTPTS{(Math.Abs(c.Speed - 1) > 0.001 ? $",atempo={F(c.Speed)}" : "")},aresample={sr},aformat=sample_fmts=fltp:channel_layouts=stereo{fit}[{label}];";
+        return $"anullsrc=r={sr}:cl=stereo,{(samples is long s ? $"atrim=end_sample={s}" : $"atrim=duration={F(c.Length)}")},asetpts=PTS-STARTPTS[{label}];";
     }
 
     /// <summary>Dialogue → (gain) → BGM bed → SFX bed → [outLabel]. Verified recipes: spike 08.
@@ -265,7 +265,7 @@ public sealed partial class Renderer(FFmpeg ff)
         string cur = AppendDialogueFx(g, a, inLabel);
         if (inp.Index.TryGetValue("bgm", out var bk))
         {
-            g.Append($"[{bk}:a]atrim=start={F(a.BgmPhase)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={F(a.BgmGainDb)}dB,atrim=duration={F(bgmEnd)},asetpts=PTS-STARTPTS," +
+            g.Append($"[{bk}:a]atrim=start={F(a.BgmPhase)},asetpts=PTS-STARTPTS,aresample={a.SampleRate},aformat=sample_fmts=fltp:channel_layouts=stereo,volume={F(a.BgmGainDb)}dB,atrim=duration={F(bgmEnd)},asetpts=PTS-STARTPTS," +
                      $"afade=t=in:d=0.4,afade=t=out:st={F(Math.Max(0, bgmEnd - 1.0))}:d=1.0");
             foreach (var mu in a.BgmMutes) g.Append($",volume=enable='between(t,{F(mu.T0)},{F(mu.T1)})':volume=0");
             g.Append("[bgm];");
@@ -284,7 +284,7 @@ public sealed partial class Renderer(FFmpeg ff)
             for (int i = 0; i < sfx.Count; i++)
             {
                 int ms = (int)Math.Round(sfx[i].T * 1000);
-                g.Append($"[{inp.Index["sfx:" + sfx[i].Kind]}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={F(SfxBaseDb + sfx[i].GainDb)}dB,adelay={ms}|{ms}[sx{i}];");
+                g.Append($"[{inp.Index["sfx:" + sfx[i].Kind]}:a]aresample={a.SampleRate},aformat=sample_fmts=fltp:channel_layouts=stereo,volume={F(SfxBaseDb + sfx[i].GainDb)}dB,adelay={ms}|{ms}[sx{i}];");
             }
             g.Append($"[{cur}]{string.Concat(Enumerable.Range(0, sfx.Count).Select(i => $"[sx{i}]"))}amix=inputs={sfx.Count + 1}:normalize=0:duration=first:dropout_transition=0[sm];");
             cur = "sm";
@@ -302,7 +302,7 @@ public sealed partial class Renderer(FFmpeg ff)
         {
             // 伏せ字: silence the dialogue and gate a 1 kHz tone into exactly the same spans (before the duck, so the BGM ducks under the bleep too)
             var gate = FfExpr.Sum(a.Bleeps.Select(b => $"between(t,{F(b.T0)},{F(b.T1)})").ToList());
-            g.Append($"[{cur}]volume=volume=0:enable='{gate}'[bq];aevalsrc='{F(BleepAmplitude)}*sin(2*PI*1000*t)*gt({gate},0)':s=48000:d={F(a.Bleeps.Max(b => b.T1) + 0.1)},aformat=sample_fmts=fltp:channel_layouts=stereo[bt];" +
+            g.Append($"[{cur}]volume=volume=0:enable='{gate}'[bq];aevalsrc='{F(BleepAmplitude)}*sin(2*PI*1000*t)*gt({gate},0)':s={a.SampleRate}:d={F(a.Bleeps.Max(b => b.T1) + 0.1)},aformat=sample_fmts=fltp:channel_layouts=stereo[bt];" +
                      "[bq][bt]amix=inputs=2:normalize=0:duration=first[bl];");
             cur = "bl";
         }
@@ -318,7 +318,8 @@ public sealed partial class Renderer(FFmpeg ff)
     {
         if (!HasCues(plan) || !inp.Index.TryGetValue("bgmenv", out var ek)) return false;
         double total = plan.TotalDuration;
-        long totalSamples = (long)Math.Round(total * 48000);
+        int sr = a.SampleRate;
+        long totalSamples = (long)Math.Round(total * sr);
         double speech = a.SpeechLufs ?? -23;
         var spans = BgmPlanner.FinalSpans(plan.Audio.BgmCues, InsertMap.Active(plan), total);
         var labels = new List<string>();
@@ -328,9 +329,9 @@ public sealed partial class Renderer(FFmpeg ff)
             double begin = Math.Max(0, s.Start - s.FadeIn / 2), end = Math.Min(total, s.End + s.FadeOut / 2);
             if (end - begin < 0.05) continue;
             double L = Math.Max(0.5, s.Cue.Out - s.Cue.In), rel = BgmPlanner.TrackPosition(s, begin) - s.Cue.In;
-            long loop = (long)Math.Round(L * 48000);
+            long loop = (long)Math.Round(L * sr);
             string l = $"cq{labels.Count}";
-            g.Append($"[{k}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=start={F(s.Cue.In)}:end={F(s.Cue.Out)},asetpts=PTS-STARTPTS," +
+            g.Append($"[{k}:a]aresample={sr},aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=start={F(s.Cue.In)}:end={F(s.Cue.Out)},asetpts=PTS-STARTPTS," +
                      $"aloop=loop=-1:size={loop},atrim=start={F(rel)}:duration={F(end - begin)},asetpts=PTS-STARTPTS,volume={F(BgmPlanner.CueGainDb(plan.Audio, s.Cue, speech))}dB");
             if (s.FadeIn > 0 && s.Start - s.FadeIn / 2 >= 0) g.Append($",afade=t=in:st=0:d={F(s.FadeIn)}:curve={(s.CoherentIn ? "tri" : "qsin")}");
             if (s.FadeOut > 0) g.Append($",afade=t=out:st={F(Math.Max(0, end - begin - s.FadeOut))}:d={F(s.FadeOut)}:curve={(s.CoherentOut ? "tri" : "qsin")}");
@@ -342,7 +343,7 @@ public sealed partial class Renderer(FFmpeg ff)
         if (labels.Count == 0) return false;
         string mix = labels.Count == 1 ? $"[{labels[0]}]anull" : $"{string.Concat(labels.Select(x => $"[{x}]"))}amix=inputs={labels.Count}:normalize=0:duration=longest";
         g.Append($"{mix},apad=whole_len={totalSamples},atrim=end_sample={totalSamples}[cbus];");
-        g.Append($"[{ek}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_len={totalSamples},atrim=end_sample={totalSamples}[cenv];");
+        g.Append($"[{ek}:a]aresample={sr},aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_len={totalSamples},atrim=end_sample={totalSamples}[cenv];");
         g.Append($"[cbus][cenv]amultiply[{label}];");
         return true;
     }
@@ -502,7 +503,7 @@ public sealed partial class Renderer(FFmpeg ff)
     /// <summary>Pause card paper (RRGGBB) and ink (AssWriter.PauseInk): contrast 14.7 : 1 (WCAG 2.x).</summary>
     public const string PausePaper = "F2EFE8";
 
-    static string Silence(long samples, string label) => $"anullsrc=r=48000:cl=stereo,atrim=end_sample={samples},asetpts=PTS-STARTPTS[{label}];";
+    static string Silence(long samples, int rate, string label) => $"anullsrc=r={rate}:cl=stereo,atrim=end_sample={samples},asetpts=PTS-STARTPTS[{label}];";
 
     /// <summary>
     /// An insert's segment on the dialogue track: a bumper's own music (brought to the loudness target, compensating the dialogue gain applied later),
@@ -511,23 +512,24 @@ public sealed partial class Renderer(FFmpeg ff)
     /// </summary>
     static string InsertAudio(EditPlan plan, Inputs inp, Insert ins, string label, long samples)
     {
+        var sr = plan.Audio.SampleRate;
         if (ins.Kind == "card")
         {
-            if (ins.Bgm == null) return Silence(samples, label);
+            if (ins.Bgm == null) return Silence(samples, sr, label);
             int bk = inp.Index["cardbgm:" + ins.Bgm];
-            return $"[{bk}:a]atrim=duration={F(ins.Duration)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo," +
+            return $"[{bk}:a]atrim=duration={F(ins.Duration)},asetpts=PTS-STARTPTS,aresample={sr},aformat=sample_fmts=fltp:channel_layouts=stereo," +
                    $"volume={F(ins.GainDb - plan.Audio.DialogueGainDb)}dB,afade=t=in:d=0.08,afade=t=out:st={F(ins.Duration - 0.15)}:d=0.15," +
                    $"asetpts=N/SR/TB,apad=whole_len={samples},atrim=end_sample={samples}[{label}];";
         }
-        if (!ins.HasAudio || !inp.Index.TryGetValue("ins:" + ins.Id, out var k)) return Silence(samples, label);
-        return $"[{k}:a]atrim=duration={F(ins.Duration)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={F(ins.GainDb - plan.Audio.DialogueGainDb)}dB," +
+        if (!ins.HasAudio || !inp.Index.TryGetValue("ins:" + ins.Id, out var k)) return Silence(samples, sr, label);
+        return $"[{k}:a]atrim=duration={F(ins.Duration)},asetpts=PTS-STARTPTS,aresample={sr},aformat=sample_fmts=fltp:channel_layouts=stereo,volume={F(ins.GainDb - plan.Audio.DialogueGainDb)}dB," +
                $"asetpts=N/SR/TB,apad=whole_len={samples},atrim=end_sample={samples}[{label}];";
     }
 
     /// <summary>Audio of one playback item, exactly as long as its video.</summary>
     static string ItemAudio(EditPlan plan, Inputs inp, (int Clip, Insert? Insert) item, int j, int frames) => item.Insert == null
-        ? DialogueClip(plan, inp, item.Clip, $"a{item.Clip}", Samples(frames, plan.Canvas.Fps))
-        : InsertAudio(plan, inp, item.Insert, $"ia{j}", Samples(frames, plan.Canvas.Fps));
+        ? DialogueClip(plan, inp, item.Clip, $"a{item.Clip}", Samples(frames, plan.Canvas.Fps, plan.Audio.SampleRate))
+        : InsertAudio(plan, inp, item.Insert, $"ia{j}", Samples(frames, plan.Canvas.Fps, plan.Audio.SampleRate));
 
     /// <summary>Dialogue in playback order (inserts' own audio or silence between clips) → [ca0].</summary>
     static void AppendDialogue(StringBuilder g, EditPlan plan, Inputs inp, List<(int Clip, Insert? Insert)> seq)
@@ -664,7 +666,7 @@ public sealed partial class Renderer(FFmpeg ff)
         if (assFile != null) g.Append($"subtitles={FFmpeg.FilterPath(assFile)}:fontsdir={FFmpeg.FilterPath(fontsDir)},");
         if (preview && !half) g.Append($"scale={W / 2}:{H / 2},");
         g.Append("format=yuv420p[vout];");
-        g.Append($"[ca]{loudnorm ?? $"loudnorm=I={F(plan.Audio.TargetLufs)}:TP={F(plan.Audio.TruePeak)}:LRA={F(plan.Audio.Lra)}"},aresample=48000[aout]");
+        g.Append($"[ca]{loudnorm ?? $"loudnorm=I={F(plan.Audio.TargetLufs)}:TP={F(plan.Audio.TruePeak)}:LRA={F(plan.Audio.Lra)}"},aresample={plan.Audio.SampleRate}[aout]");
         return plan.Series != null ? ShareInputs(g.ToString()) : g.ToString();
     }
 
@@ -701,10 +703,39 @@ public sealed partial class Renderer(FFmpeg ff)
         return plan.Series != null ? ShareInputs(g.ToString()) : g.ToString();
     }
 
-    string[] EncodeArgs(bool preview, string output) => preview
-        ? ["-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-threads", ff.Threads, "-r", "30", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", output]
+    /// <summary>
+    /// AAC bit rate of a final render (kb/s): at least 256 kb/s, transparent for stereo AAC-LC, and never below the source's own audio
+    /// (a 320 kb/s source stays 320 kb/s); capped at 512 kb/s, beyond which stereo AAC gains nothing (such sources get FLAC, <see cref="FinalAudioFormat"/>). 0 = the source's rate is unknown.
+    /// </summary>
+    public static int FinalAudioKbps(long sourceBps) => (int)Math.Clamp(Math.Ceiling(Math.Max(0, sourceBps) / 32000.0) * 32, 256, 512);
+
+    /// <summary>Audio stream of a rendered MP4: lossless 24-bit FLAC, or AAC-LC at <paramref name="Kbps"/>; stereo at <paramref name="SampleRate"/>.</summary>
+    public sealed record AudioFormat(bool Lossless, int SampleRate, int Kbps)
+    {
+        public static readonly AudioFormat Preview = new(false, 48000, 128);
+        public string[] Args => Lossless
+            ? ["-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", "-ar", $"{SampleRate}"]
+            : ["-c:a", "aac", "-b:a", $"{Kbps}k", "-ar", $"{SampleRate}"];
+    }
+
+    static bool LosslessCodec(string codec) => codec.StartsWith("pcm_", StringComparison.Ordinal)
+        || codec is "flac" or "alac" or "wavpack" or "tta" or "ape" or "mlp" or "truehd" or "shorten";
+
+    /// <summary>
+    /// Final-render audio that is never below the master source: lossy sources up to 48 kHz and 512 kb/s → AAC at <see cref="FinalAudioKbps"/> (48 kHz);
+    /// lossless sources (PCM, FLAC, ALAC…), sources above 48 kHz or above 512 kb/s → 24-bit FLAC at the source's rate (48–192 kHz), so nothing is lost to the codec.
+    /// </summary>
+    public static AudioFormat FinalAudioFormat(MediaInfo? source)
+    {
+        if (source is not { AudioChannels: > 0 }) return new(false, 48000, FinalAudioKbps(0));
+        bool lossless = LosslessCodec(source.AudioCodec) || source.AudioSampleRate > 48000 || source.AudioBitrate > 512_000;
+        return new(lossless, lossless ? Math.Clamp(source.AudioSampleRate, 48000, 192000) : 48000, FinalAudioKbps(source.AudioBitrate));
+    }
+
+    string[] EncodeArgs(bool preview, string output, AudioFormat audio) => preview
+        ? ["-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-threads", ff.Threads, "-r", "30", .. audio.Args, "-ac", "2", "-movflags", "+faststart", output]
         : ["-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast", "-crf", "19", "-threads", ff.Threads, "-r", "30",
-           "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", output];
+           .. audio.Args, "-ac", "2", "-movflags", "+faststart", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", output];
 
     /// <param name="progress">Measured 0..1 across all ffmpeg passes (weighted by typical cost; each pass reports real out_time).</param>
     public async Task<RenderOutput> RenderAsync(EditPlan plan, Preset preset, IReadOnlyDictionary<string, SourceAsset> assets, string outFile, bool preview, CancellationToken ct, IProgress<double>? progress = null)
@@ -716,6 +747,8 @@ public sealed partial class Renderer(FFmpeg ff)
             throw new FFmpegException($"Missing font {fontFile}. Run scripts/get-tools.ps1 before rendering {plan.Language}.");
         var dir = Path.GetDirectoryName(outFile)!; Directory.CreateDirectory(dir);
         var inp = ResolveInputs(plan, assets, outFile + ".bgmenv.wav");
+        var audio = preview ? AudioFormat.Preview : FinalAudioFormat(assets.TryGetValue(plan.Audio.Master, out var master) ? master.Media : null);
+        plan = plan with { Audio = plan.Audio with { SampleRate = audio.SampleRate } };
         var cmds = new List<string>();
         var finalDur = InsertMap.ToFinal(plan, plan.Duration, end: true);
         var hasBumperAudio = InsertMap.Active(plan).Any(i => i.Kind != "card" && i.HasAudio);
@@ -767,7 +800,7 @@ public sealed partial class Renderer(FFmpeg ff)
                     ln = $"loudnorm=I={F(plan.Audio.TargetLufs)}:TP={F(plan.Audio.TruePeak)}:LRA={F(plan.Audio.Lra)}:measured_I={J("input_i")}:measured_TP={J("input_tp")}:measured_LRA={J("input_lra")}:measured_thresh={J("input_thresh")}:offset={J("target_offset")}:linear=true";
             }
             var tmp = outFile + ".part.mp4";
-            var r = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", .. inArgs, .. GraphArgs(BuildGraph(plan, inp, ass, ff.FontsDir, preview, ln), outFile + ".graph.txt", scratch), .. EncodeArgs(preview, tmp)], ct, progress: progress.Slice(measureEnd, encodeEnd), duration: finalDur);
+            var r = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", .. inArgs, .. GraphArgs(BuildGraph(plan, inp, ass, ff.FontsDir, preview, ln), outFile + ".graph.txt", scratch), .. EncodeArgs(preview, tmp, audio)], ct, progress: progress.Slice(measureEnd, encodeEnd), duration: finalDur);
             cmds.Add(r.CommandLine);
             if (r.ExitCode != 0) throw new FFmpegException("レンダリングに失敗しました: " + FFmpeg.Tail(r.StdErr));
             File.Move(tmp, outFile, true);
@@ -790,8 +823,8 @@ public sealed partial class Renderer(FFmpeg ff)
             var gain = F(plan.Audio.TargetLufs - I);
             var fix = outFile + $".fix{pass}.mp4";
             var rr = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", "-i", outFile, "-map", "0", "-c:v", "copy",
-                "-af", $"aresample=192000,volume={gain}dB,alimiter=limit=0.79:level=false:attack=1:release=50,aresample=48000",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", fix], ct);
+                "-af", $"aresample=192000,volume={gain}dB,alimiter=limit=0.79:level=false:attack=1:release=50,aresample={audio.SampleRate}",
+                .. audio.Args, "-movflags", "+faststart", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", fix], ct);
             cmds.Add(rr.CommandLine);
             if (rr.ExitCode != 0) break;
             File.Move(fix, outFile, true);

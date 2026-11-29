@@ -10,7 +10,7 @@ public sealed record PlanRequest(
     IReadOnlyList<SourceAsset> Assets, SourceAsset Master, string ProjectId, Job Job,
     IReadOnlyDictionary<string, List<FaceSample>> Faces, BgmTrack? Bgm, IHighlightSelector? Llm,
     IReadOnlyList<Interval>? OverrideSegments = null, IReadOnlyList<Interval>? Bursts = null, SeriesPart? Part = null, BrandKit? Kit = null, ScreenContext? Screen = null,
-    IReadOnlyList<BgmTrack>? BgmPool = null);
+    IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null);
 
 /// <summary>Candidate → EditPlan. Dispatches on preset.Planner, then reframes, adds telops, BGM and SFX (PRD FR-SOL, FR-SWT, FR-SPD, FR-BGM, FR-AUD).</summary>
 public static class PlanBuilder
@@ -31,26 +31,44 @@ public static class PlanBuilder
         var p = r.Preset; var tr = r.Transcript; var sig = r.Signals; var notes = new List<string>(); var master = r.Master;
         r = r with { Job = r.Job with { Options = p.Apply(r.Job.Options) } };
         var segs = r.OverrideSegments ?? r.Candidate.Segments;
+        var trim = r.Job.Options.BodyTrim;
+        var picture = trim != null ? BodyTrimmer.Main(r.Assets) ?? throw new PlanException("E-TRIM-RANGE", "主動画がありません。") : null;
+        var window = trim != null ? new BodyWindow(BodyTrimmer.MasterRange(trim, picture!, master)) : null;
+        bool keepBody = window != null && !p.Short && r.Part == null;
+        if (window != null && segs.Any(s => s.T0 < window.Range.T0 || s.T1 > window.Range.T1 || s.Length < 0.1))
+            throw new PlanException("E-TRIM-RANGE", "編集区間は保存した本編範囲内にしてください。");
+        var planningTr = window != null && !keepBody ? window.Slice(tr) : tr;
+        var planningSig = window != null && !keepBody ? window.Slice(sig) : sig;
+        var planningMedia = window != null && !keepBody ? master.Media with { Duration = window.Range.Length } : master.Media;
+        var planningSegments = window != null && !keepBody ? segs.Select(window.Relative).ToList() : segs;
+        List<Clip> Restore(List<Clip> local)
+        {
+            if (window == null) return local;
+            return local.SelectMany(c =>
+            {
+                var span = window.Absolute(new(c.SrcIn, c.SrcOut));
+                if (span.Length <= 0) return [];
+                return BodyTrimmer.Clips(span, picture!, master).Select((mapped, i) => c with
+                {
+                    ClipId = $"{c.ClipId}_{i}", AssetId = mapped.AssetId, AudioIn = mapped.AudioIn, SrcIn = mapped.SrcIn, SrcOut = mapped.SrcOut,
+                });
+            }).ToList();
+        }
         // the picture-in-picture pattern follows the speaker's recording, which need not be the audio source
-        var shape = r.Job.Options.BodyTrim != null ? BodyTrimmer.Main(r.Assets) ?? master :
-            p.Planner == "pip" && AssetRoles.Presenter(r.Assets) is { } speaker ? speaker : master;
+        var shape = picture ?? (p.Planner == "pip" && AssetRoles.Presenter(r.Assets) is { } speaker ? speaker : master);
         var canvas = Canvas.For(shape.Media.Width, shape.Media.Height, r.Job.Options.Orientation);
         var bursts = r.Bursts ?? [];
-        if (r.Job.Options.BodyTrim == null && p.Loop.Enabled && p.Planner == "speech" && r.Llm != null && r.OverrideSegments == null && r.Part == null && tr.Sentences.Count > 0)
+        if (!keepBody && p.Loop.Enabled && p.Planner == "speech" && r.Llm != null && r.OverrideSegments == null && r.Part == null && planningTr.Sentences.Count > 0)
         {
-            try { if (await LoopEnding.ChooseAsync(r.Llm, tr, segs, sig, p, master.Media, master.Id, ct) is { } lp) { segs = lp.Segments; notes.Add(lp.Note); } }
+            try { if (await LoopEnding.ChooseAsync(r.Llm, planningTr, planningSegments, planningSig, p, planningMedia, master.Id, ct) is { } lp) { planningSegments = lp.Segments; notes.Add(lp.Note); } }
             catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add("ループの終わりの判定に失敗しました: " + ex.Message); }
         }
         List<Clip> clips;
-        switch (r.Job.Options.BodyTrim != null ? "body" : r.Part != null ? "series" : p.Planner)
+        switch (keepBody ? "body" : r.Part != null ? "series" : p.Planner)
         {
             case "body":
             {
-                var picture = BodyTrimmer.Main(r.Assets) ?? throw new PlanException("E-TRIM-RANGE", "主動画がありません。");
-                var allowed = BodyTrimmer.MasterRange(r.Job.Options.BodyTrim!, picture, master);
-                if (segs.Any(s => s.T0 < allowed.T0 || s.T1 > allowed.T1 || s.Length < 0.1))
-                    throw new PlanException("E-TRIM-RANGE", "編集区間は保存した本編範囲内にしてください。");
-                clips = segs.SelectMany(s => BodyTrimmer.Clips(s, picture, master)).ToList();
+                clips = segs.SelectMany(s => BodyTrimmer.Clips(s, picture!, master)).ToList();
                 if (p.Planner == "switch") clips = SwitchPlanner.Plan(clips, tr, r.Assets, master, p, bursts, notes, picture);
                 clips = Screen(clips, r, canvas, notes);
                 notes.Add("本編全体を保持し、ハイライト抽出・無音の中抜き・早送り・ループ編集は行いません。");
@@ -58,11 +76,13 @@ public static class PlanBuilder
             }
             case "series":
             {
-                clips = SeriesPlanner.Clips(r.Part!, tr, sig, p, master.Media, master.Id, notes);
+                var localPart = r.Part!;
+                if (window != null) localPart = localPart with { Body = window.Relative(localPart.Body) };
+                clips = Restore(SeriesPlanner.Clips(localPart, planningTr, planningSig, p, planningMedia, master.Id, notes));
                 if (p.Planner == "switch")
                 {
                     var cams = r.Assets.Where(a => SwitchPlanner.SpeakerOf(a) > 0 || a.Role == AssetRole.Wide).ToList();
-                    if (cams.Count >= 2) clips = SwitchPlanner.Plan(clips, tr, r.Assets, master, p, bursts, notes);
+                    if (cams.Count >= 2) clips = SwitchPlanner.Plan(clips, tr, r.Assets, master, p, bursts, notes, picture);
                     else notes.Add("カメラ素材が 2 つ以上ないため、切り替えは行いませんでした");
                 }
                 clips = Screen(clips, r, canvas, notes);
@@ -85,9 +105,9 @@ public static class PlanBuilder
             }
             default:
             {
-                var res = Solver.Plan(segs, tr, sig, p, master.Media, master.Id, r.Candidate.EmphasisWords);
+                var res = Solver.Plan(planningSegments, planningTr, planningSig, p, planningMedia, master.Id, r.Candidate.EmphasisWords);
                 notes.AddRange(res.Notes);
-                clips = res.Clips;
+                clips = Restore(res.Clips);
                 if (p.Planner == "switch")
                 {
                     var cams = r.Assets.Where(a => SwitchPlanner.SpeakerOf(a) > 0 || a.Role == AssetRole.Wide).ToList();
@@ -101,20 +121,22 @@ public static class PlanBuilder
         if (clips.Count == 0) throw new PlanException("E-SOL-INFEASIBLE", "条件を満たす区間が見つかりませんでした");
 
         clips = ApplyDrift(clips, r.Assets, master.Id, canvas.Fps);
-        clips = ApplyFades(clips, p, r.Assets, notes);
+        clips = ApplyFades(clips, p, r.Assets, notes, window?.Range.T1);
         clips = Orient(clips, r.Assets, canvas);
         clips = ApplyFaces(clips, r, canvas, notes);
 
         double total = clips.Sum(c => c.Length);
         // 伏せ字: telops are built from a masked transcript (so a name split across words/captions is hidden too); LLM texts are masked afterwards
         var maskWords = Masking.Clean(r.Job.Options.MaskWords);
-        var (maskedTr, maskSpans) = Masking.Apply(tr, maskWords);
+        var (maskedTr, maskSpans) = Masking.Apply(window != null && !keepBody ? window.Slice(tr, relative: false) : tr, maskWords);
         var telopTr = maskedTr;
+        // registered proper nouns are kept whole in captions, line wraps and staged reveals
+        var keep = r.ProperNouns?.Select(t => t.Trim()).Where(t => t.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is { Count: > 0 } kept ? kept : null;
         SeriesInfo? series = null;
         List<Telop> telops;
         if (r.Part is { } part)
         {
-            telops = TelopBuilder.Build(clips, telopTr, p, "", "", part.Emphasis.Select(w => Masking.MaskText(w, maskWords)).ToList(), notes);
+            telops = TelopBuilder.Build(clips, telopTr, p, "", "", part.Emphasis.Select(w => Masking.MaskText(w, maskWords)).ToList(), notes, keep);
             var (st, chapters) = SeriesPlanner.Telops(part, clips, telopTr, p);
             telops.AddRange(st);
             series = new SeriesInfo
@@ -123,7 +145,7 @@ public static class PlanBuilder
                 TargetSec = part.TargetSec, RequestedParts = part.RequestedParts, MinSec = part.MinSec, MaxSec = part.MaxSec, Body = part.Body, Chapters = chapters, Boundary = part.Boundary,
             };
         }
-        else telops = TelopBuilder.Build(clips, telopTr, p, Masking.MaskText(r.Candidate.HookText, maskWords), Masking.MaskText(r.Candidate.Headline, maskWords), r.Candidate.EmphasisWords.Select(w => Masking.MaskText(w, maskWords)).ToList(), notes);
+        else telops = TelopBuilder.Build(clips, telopTr, p, Masking.MaskText(r.Candidate.HookText, maskWords), Masking.MaskText(r.Candidate.Headline, maskWords), r.Candidate.EmphasisWords.Select(w => Masking.MaskText(w, maskWords)).ToList(), notes, keep);
         int n = telops.Count + 100;
         var tsukkomi = new List<(double At, string Text)>();
         var mapped = TelopBuilder.MapWords(clips, telopTr);
@@ -238,8 +260,8 @@ public static class PlanBuilder
         {
             EditplanId = $"ep_{r.Candidate.Id}", ProjectId = r.ProjectId, Preset = p.Ref, Canvas = canvas, Timeline = packed, Telops = telops, Audio = audio,
             Provenance = new Provenance { JobId = r.Job.Id, CandidateId = r.Candidate.Id, LlmModel = r.Job.LlmModel ?? r.Llm?.Model, PromptVersion = SelectionPrompt.Version },
-            Series = series, Inserts = inserts, Language = tr.Language,
-            BodyRange = r.Job.Options.BodyTrim != null ? new Interval(segs.Min(s => s.T0), segs.Max(s => s.T1)) : null,
+            Series = series, Inserts = inserts, Language = tr.Language, ProperNouns = keep,
+            BodyRange = keepBody ? new Interval(segs.Min(s => s.T0), segs.Max(s => s.T1)) : null,
             TelopFaces = r.Assets.ToDictionary(a => a.Id, a => new TelopFaceSource(a.Media, r.Faces.GetValueOrDefault(a.Id) ?? [])),
         };
         var layout = Rendering.TelopLayout.Resolve(plan, p);
@@ -305,7 +327,7 @@ public static class PlanBuilder
     }
 
     /// <summary>FR-SWT-05: a short cross-fade only where the story jumps (source gap > 3 s between consecutive body clips of one camera).</summary>
-    public static List<Clip> ApplyFades(List<Clip> clips, Preset p, IReadOnlyList<SourceAsset> assets, List<string> notes)
+    public static List<Clip> ApplyFades(List<Clip> clips, Preset p, IReadOnlyList<SourceAsset> assets, List<string> notes, double? bodyEnd = null)
     {
         double d = p.Cut.SceneFadeSec; if (d <= 0) return clips;
         var dur = assets.ToDictionary(a => a.Id, a => a.Media.Duration);
@@ -317,7 +339,8 @@ public static class PlanBuilder
             {
                 var prev = clips[i - 1];
                 bool jump = prev.AssetId == c.AssetId && Math.Abs(c.MasterIn - prev.MasterOut) > 3.0 && prev.Role == "body" && c.Role == "body";
-                bool room = prev.Length >= 2 * d + 0.3 && c.Length >= 2 * d + 0.3 && dur.TryGetValue(prev.AssetId, out var D) && prev.SrcOut + d * prev.Speed <= D;
+                bool room = prev.Length >= 2 * d + 0.3 && c.Length >= 2 * d + 0.3 && dur.TryGetValue(prev.AssetId, out var D)
+                    && prev.SrcOut + d * prev.Speed <= D && (bodyEnd == null || prev.MasterOut + d * prev.Speed <= bodyEnd);
                 if (jump && room) { c = c with { TransitionSec = d }; n++; }
             }
             res.Add(c);

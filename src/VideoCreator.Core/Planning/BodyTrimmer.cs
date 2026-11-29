@@ -6,6 +6,50 @@ namespace VideoCreator.Planning;
 public sealed record BodyTrimAnalysis(string AssetId, double Duration, Interval Suggested, Interval Automatic,
     string? FirstSpeech, string? LastSpeech, List<string> Notes, double SoundBefore = 0, double SoundAfter = 0);
 
+public sealed record BodyWindow(Interval Range)
+{
+    public Interval Relative(Interval span) => new(Math.Clamp(span.T0 - Range.T0, 0, Range.Length), Math.Clamp(span.T1 - Range.T0, 0, Range.Length));
+    public Interval Absolute(Interval span) => new(Math.Clamp(span.T0 + Range.T0, Range.T0, Range.T1), Math.Clamp(span.T1 + Range.T0, Range.T0, Range.T1));
+
+    public Transcript Slice(Transcript tr, bool relative = true)
+    {
+        double Time(double t) => Math.Clamp(t, Range.T0, Range.T1) - (relative ? Range.T0 : 0);
+        var words = new List<Word>();
+        var sentences = new List<Sentence>();
+        foreach (var s in tr.Sentences.Where(s => s.T1 > Range.T0 && s.T0 < Range.T1))
+        {
+            int first = words.Count;
+            var source = tr.Words.Skip(s.FirstWord).Take(s.LastWord - s.FirstWord + 1);
+            words.AddRange(source.Where(w => w.T1 > Range.T0 && w.T0 < Range.T1).Select(w => w with { T0 = Time(w.T0), T1 = Time(w.T1) }));
+            if (words.Count == first && tr.Words.Count > 0) continue;
+            int count = words.Count - first;
+            bool partial = count > 0 && count != s.LastWord - s.FirstWord + 1;
+            sentences.Add(s with
+            {
+                Index = sentences.Count, FirstWord = first, LastWord = Math.Max(first, words.Count - 1),
+                T0 = partial ? words[first].T0 : Time(s.T0), T1 = partial ? words[^1].T1 : Time(s.T1),
+                Text = partial ? VideoLanguages.JoinWords(words.Skip(first).Select(w => w.Text), tr.Language) : s.Text,
+            });
+        }
+        return tr with { Duration = relative ? Range.Length : Range.T1, Words = words, Sentences = sentences };
+    }
+
+    public List<Interval> Slice(IEnumerable<Interval> spans) =>
+        spans.Select(Relative).Where(s => s.Length > 0).ToList();
+
+    public SignalSet Slice(SignalSet sig)
+    {
+        bool Inside(double t) => t >= Range.T0 && t <= Range.T1;
+        return sig with
+        {
+            Shots = sig.Shots.Where(Inside).Select(t => t - Range.T0).ToList(),
+            Events = sig.Events.Where(e => Inside(e.T)).Select(e => e with { T = e.T - Range.T0 }).ToList(),
+            Loudness100Ms = sig.Loudness100Ms.Skip((int)(Range.T0 * 10)).Take((int)Math.Ceiling(Range.Length * 10)).ToList(),
+            Silences = Slice(sig.Silences), Blacks = Slice(sig.Blacks),
+        };
+    }
+}
+
 public static class BodyTrimmer
 {
     public static SourceAsset? Main(IReadOnlyList<SourceAsset> assets) =>

@@ -51,6 +51,10 @@ const server = createServer(async (request, response) => {
       if (body.language && busyLanguageChange) return json(response, { error: { code: 'E-PROJECT-BUSY', message: '生成または書き出しの終了後に動画の言語を変更してください' } }, 409);
       Object.assign(project, body); return json(response, project);
     }
+    if (url.pathname === '/api/projects/p1/generation-settings' && request.method === 'PUT') {
+      project.generation_settings = body;
+      return json(response, body);
+    }
     if (url.pathname === '/api/editplans/ep1' && request.method === 'PATCH') {
       await new Promise(resolve => setTimeout(resolve, 150));
       for (const op of body.ops) if (op.op === 'replace_text') plan.telops.find(t => t.id === op.target).text = op.text;
@@ -143,11 +147,80 @@ try {
   assert.equal(await page.locator('#project-video-language').inputValue(), 'en-US', 'busy API rejection restores selection');
   assert.ok((await page.locator('#video-language-message').textContent()).includes('Wait for generation'));
   busyLanguageChange = false;
+
+  const sound = page.locator('[data-group="sound"]'), pack = page.locator('[data-group="pack"]');
+  assert.equal(await sound.locator('#tsukkomi, #tsukkomiStyleBox').count(), 0, 'reaction controls are not in Audio');
+  assert.equal(await pack.locator('#tsukkomi').count(), 1, 'reaction toggle is in Opening/closing/transitions');
+  assert.equal(await pack.locator('#tsukkomiStyleBox').count(), 1, 'reaction presentation accompanies the toggle');
+  assert.equal(await pack.evaluate(el => el.open), false, 'packaging starts collapsed');
+  assert.ok((await page.locator('#sum-pack').textContent()).includes(catalogs.en.m327), 'collapsed summary includes disabled reactions');
+  assert.ok(!(await page.locator('#sum-sound').textContent()).includes(catalogs.en.m327), 'audio summary excludes reactions');
+  await pack.locator('summary').first().click();
+  assert.equal(await page.locator('#tsukkomiStyleBox').isHidden(), true);
+  assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => el.disabled), true);
+
+  const settingsSaved = (enabled, style) => page.waitForResponse(response => {
+    const request = response.request();
+    if (request.method() !== 'PUT' || new URL(response.url()).pathname !== '/api/projects/p1/generation-settings') return false;
+    const body = request.postDataJSON();
+    return response.ok() && body.tsukkomi === enabled && body.tsukkomi_style === style;
+  });
+  let savedSettings = settingsSaved(true, 'auto');
+  await page.locator('#tsukkomi').press('Space');
+  await savedSettings;
+  assert.equal(await page.locator('#tsukkomiStyleBox').isVisible(), true);
+  assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => el.disabled), false);
+  savedSettings = settingsSaved(true, 'card');
+  await page.locator('#tsukkomiStyle fluent-radio[value="auto"]').focus();
+  await page.keyboard.press('End');
+  await savedSettings;
+  assert.equal(await page.locator('#tsukkomiStyle fluent-radio[value="card"]').evaluate(el => el.checked), true);
+  assert.ok((await page.locator('#sum-pack').textContent()).includes(catalogs.en.m326.replace('{0}', catalogs.en.m325)));
+  await page.reload(); await page.locator('#gen').waitFor();
+  assert.equal(await page.locator('#tsukkomi').evaluate(el => el.checked), true, 'enabled reaction survives reload');
+  assert.equal(await page.locator('#tsukkomiStyle fluent-radio[value="card"]').evaluate(el => el.checked), true, 'presentation survives reload');
+  savedSettings = settingsSaved(false, 'card');
+  await page.locator('#tsukkomi').press('Space');
+  await savedSettings;
+  assert.equal(await page.locator('#tsukkomiStyleBox').isHidden(), true);
+  assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => el.disabled), true);
+  await page.reload(); await page.locator('#gen').waitFor();
+  assert.equal(await page.locator('#tsukkomi').evaluate(el => el.checked), false, 'disabled reaction survives reload');
+  savedSettings = settingsSaved(true, 'card');
+  await page.locator('#tsukkomi').press('Space');
+  await savedSettings;
+  assert.equal(await page.locator('#tsukkomiStyle fluent-radio[value="card"]').evaluate(el => el.checked), true, 'reenabling retains the presentation');
+  assert.equal(project.generation_settings.bgm, 'auto', 'changing reactions preserves BGM');
+  assert.equal(project.generation_settings.sfx, true, 'changing reactions preserves sound effects');
+
   const languageWriteCount = writes.filter(w => w.path === '/api/projects/p1' && w.body.language).length;
   for (const locale of ['ja', 'en', 'zh-CN', 'ko']) {
     await switchLocale(locale);
     assert.equal(await page.locator('#project-video-language').inputValue(), 'en-US', `${locale}: UI independent of video`);
     assert.equal(await page.locator('#pname').textContent(), 'UNSAVED 日本語', `${locale}: user name untouched`);
+    assert.equal(await pack.locator('#tsukkomi').count(), 1, `${locale}: reaction toggle in packaging`);
+    assert.equal(await sound.locator('#tsukkomi, #tsukkomiStyleBox').count(), 0, `${locale}: reaction controls absent from audio`);
+    assert.equal(await pack.locator('#tsukkomi').locator('..').locator('[slot="label"]').textContent(), catalogs[locale].m203);
+    assert.equal(await pack.locator('#tsukkomiStyleLabel').textContent(), catalogs[locale].m218);
+    await page.waitForFunction(() => document.querySelector('#tsukkomi')?.hasAttribute('aria-labelledby'));
+    const cdp = await page.context().newCDPSession(page);
+    const dom = await cdp.send('DOM.getDocument');
+    for (const [selector, role, name] of [['#tsukkomi', 'switch', catalogs[locale].m203], ['#tsukkomiStyle', 'radiogroup', catalogs[locale].m218]]) {
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: dom.root.nodeId, selector });
+      const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+      assert.equal(nodes[0].ignored, false, `${locale}: ${selector} is exposed to accessibility APIs`);
+      assert.equal(nodes[0].role?.value, role);
+      assert.equal(nodes[0].name?.value, name, `${locale}: ${selector} has an accessible name`);
+    }
+    await cdp.detach();
+    assert.ok((await page.locator('#sum-pack').textContent()).includes(catalogs[locale].m326.replace('{0}', catalogs[locale].m325)), `${locale}: packaging summary includes reactions`);
+    assert.ok(!(await page.locator('#sum-sound').textContent()).includes(catalogs[locale].m326.replace('{0}', catalogs[locale].m325)), `${locale}: audio summary excludes reactions`);
+    assert.equal(await page.locator('#tsukkomiStyle fluent-radio[value="card"]').evaluate(el => el.checked), true, `${locale}: reaction presentation retained`);
+    if (locale === 'ja') {
+      await page.locator('#tsukkomiStyle').scrollIntoViewIfNeeded();
+      await pack.locator('summary').first().scrollIntoViewIfNeeded();
+      await page.locator('[data-panel="settings"]').screenshot({ path: path.join(output, 'ja-reactions-settings.png'), animations: 'disabled' });
+    }
     await screenshot(`${locale}-project`);
     assert.ok((await page.locator('.asset').textContent()).includes('USER 日本語.mp4'), 'uploaded filename preserved');
     if (locale !== 'ja') assert.ok(!(await page.locator('.asset').textContent()).includes('肖像権'), 'rights statement translated');

@@ -4,13 +4,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import axe from 'axe-core';
 
 const root = path.resolve(fileURLToPath(new URL('../src/VideoCreator.App/wwwroot/', import.meta.url)));
 const preset = JSON.parse(await fs.readFile(new URL('../presets/P4.json', import.meta.url), 'utf8'));
+const shortPreset = JSON.parse(await fs.readFile(new URL('../presets/P12.json', import.meta.url), 'utf8'));
 const project = { id: 'p-trim', name: 'Trim fixture', directory: 'C:\\Videos\\fixture', language: 'ja-JP', generation_settings: {} };
 const asset = { id: 'a-main', path: 'C:\\Videos\\talk.mp4', media: { duration: 20, width: 1920, height: 1080, fps: 30, audio_channels: 1, video_codec: 'h264' }, role: 'main', warnings: [] };
 const analysis = { asset_id: asset.id, duration: 20, suggested: { t0: 2.75, t1: 15.5 }, automatic: { t0: 1.75, t1: 17.5 }, first_speech: '最初の発話。', last_speech: '結論。', notes: [], sound_before: 0, sound_after: 2 };
 const writes = [], errors = [];
+let assets = [asset], rights = [{ asset_id: asset.id }], failSettingsSave = false;
 let analyzeCount = 0, slowResolve;
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
 const server = createServer(async (req, res) => {
@@ -35,14 +38,18 @@ const server = createServer(async (req, res) => {
       };
       return json(res, { body_trim: project.body_trim });
     }
-    if (url.pathname.endsWith('/generation-settings')) { project.generation_settings = body; return json(res, body); }
+    if (url.pathname.endsWith('/generation-settings')) {
+      if (failSettingsSave) return json(res, { error: { message: 'Fixture save failure' } }, 500);
+      project.generation_settings = body; return json(res, body);
+    }
+    if (url.pathname.endsWith('/jobs')) return json(res, { job_id: 'j-scope' });
     const fixtures = {
       '/api/health': { version: 'test', presets: 1, llm_provider: 'none', asr: 'none', local_only: true },
       '/api/settings': { local_only: true, llm_provider: 'none', asr_configured: false, transmission: { llm_disabled: true } },
       '/api/projects': [],
-      '/api/projects/p-trim': { project, assets: [asset], rights: [{ asset_id: asset.id }], rights_statement: '', jobs: [], resume_state: { step: 'project' } },
+      '/api/projects/p-trim': { project, assets, rights, rights_statement: '', jobs: [], resume_state: { step: 'project' } },
       '/api/projects/p-trim/estimate': { duration: 20, scopes: ['economy', 'balanced', 'full'].map(scope => ({ scope, share: 1, cost: { estimated_jpy: 0, asr_minutes: 0 } })) },
-      '/api/presets': [preset],
+      '/api/presets': [preset, shortPreset],
       '/api/bgm': [], '/api/bgm/shared': [],
       '/api/brandkit': { registered: false, opening: null, closing: null },
       '/api/projects/p-trim/layouts': [],
@@ -66,16 +73,120 @@ try {
   await page.addInitScript(() => localStorage.setItem('vc.help.tourSeen', '1'));
   const base = `http://127.0.0.1:${server.address().port}`;
   await page.goto(`${base}/#/p/p-trim`);
-  try { await page.locator('#trim-analyze').waitFor(); }
+  try { await page.locator('#trim-title').waitFor(); }
   catch (e) {
     console.error('UI errors:', errors, 'page:', await page.locator('main').innerText(), 'writes:', writes);
     throw e;
   }
+
+  const trimGroup = page.locator('[data-group="trim"]');
+  assert.equal(await trimGroup.evaluate(el => el.open), false, 'trim starts compact when unused');
+  assert.match(await page.locator('#sum-trim').innerText(), /削除なし/);
+  assert.equal(await page.locator('#orientation').isVisible(), true, 'existing settings remain visible');
+  await trimGroup.locator('summary').click();
+  await page.locator('#trim-analyze').waitFor();
+  const panel = name => page.locator(`.step-col[data-panel="${name}"]`);
+  const toggle = name => panel(name).locator('.step-toggle');
+  const width = async name => (await panel(name).boundingBox()).width;
+  assert.equal(await page.locator('#h-gen').innerText(), '3. 編集設定');
+  assert.equal(await panel('source').locator('#trim-title').count(), 0, 'trim is no longer in media');
+  assert.equal(await panel('settings').locator('#trim-title').count(), 1, 'trim is in editing settings');
+  const originalWidths = Object.fromEntries(await Promise.all(
+    ['source', 'pattern', 'settings'].map(async name => [name, await width(name)])));
+  for (const name of ['source', 'pattern', 'settings']) {
+    const other = name === 'source' ? 'pattern' : 'source';
+    const button = toggle(name);
+    assert.equal(await button.getAttribute('aria-expanded'), 'true');
+    assert.ok(await button.getAttribute('aria-controls'));
+    await button.click();
+    assert.equal(await button.getAttribute('aria-expanded'), 'false');
+    assert.equal(await panel(name).locator('.step-content').isVisible(), false);
+    assert.ok(await width(name) <= 64, `${name} minimizes to a narrow strip`);
+    assert.ok(await width(other) > originalWidths[other] + 50, `${other} gains workspace`);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-expanded'), 'true');
+    assert.equal(await panel(name).locator('.step-content').isVisible(), true);
+  }
+  for (const [first, second, remaining] of [
+    ['source', 'settings', 'pattern'], ['pattern', 'settings', 'source'],
+  ]) {
+    await toggle(first).click();
+    await toggle(second).click();
+    assert.ok(await width(remaining) > originalWidths[remaining] + 150, `${remaining} expands when the others minimize`);
+    await toggle(first).click();
+    await toggle(second).click();
+  }
+  const settingsBody = panel('settings').locator('.col-body');
+  await settingsBody.evaluate(el => { el.scrollTop = 500; });
+  const scrollBefore = await settingsBody.evaluate(el => el.scrollTop);
+  assert.ok(scrollBefore > 0, 'settings can scroll independently');
+  await toggle('settings').click();
+  await toggle('settings').click();
+  assert.equal(await settingsBody.evaluate(el => el.scrollTop), scrollBefore, 'minimizing preserves the scroll position');
+  await toggle('source').hover();
+  await page.locator('#vc-tip:popover-open').waitFor();
+  assert.match(await page.locator('#vc-tip').innerText(), /折りたた/);
+  await page.mouse.move(0, 0);
+
+  await page.locator('#trim-start').fill('4');
+  await page.locator('#trim-end').fill('16');
+  await trimGroup.locator('summary').click();
+  assert.match(await page.locator('#sum-trim').innerText(), /未保存/);
+  await page.locator('#presets [role=radio]').first().click();
+  assert.match(await page.locator('#sum-trim').innerText(), /未保存/, 'other settings do not hide unsaved trim');
+  await page.locator('#gen').click();
+  assert.equal(await trimGroup.evaluate(el => el.open), true, 'generation reopens unsaved trim');
+  await page.waitForFunction(() => document.activeElement?.id === 'trim-save');
+  await toggle('source').click();
+  await toggle('pattern').click();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.locator('#trim-start').scrollIntoViewIfNeeded();
+  const narrowInput = await page.locator('#trim-start').boundingBox();
+  assert.ok(narrowInput.x >= 0 && narrowInput.x + narrowInput.width <= 390, 'settings remain reachable on narrow screens');
+  for (const viewportWidth of [600, 900, 1540]) {
+    await page.setViewportSize({ width: viewportWidth, height: 1100 });
+    const box = await panel('settings').boundingBox();
+    assert.ok(box.width > 390 && box.x + box.width <= viewportWidth, `settings fits and expands at ${viewportWidth}px`);
+  }
+  if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
+  await toggle('settings').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await toggle('settings').getAttribute('aria-expanded'), 'false');
+  assert.ok((await page.locator('#patterns').boundingBox()).y < 1100, 'minimizing all panels exposes the workspace below');
+  if (process.argv[3]) await page.screenshot({ path: process.argv[3] });
+  await page.keyboard.press('Enter');
+  assert.equal(await toggle('settings').getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('#trim-start').inputValue(), '4', 'minimizing preserves unsaved input');
+  assert.equal(await page.locator('#trim-end').inputValue(), '16');
+  await toggle('settings').click();
+  await page.reload();
+  await toggle('settings').waitFor();
+  for (const name of ['source', 'pattern', 'settings']) {
+    assert.equal(await toggle(name).getAttribute('aria-expanded'), 'false', `${name} remains minimized after reload`);
+    await toggle(name).click();
+  }
+  await page.addScriptTag({ content: axe.source });
+  for (const id of ['h-src', 'h-pat', 'h-gen']) {
+    const violations = await page.evaluate(async headingId => (await axe.run(document.getElementById(headingId), {
+      runOnly: { type: 'rule', values: ['button-name', 'aria-valid-attr', 'aria-valid-attr-value', 'aria-allowed-attr'] },
+    })).violations, id);
+    assert.deepEqual(violations, [], `${id}: accessible toggle`);
+  }
+  failSettingsSave = true;
+  await toggle('settings').click();
+  await page.locator('#presets [role=radio]').first().click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('Fixture save failure'));
+  assert.equal(await toggle('settings').getAttribute('aria-expanded'), 'true', 'a failed settings save is visible');
+  failSettingsSave = false;
+
   // Manual saving must analyze even when the user has not explicitly asked for suggestions yet.
   await page.locator('#trim-start').fill('4');
   await page.locator('#trim-end').fill('16');
   await page.locator('#trim-save').click();
   await page.waitForFunction(() => document.querySelector('#trim-message').textContent.includes('4〜16'));
+  await trimGroup.locator('summary').click();
+  assert.match(await page.locator('#sum-trim').innerText(), /4〜16/, 'closed trim shows its saved range');
+  await trimGroup.locator('summary').click();
   assert.equal(analyzeCount, 1);
   assert.equal(project.body_trim.start, 4);
   assert.equal(project.body_trim.end, 16);
@@ -103,11 +214,120 @@ try {
   await page.locator('#trim-reset').click();
   await page.waitForFunction(() => document.querySelector('#trim-message').textContent.includes('削除を解除'));
   assert.equal(project.body_trim, null);
+  await page.locator('#trim-start').fill('');
+  await trimGroup.locator('summary').click();
+  assert.match(await page.locator('#sum-trim').innerText(), /未保存/, 'empty input is not mistaken for zero');
+  await page.locator('#gen').click();
+  assert.equal(await trimGroup.evaluate(el => el.open), true, 'invalid unsaved input is revealed');
+  assert.match(await page.locator('#genMsg').innerText(), /未保存/);
+  assert.ok(!writes.some(w => w.path.endsWith('/jobs')), 'empty input cannot start generation');
+  await page.locator('#trim-reset').click();
+  await page.waitForFunction(() => document.querySelector('#trim-message').textContent.includes('削除を解除'));
+
+  project.body_trim = { asset_id: 'old-main', start: 0, end: 20 };
+  await page.reload();
+  await page.locator('#trim-analyze').waitFor();
+  await trimGroup.locator('summary').click();
+  assert.match(await page.locator('#sum-trim').innerText(), /主動画が変わ/);
+  await page.locator('#gen').click();
+  assert.equal(await trimGroup.evaluate(el => el.open), true);
+  assert.match(await page.locator('#genMsg').innerText(), /主動画が変わ/);
+  assert.ok(!writes.some(w => w.path.endsWith('/jobs')), 'a previous main video cannot supply the trim');
+  await page.locator('#trim-reset').click();
+  await page.waitForFunction(() => document.querySelector('#trim-message').textContent.includes('削除を解除'));
+
+  // Scope remains operable with series enabled.
+  const scopeGroup = page.locator('#scopeBox');
+  const scopeCard = scope => page.locator(`#scopes [data-scope="${scope}"]`);
+  const setSeries = async on => {
+    await page.locator('#seriesSw').click();
+    await page.waitForFunction(on => document.querySelector('#seriesSw').checked === on, on);
+  };
+  const selectScope = async scope => {
+    await scopeCard(scope).click();
+    assert.equal(await scopeCard(scope).getAttribute('aria-checked'), 'true');
+    await page.waitForFunction(() => document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
+    assert.equal(project.generation_settings.scope, scope, 'scope choice persists');
+  };
+  await setSeries(true);
+  assert.equal(await scopeGroup.evaluate(el => el.inert), false, 'series does not disable scope');
+  await selectScope('economy');
+  await selectScope('full');
+  await scopeCard('full').focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#scopes [data-scope="balanced"]').getAttribute('aria-checked') === 'true');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
+  assert.equal(project.generation_settings.scope, 'balanced', 'scope supports keyboard selection during series');
+  await scopeGroup.locator('summary').click();
+  await setSeries(false);
+  await setSeries(true);
+  assert.equal(await scopeGroup.evaluate(el => el.open), false, 'series toggles preserve scope expansion state');
+  await scopeGroup.locator('summary').click();
+  await selectScope('economy');
+  await page.reload();
+  await page.locator('#seriesSw').waitFor();
+  assert.equal(await page.locator('#seriesSw').evaluate(el => el.checked), true);
+  assert.equal(await scopeCard('economy').getAttribute('aria-checked'), 'true', 'scope survives reload with series on');
+  const economyName = await scopeCard('economy').locator('b').innerText();
+  assert.ok((await page.locator('#sum-scope').innerText()).includes(economyName), 'series summary shows the saved scope');
+  await selectScope('full');
+  await page.locator('#shortMode fluent-radio[value="with"]').click();
+  await page.locator('#trim-start').fill('4');
+  await page.locator('#trim-end').fill('16');
+  await page.locator('#trim-save').click();
+  await page.waitForFunction(() => document.querySelector('#trim-message').textContent.includes('4〜16'));
+  await page.waitForFunction(() => document.querySelector('#seriesSw').checked &&
+    document.querySelector('#shortMode fluent-radio[value="with"]').checked);
+  await selectScope('economy');
+  await page.locator('#gen').click();
+  await page.waitForURL('**/#/job/j-scope');
+  const combinedJob = writes.filter(w => w.path.endsWith('/jobs')).at(-1);
+  assert.deepEqual(combinedJob.body.preset_ids, [preset.id, shortPreset.id]);
+  assert.ok(combinedJob.body.options.parts || combinedJob.body.options.part_minutes);
+  assert.equal(project.body_trim.start, 4, 'generating both does not clear trim');
+  await page.goto(`${base}/#/p/p-trim`);
+  await page.locator('#seriesSw').waitFor();
+  assert.equal(await page.locator('#seriesSw').evaluate(el => el.checked), true, 'saved trim does not reset series on reload');
+  assert.equal(await page.locator('#shortMode fluent-radio[value="with"]').evaluate(el => el.checked), true, 'saved trim does not reset shorts on reload');
+  await setSeries(false);
+  await page.locator('#trim-reset').click();
+  await page.waitForFunction(() => document.querySelector('#trim-message').textContent.includes('削除を解除'));
+  await page.locator('#gen').click();
+  await page.waitForURL('**/#/job/j-scope');
+  const scopeJob = writes.filter(w => w.path.endsWith('/jobs')).at(-1);
+  assert.equal(scopeJob.body.options.scope, 'economy', 'generation uses the saved scope after series is off');
+  assert.equal(scopeJob.body.options.parts, null);
+  assert.equal(scopeJob.body.options.part_minutes, null);
+  await page.goto(`${base}/#/p/p-trim`);
+  await page.locator('#trim-analyze').waitFor();
+
+  const settingsTitles = { en: '3. Edit settings', ko: '3. 편집 설정', 'zh-CN': '3. 编辑设置', ja: '3. 編集設定' };
   for (const locale of ['en', 'ko', 'zh-CN', 'ja']) {
     await page.locator(`#ui-language [data-language="${locale}"]`).click();
-    await page.waitForFunction(l => document.documentElement.lang === l && !document.querySelector('#trim-analyze').disabled, locale);
+    await page.waitForFunction(({ locale: l, title }) => document.documentElement.lang === l &&
+      document.querySelector('#h-gen')?.textContent.trim() === title && !document.querySelector('#trim-analyze')?.disabled,
+    { locale, title: settingsTitles[locale] });
+    assert.equal(await page.locator('#h-gen').innerText(), settingsTitles[locale]);
+    assert.equal(await panel('settings').locator('#trim-title').count(), 1);
     assert.ok(await page.locator('#trim-title').innerText());
   }
+
+  // Generation explains missing prerequisites and reveals the relevant control even when media is minimized.
+  for (const missing of ['rights', 'asset']) {
+    assets = missing === 'asset' ? [] : [asset];
+    rights = [];
+    await page.reload();
+    await toggle('source').waitFor();
+    await toggle('source').click();
+    await page.locator('#gen').click();
+    assert.equal(await toggle('source').getAttribute('aria-expanded'), 'true', `${missing}: media reopened`);
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), missing === 'asset' ? '#pick' : '.rights');
+  }
+  assets = [asset];
+  rights = [{ asset_id: asset.id }];
+  await page.reload();
+  await page.locator('#trim-analyze').waitFor();
   // A late result must not overwrite a different route.
   let release;
   slowResolve = new Promise(resolve => { release = resolve; });
@@ -118,7 +338,7 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.locator('#trim-analysis').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: trim UI — analysis before manual save, measured proposals, automatic apply, persistence, invalid input, reset, four languages, route cancellation.');
+  console.log('PASS: collapsible, accessible, responsive project columns; trim in editing settings; settings and trim behavior in four languages.');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));
