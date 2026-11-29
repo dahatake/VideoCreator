@@ -410,7 +410,7 @@ export const translated = `
 408|Reanalyzing from scratch|正在从头重新分析|처음부터 재분석 중
 409|Reusing previous analysis if available|若有之前的分析则复用|이전 분석이 있으면 재사용
 410|Back to project|返回项目|프로젝트로 돌아가기
-411|Generating videos|正在生成|생성 중
+411|Analyzing|正在分析|분석 중
 412|Elapsed|已用时|경과
 413|What happens during generation|生成过程中执行的操作|생성 중 수행하는 작업
 414|MAI-Transcribe-2 (Azure Speech) transcribes words with timestamps and identifies speakers.|MAI-Transcribe-2（Azure Speech）生成带单词时间戳的转写并区分说话人。|MAI-Transcribe-2(Azure Speech)로 단어별 시각을 기록하고 화자를 구분합니다.

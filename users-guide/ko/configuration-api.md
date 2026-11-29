@@ -102,7 +102,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | BrandKit | POST `/brandkit/enhance` | 등록된 영상의 화질 개선 시작 |
 | 생성 | POST `/projects/{id}/jobs` | preset_ids, instruction, options |
 | Job | GET `/jobs/{id}` | 상태, 후보 ID, 경고 등 |
-| Job | POST `/jobs/{id}/cancel` | 대기/실행 중 생성 취소 |
+| Job | POST `/jobs/{id}/cancel` | 202는 요청 접수를 뜻합니다. 대기 작업은 즉시 취소되고 실행 작업은 정지 후 `cancelled`가 됩니다(GET/SSE로 확인). |
 | Job | GET `/jobs/{id}/events` | SSE(EventSource), stage·progress 등 |
 | 후보 | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, approval, export, final_render_id |
 | 승인 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`/false로 취소 |

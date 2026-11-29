@@ -102,7 +102,7 @@ Variables apply to that PowerShell process and its children; reset in a new term
 | BrandKit | POST `/brandkit/enhance` | Start enhancement of registered clips |
 | Generation | POST `/projects/{id}/jobs` | preset_ids, instruction, options |
 | Job | GET `/jobs/{id}` | State, candidate IDs, warnings |
-| Job | POST `/jobs/{id}/cancel` | Cancel queued/running generation |
+| Job | POST `/jobs/{id}/cancel` | 202 means accepted. Queued jobs cancel immediately; running jobs become `cancelled` after stopping (check GET/SSE). |
 | Job | GET `/jobs/{id}/events` | SSE/EventSource stage/progress |
 | Candidates | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, approval, export, final_render_id |
 | Approval | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`; false revokes |

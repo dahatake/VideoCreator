@@ -1,5 +1,11 @@
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text.Json;
 using VideoCreator.App;
 using VideoCreator.Asr;
 using VideoCreator.Media;
@@ -106,12 +112,218 @@ public sealed class ProgressTests : IDisposable
     sealed class BlockingAsr : ITranscriber
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool DelayCancellation { get; init; }
         public string Name => "blocking";
         public async Task<Transcript> TranscribeAsync(string audioFile, double duration, IReadOnlyList<string> phrases, int maxSpeakers, CancellationToken ct)
         {
             Started.TrySetResult();
-            await Task.Delay(Timeout.Infinite, ct);
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException) when (DelayCancellation)
+            {
+                CancellationObserved.TrySetResult();
+                await Release.Task;
+                throw;
+            }
             throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    [Fact]
+    public async Task Waiting_jobs_are_cancelled_without_waiting_for_the_active_job()
+    {
+        Directory.CreateDirectory(_dir);
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var project = new Project { Id = "p_wait", Name = "wait", Directory = Path.Combine(_dir, "project") };
+        var asset = new SourceAsset { Id = "a_wait", ProjectId = project.Id, Path = Path.Combine(_dir, "source.mp4"), Sha256 = new string('c', 64), Media = Fixtures.Landscape(30) };
+        store.Put(Kinds.Project, project.Id, null, project);
+        store.Put(Kinds.Asset, asset.Id, project.Id, asset);
+        store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
+        var cache = Path.Combine(Data, "cache", asset.Sha256[..16]);
+        Directory.CreateDirectory(cache);
+        await File.WriteAllBytesAsync(Path.Combine(cache, "proxy.mp4"), [0], Ct);
+        await File.WriteAllBytesAsync(Path.Combine(cache, "audio16k.flac"), [0], Ct);
+
+        var asr = new BlockingAsr { DelayCancellation = true };
+        var events = new JobEvents();
+        var q = new JobQueue(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data, Asr = asr }), events, NullLogger<JobQueue>.Instance);
+        var active = new Job { Id = "job_active", ProjectId = project.Id, PresetIds = ["P4"] };
+        var waiting = new Job { Id = "job_waiting", ProjectId = project.Id, PresetIds = ["P4"] };
+        var deleted = new Job { Id = "job_deleted", ProjectId = project.Id, PresetIds = ["P4"] };
+        var (activeSubscriber, activeUpdates) = events.Subscribe(active.Id);
+        var (waitingSubscriber, waitingUpdates) = events.Subscribe(waiting.Id);
+        await q.StartAsync(Ct);
+        try
+        {
+            q.EnqueueJob(active);
+            await asr.Started.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+            q.EnqueueJob(waiting);
+            q.EnqueueJob(deleted);
+            Assert.True(q.Cancel(waiting.Id));
+
+            var cancelled = store.Get<Job>(Kinds.Job, waiting.Id)!;
+            Assert.Equal(JobStatus.Cancelled, cancelled.Status);
+            Assert.NotNull(cancelled.FinishedAt);
+            Assert.False(q.IsJobBusy(waiting.Id, []));
+            Assert.True(q.IsJobBusy(active.Id, []));
+            Assert.False(q.Cancel(waiting.Id));
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            JobUpdate update;
+            do { update = await waitingUpdates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Cancelled);
+            var (replaySubscriber, replayUpdates) = events.Subscribe(waiting.Id);
+            try { Assert.Equal(JobStatus.Cancelled, (await replayUpdates.ReadAsync(timeout.Token)).Stage); }
+            finally { events.Unsubscribe(waiting.Id, replaySubscriber); }
+
+            Assert.True(q.Cancel(deleted.Id));
+            store.Delete([(Kinds.Job, deleted.Id)]);
+            Assert.True(q.Cancel(active.Id));
+            await asr.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            Assert.True(q.IsJobBusy(active.Id, []));
+            Assert.NotEqual(JobStatus.Cancelled, store.Get<Job>(Kinds.Job, active.Id)!.Status);
+            asr.Release.TrySetResult();
+            do { update = await activeUpdates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Cancelled);
+
+            var next = new Job { Id = "job_next", ProjectId = "missing", PresetIds = ["P4"] };
+            var (nextSubscriber, nextUpdates) = events.Subscribe(next.Id);
+            try
+            {
+                q.EnqueueJob(next);
+                do { update = await nextUpdates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Failed);
+            }
+            finally { events.Unsubscribe(next.Id, nextSubscriber); }
+
+            Assert.Equal(JobStatus.Cancelled, store.Get<Job>(Kinds.Job, waiting.Id)!.Status);
+            Assert.Null(store.Get<Job>(Kinds.Job, deleted.Id));
+            Assert.False(q.IsJobBusy(waiting.Id, []));
+            Assert.False(q.IsJobBusy(deleted.Id, []));
+        }
+        finally
+        {
+            asr.Release.TrySetResult();
+            events.Unsubscribe(active.Id, activeSubscriber);
+            events.Unsubscribe(waiting.Id, waitingSubscriber);
+            await q.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Cancelled_waiting_jobs_are_not_resumed_after_restart()
+    {
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var job = new Job { Id = "job_cancelled", ProjectId = "p_restart", PresetIds = ["P4"] };
+        var first = new JobQueue(store, () => throw new InvalidOperationException("unexpected execution"), new JobEvents(), NullLogger<JobQueue>.Instance);
+        first.EnqueueJob(job);
+        Assert.True(first.Cancel(job.Id));
+
+        var events = new JobEvents();
+        var resumed = new JobQueue(store, () => throw new InvalidOperationException("fixture"), events, NullLogger<JobQueue>.Instance);
+        var (cancelledSubscriber, cancelledUpdates) = events.Subscribe(job.Id);
+        var next = new Job { Id = "job_after_restart", ProjectId = "missing", PresetIds = ["P4"] };
+        var (nextSubscriber, nextUpdates) = events.Subscribe(next.Id);
+        await resumed.StartAsync(Ct);
+        try
+        {
+            resumed.EnqueueJob(next);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            JobUpdate update;
+            do { update = await nextUpdates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Failed);
+            Assert.Equal(JobStatus.Cancelled, store.Get<Job>(Kinds.Job, job.Id)!.Status);
+            Assert.False(cancelledUpdates.TryRead(out _));
+            Assert.False(resumed.IsJobBusy(job.Id, []));
+        }
+        finally
+        {
+            events.Unsubscribe(job.Id, cancelledSubscriber);
+            events.Unsubscribe(next.Id, nextSubscriber);
+            await resumed.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Waiting_job_cancellation_is_exposed_by_the_real_api_and_event_stream()
+    {
+        var asr = new BlockingAsr();
+        var app = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("VideoCreator:DataDir", Data);
+            b.UseSetting("VideoCreator:ProjectsDir", Path.Combine(_dir, "projects"));
+            b.UseSetting("VideoCreator:OpenBrowser", "false");
+            b.UseSetting("VideoCreator:Port", "0");
+            b.UseSetting("VideoCreator:LocalOnly", "true");
+            b.UseSetting("VideoCreator:Asr:Provider", "none");
+            b.UseSetting("VideoCreator:Llm:Provider", "none");
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<JobQueue>();
+                services.AddSingleton(sp =>
+                {
+                    var store = sp.GetRequiredService<Runtime>().Store;
+                    return new JobQueue(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data, Asr = asr }),
+                        sp.GetRequiredService<JobEvents>(), NullLogger<JobQueue>.Instance);
+                });
+            });
+        });
+        using var http = app.CreateClient(new() { BaseAddress = new Uri("http://127.0.0.1") });
+        http.DefaultRequestHeaders.Add("X-VideoCreator", "1");
+        var store = app.Services.GetRequiredService<Runtime>().Store;
+        var q = app.Services.GetRequiredService<JobQueue>();
+        var events = app.Services.GetRequiredService<JobEvents>();
+        try
+        {
+            var project = new Project { Id = "p_api_wait", Name = "api", Directory = Path.Combine(_dir, "project") };
+            var asset = new SourceAsset { Id = "a_api_wait", ProjectId = project.Id, Path = Path.Combine(_dir, "source.mp4"), Sha256 = new string('d', 64), Media = Fixtures.Landscape(30) };
+            store.Put(Kinds.Project, project.Id, null, project);
+            store.Put(Kinds.Asset, asset.Id, project.Id, asset);
+            store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
+            var cache = Path.Combine(Data, "cache", asset.Sha256[..16]);
+            Directory.CreateDirectory(cache);
+            await File.WriteAllBytesAsync(Path.Combine(cache, "proxy.mp4"), [0], Ct);
+            await File.WriteAllBytesAsync(Path.Combine(cache, "audio16k.flac"), [0], Ct);
+
+            var active = new Job { Id = "job_api_active", ProjectId = project.Id, PresetIds = ["P4"] };
+            var waiting = new Job { Id = "job_api_waiting", ProjectId = project.Id, PresetIds = ["P4"] };
+            var (subscriber, updates) = events.Subscribe(active.Id);
+            try
+            {
+                q.EnqueueJob(active);
+                await asr.Started.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+                q.EnqueueJob(waiting);
+                using var cancel = await http.PostAsync($"/api/jobs/{waiting.Id}/cancel", null, Ct);
+                Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
+
+                var result = await http.GetFromJsonAsync<JsonElement>($"/api/jobs/{waiting.Id}", Ct);
+                Assert.Equal("cancelled", result.GetProperty("status").GetString());
+                Assert.NotEqual(JsonValueKind.Null, result.GetProperty("finished_at").ValueKind);
+                using var stream = await http.GetAsync($"/api/jobs/{waiting.Id}/events", Ct);
+                Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+                Assert.Contains("\"stage\":\"cancelled\"", await stream.Content.ReadAsStringAsync(Ct));
+                var patterns = await http.GetFromJsonAsync<JsonElement>($"/api/projects/{project.Id}/patterns", Ct);
+                var cancelled = patterns.EnumerateArray().Single(p => p.GetProperty("job").GetProperty("id").GetString() == waiting.Id);
+                Assert.False(cancelled.GetProperty("busy").GetBoolean());
+                using var repeated = await http.PostAsync($"/api/jobs/{waiting.Id}/cancel", null, Ct);
+                Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+                using var deleted = await http.DeleteAsync($"/api/jobs/{waiting.Id}", Ct);
+                Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+                Assert.Null(store.Get<Job>(Kinds.Job, waiting.Id));
+                Assert.True(q.IsJobBusy(active.Id, []));
+
+                using var stopActive = await http.PostAsync($"/api/jobs/{active.Id}/cancel", null, Ct);
+                Assert.Equal(HttpStatusCode.Accepted, stopActive.StatusCode);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                JobUpdate update;
+                do { update = await updates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Cancelled);
+            }
+            finally { events.Unsubscribe(active.Id, subscriber); }
+        }
+        finally
+        {
+            await app.DisposeAsync();
+            store.Dispose();
         }
     }
 
@@ -185,34 +397,50 @@ public sealed class ProgressTests : IDisposable
     {
         var (store, project, _) = await SetupAsync();
         using var _s = store;
-        var runner = new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data, Asr = new FixtureAsr() });
         var job = new Job { Id = "job_pg", ProjectId = project.Id, PresetIds = ["P4"] };
-        store.Put(Kinds.Job, job.Id, project.Id, job);
-        var rec = new Recorder<JobUpdate>();
-        var done = await runner.GenerateAsync(job, rec, Ct);
-        Assert.Equal(JobStatus.Ready, done.Status);
-        var u = rec.Values;
-
-        // the whole-job bar never goes backwards
-        Assert.Equal(u.Select(x => x.Progress).Order(), u.Select(x => x.Progress));
-        // proxy creation and shot detection are measured from ffmpeg, not guessed
-        Assert.Contains(u, x => x.Stage == JobStatus.Ingesting && x.StepProgress is > 0 and < 1);
-        Assert.Contains(u, x => x.Stage == JobStatus.Analyzing && x.StepProgress is > 0 and < 1);
-        // transcription has no measurable progress → indeterminate (null), not a fake number
-        Assert.All(u.Where(x => x.Stage == JobStatus.Transcribing), x => Assert.Null(x.StepProgress));
-
-        // every preview reports its own encode progress, monotonic per preview and finishing at 100%
-        var previews = u.Where(x => x.Stage == JobStatus.Previewing).GroupBy(x => x.Step!.Split(':')[0]).ToList();
-        Assert.Equal(done.CandidateIds.Count, previews.Count);
-        foreach (var g in previews)
+        var events = new JobEvents();
+        var q = new JobQueue(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data, Asr = new FixtureAsr() }), events, NullLogger<JobQueue>.Instance);
+        var (subscriber, updates) = events.Subscribe(job.Id);
+        await q.StartAsync(Ct);
+        try
         {
-            var steps = g.Select(x => x.StepProgress!.Value).ToList();
-            Assert.Equal(steps.Order(), steps);
-            Assert.Equal(1.0, steps[^1]);
-            Assert.Contains(g, x => x.StepProgress is > 0 and < 0.9 && x.Step!.Contains("合成"));
-            Assert.Contains(g, x => x.Step!.Contains("自動チェック"));
+            q.EnqueueJob(job);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(10));
+            var u = new List<JobUpdate>();
+            JobUpdate update;
+            do { update = await updates.ReadAsync(timeout.Token); u.Add(update); } while (update.Stage is not (JobStatus.Ready or JobStatus.Failed or JobStatus.Cancelled));
+            var done = store.Get<Job>(Kinds.Job, job.Id)!;
+            Assert.Equal(JobStatus.Ready, done.Status);
+            Assert.NotNull(done.FinishedAt);
+            Assert.False(q.IsJobBusy(job.Id, []));
+
+            // the whole-job bar never goes backwards
+            Assert.Equal(u.Select(x => x.Progress).Order(), u.Select(x => x.Progress));
+            // proxy creation and shot detection are measured from ffmpeg, not guessed
+            Assert.Contains(u, x => x.Stage == JobStatus.Ingesting && x.StepProgress is > 0 and < 1);
+            Assert.Contains(u, x => x.Stage == JobStatus.Analyzing && x.StepProgress is > 0 and < 1);
+            // transcription has no measurable progress → indeterminate (null), not a fake number
+            Assert.All(u.Where(x => x.Stage == JobStatus.Transcribing), x => Assert.Null(x.StepProgress));
+
+            // every preview reports its own encode progress, monotonic per preview and finishing at 100%
+            var previews = u.Where(x => x.Stage == JobStatus.Previewing).GroupBy(x => x.Step!.Split(':')[0]).ToList();
+            Assert.Equal(done.CandidateIds.Count, previews.Count);
+            foreach (var g in previews)
+            {
+                var steps = g.Select(x => x.StepProgress!.Value).ToList();
+                Assert.Equal(steps.Order(), steps);
+                Assert.Equal(1.0, steps[^1]);
+                Assert.Contains(g, x => x.StepProgress is > 0 and < 0.9 && x.Step!.Contains("合成"));
+                Assert.Contains(g, x => x.Step!.Contains("自動チェック"));
+            }
+            Assert.InRange(u.Where(x => x.Stage == JobStatus.Previewing).Max(x => x.Progress), 0.949, 0.951);
         }
-        Assert.InRange(u.Where(x => x.Stage == JobStatus.Previewing).Max(x => x.Progress), 0.949, 0.951);
+        finally
+        {
+            events.Unsubscribe(job.Id, subscriber);
+            await q.StopAsync(CancellationToken.None);
+        }
     }
 
     [Fact]

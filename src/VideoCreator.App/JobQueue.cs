@@ -42,24 +42,55 @@ public sealed record PreviewProgress(bool Running, double Progress, string? Step
 /// <summary>Single worker: generation jobs and final exports run one at a time (predictable CPU, deterministic output).</summary>
 public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, JobEvents events, ILogger<JobQueue> log) : BackgroundService
 {
+    sealed class JobWork
+    {
+        public CancellationTokenSource Cancellation { get; } = new();
+        public volatile bool CancelRequested;
+    }
+
     readonly Channel<Func<CancellationToken, Task>> _work = Channel.CreateUnbounded<Func<CancellationToken, Task>>();
-    readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new();
+    readonly ConcurrentDictionary<string, JobWork> _running = new();
     public ConcurrentDictionary<string, ExportStatus> Exports { get; } = new();
     public ConcurrentDictionary<string, PreviewProgress> Previews { get; } = new();
 
     public void EnqueueJob(Job job)
     {
-        store.Put(Kinds.Job, job.Id, job.ProjectId, job);
-        events.Publish(new JobUpdate(job.Id, JobStatus.Queued, 0, "待機中"));
-        var cts = new CancellationTokenSource();
-        _running[job.Id] = cts;
-        _work.Writer.TryWrite(ct => RunJobAsync(job.Id, cts.Token, ct));
+        store.Atomic(() =>
+        {
+            var work = new JobWork();
+            store.Put(Kinds.Job, job.Id, job.ProjectId, job);
+            _running[job.Id] = work;
+            events.Publish(new JobUpdate(job.Id, JobStatus.Queued, 0, "待機中"));
+            _work.Writer.TryWrite(ct => RunJobAsync(job.Id, work, ct));
+            return true;
+        });
     }
 
     public bool Cancel(string jobId)
     {
-        if (!_running.TryGetValue(jobId, out var cts)) return false;
-        cts.Cancel(); return true;
+        var work = store.Atomic(() =>
+        {
+            if (!_running.TryGetValue(jobId, out var item)) return null;
+            var job = store.Get<Job>(Kinds.Job, jobId);
+            if (job == null || job.Status is JobStatus.Ready or JobStatus.Done or JobStatus.Failed or JobStatus.Cancelled) return null;
+            item.CancelRequested = true;
+            if (job.Status == JobStatus.Queued)
+            {
+                store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Cancelled, Message = "キャンセルしました", FinishedAt = DateTimeOffset.UtcNow });
+                RemoveRunning(jobId, item);
+                events.Publish(new JobUpdate(job.Id, JobStatus.Cancelled, job.Progress, "キャンセルしました"));
+            }
+            return item;
+        });
+        if (work == null) return false;
+        work.Cancellation.Cancel();
+        return true;
+    }
+
+    // Called inside store.Atomic so a terminal transition cannot race cancellation or a replacement work item.
+    void RemoveRunning(string jobId, JobWork work)
+    {
+        if (_running.TryGetValue(jobId, out var current) && ReferenceEquals(current, work)) _running.TryRemove(jobId, out _);
     }
 
     /// <summary>True while a generation job is queued/running or a final export is queued/rendering for the project.</summary>
@@ -146,53 +177,95 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     public ExportStatus? LatestExport(string editplanId) =>
         Exports.Values.Where(e => e.EditplanId == editplanId).MaxBy(e => e.QueuedAt);
 
-    async Task RunJobAsync(string jobId, CancellationToken cancel, CancellationToken stopping)
+    async Task RunJobAsync(string jobId, JobWork work, CancellationToken stopping)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, cancel);
+        var job = store.Atomic(() =>
+        {
+            if (!_running.TryGetValue(jobId, out var current) || !ReferenceEquals(current, work)) return null;
+            var queued = store.Get<Job>(Kinds.Job, jobId);
+            if (queued == null || queued.Status is JobStatus.Cancelled or JobStatus.Failed or JobStatus.Done or JobStatus.Ready)
+            {
+                RemoveRunning(jobId, work);
+                return null;
+            }
+            queued = queued with { Status = JobStatus.Ingesting, StartedAt = DateTimeOffset.UtcNow };
+            store.Put(Kinds.Job, queued.Id, queued.ProjectId, queued);
+            return queued;
+        });
+        if (job == null) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, work.Cancellation.Token);
         var ct = linked.Token;
-        var job = store.Get<Job>(Kinds.Job, jobId);
-        if (job == null || job.Status is JobStatus.Cancelled or JobStatus.Done or JobStatus.Ready) return;
-        job = job with { Status = JobStatus.Ingesting, StartedAt = DateTimeOffset.UtcNow };
-        store.Put(Kinds.Job, job.Id, job.ProjectId, job);
         DateTime lastPut = default; string? lastKey = null;
         // synchronous + in order (Progress<T> would post to the thread pool and could show an older value last)
         var progress = new Media.SyncProgress<JobUpdate>(u =>
         {
-            var key = $"{u.Stage}|{u.Message}";
-            if (key != lastKey || DateTime.UtcNow - lastPut > TimeSpan.FromSeconds(1))
+            store.Atomic(() =>
             {
-                var cur = store.Get<Job>(Kinds.Job, jobId);
-                if (cur != null && cur.Status is not (JobStatus.Cancelled or JobStatus.Failed)) store.Put(Kinds.Job, jobId, cur.ProjectId, cur with { Status = u.Stage, Progress = u.Progress, Message = u.Message });
-                lastKey = key; lastPut = DateTime.UtcNow;
-            }
-            events.Publish(u);
+                if (!_running.TryGetValue(jobId, out var current) || !ReferenceEquals(current, work) || work.CancelRequested) return false;
+                var key = $"{u.Stage}|{u.Message}";
+                if (key != lastKey || DateTime.UtcNow - lastPut > TimeSpan.FromSeconds(1))
+                {
+                    var cur = store.Get<Job>(Kinds.Job, jobId);
+                    if (cur == null || cur.Status is JobStatus.Cancelled or JobStatus.Failed or JobStatus.Ready or JobStatus.Done) return false;
+                    store.Put(Kinds.Job, jobId, cur.ProjectId, cur with { Status = u.Stage, Progress = u.Progress, Message = u.Message });
+                    lastKey = key; lastPut = DateTime.UtcNow;
+                }
+                events.Publish(u);
+                return true;
+            });
         });
         try
         {
+            ct.ThrowIfCancellationRequested();
             var done = await runnerFactory().GenerateAsync(job, progress, ct);
             done = done with { FinishedAt = DateTimeOffset.UtcNow };
-            store.Put(Kinds.Job, job.Id, job.ProjectId, done);
-            events.Publish(new JobUpdate(job.Id, JobStatus.Ready, 1, done.Message));
+            store.Atomic(() =>
+            {
+                if (work.CancelRequested) throw new OperationCanceledException(work.Cancellation.Token);
+                store.Put(Kinds.Job, job.Id, job.ProjectId, done);
+                RemoveRunning(jobId, work);
+                events.Publish(new JobUpdate(job.Id, JobStatus.Ready, 1, done.Message));
+                return true;
+            });
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested && !cancel.IsCancellationRequested)
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested || work.CancelRequested)
         {
-            // the app is shutting down, not the user cancelling: the job stays unfinished and the next start resumes it (NFR-REL-02)
-            log.LogInformation("job {Job} interrupted by shutdown; it resumes on the next start", jobId);
-        }
-        catch (OperationCanceledException)
-        {
-            store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Cancelled, Message = "キャンセルしました", FinishedAt = DateTimeOffset.UtcNow });
-            events.Publish(new JobUpdate(job.Id, JobStatus.Cancelled, 0, "キャンセルしました"));
+            store.Atomic(() =>
+            {
+                if (stopping.IsCancellationRequested && !work.CancelRequested)
+                {
+                    // Shutdown leaves the job unfinished so it resumes on the next start (NFR-REL-02).
+                    RemoveRunning(jobId, work);
+                    log.LogInformation("job {Job} interrupted by shutdown; it resumes on the next start", jobId);
+                }
+                else if (store.Get<Job>(Kinds.Job, jobId) is Job cur)
+                {
+                    store.Put(Kinds.Job, cur.Id, cur.ProjectId, cur with { Status = JobStatus.Cancelled, Message = "キャンセルしました", FinishedAt = DateTimeOffset.UtcNow });
+                    RemoveRunning(jobId, work);
+                    events.Publish(new JobUpdate(cur.Id, JobStatus.Cancelled, cur.Progress, "キャンセルしました"));
+                }
+                return true;
+            });
         }
         catch (Exception ex)
         {
             var code = ex switch { PipelineException p => p.Code, Media.IngestException i => i.Code, Media.FFmpegException f => f.Code, _ => "E-INTERNAL" };
             log.LogError(ex, "job {Job} failed", jobId);
-            var cur = store.Get<Job>(Kinds.Job, jobId) ?? job;
-            store.Put(Kinds.Job, job.Id, job.ProjectId, cur with { Status = JobStatus.Failed, ErrorCode = code, Message = ex.Message, FinishedAt = DateTimeOffset.UtcNow });
-            events.Publish(new JobUpdate(job.Id, JobStatus.Failed, 0, ex.Message));
+            store.Atomic(() =>
+            {
+                if (store.Get<Job>(Kinds.Job, jobId) is Job cur)
+                {
+                    store.Put(Kinds.Job, cur.Id, cur.ProjectId, cur with { Status = JobStatus.Failed, ErrorCode = code, Message = ex.Message, FinishedAt = DateTimeOffset.UtcNow });
+                    RemoveRunning(jobId, work);
+                    events.Publish(new JobUpdate(cur.Id, JobStatus.Failed, cur.Progress, ex.Message));
+                }
+                return true;
+            });
         }
-        finally { _running.TryRemove(jobId, out _); }
+        finally
+        {
+            store.Atomic(() => { RemoveRunning(jobId, work); return true; });
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -200,8 +273,14 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         // NFR-REL-02 / UX-05: resume jobs interrupted by a restart (stages are cached, so this is cheap)
         foreach (var j in store.List<Job>(Kinds.Job).Where(j => j.Status is not (JobStatus.Ready or JobStatus.Done or JobStatus.Failed or JobStatus.Cancelled)))
         {
-            log.LogInformation("resuming job {Job} ({Status})", j.Id, j.Status);
-            EnqueueJob(j with { Status = JobStatus.Queued, Message = "再開待ち" });
+            store.Atomic(() =>
+            {
+                var current = store.Get<Job>(Kinds.Job, j.Id);
+                if (current == null || current.Status is JobStatus.Ready or JobStatus.Done or JobStatus.Failed or JobStatus.Cancelled || _running.ContainsKey(j.Id)) return false;
+                log.LogInformation("resuming job {Job} ({Status})", current.Id, current.Status);
+                EnqueueJob(current with { Status = JobStatus.Queued, Message = "再開待ち" });
+                return true;
+            });
         }
         await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
         {

@@ -87,6 +87,9 @@ for (const locale of ['ja', 'en', 'zh-CN', 'ko']) {
   assert.equal(libraryTrackName({ source: 'user', name: '未承認' }), '未承認', 'user filenames never translated');
   assert.equal(libraryTrackName({ id: 'upbeat', source: 'library', name: 'アップテンポ（120 BPM）' }), trUi('bgm.upbeat'));
   assert.equal(serverText('user-authored <text>'), 'user-authored <text>');
+  assert.equal(errorMessage({ code: 'E-NOT-RUNNING', message: '実行中ではありません' }), {
+    ja: '実行中ではありません', en: 'The job is not running.', 'zh-CN': '任务未运行。', ko: '작업이 실행 중이 아닙니다.',
+  }[locale], 'cancel rejection is localized');
   assert.ok(errorMessage({ code: 'E-RIGHTS-REQUIRED', message: '素材の権利確認が必要です' }));
   assert.equal(setLanguage('unsupported'), false);
 }

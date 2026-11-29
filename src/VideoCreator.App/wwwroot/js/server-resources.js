@@ -160,6 +160,7 @@ export const serverMessages = [
   ['待機中', 'Queued', '排队中', '대기 중'],
   ['再開待ち', 'Waiting to resume', '等待恢复', '재개 대기'],
   ['キャンセルしました', 'Cancelled', '已取消', '취소했습니다'],
+  ['実行中ではありません', 'The job is not running.', '任务未运行。', '작업이 실행 중이 아닙니다.'],
   ['書き出しを取り消しました', 'Export cancelled', '已取消导出', '내보내기 취소됨'],
   ['書き出しが完了しました', 'Export complete', '导出完成', '내보내기 완료'],
   ['完了しました', 'Complete', '完成', '완료'],

@@ -342,6 +342,7 @@ export const additional = {
   'patterns.multiHelp': ['複数選択できます。各パターンは別々に順番に生成され、進捗と結果をそれぞれ確認できます。', 'Select multiple patterns. Each is generated separately in sequence, with its own progress and results.', '可选择多个模式。每个模式依次独立生成，可分别查看进度和结果。', '여러 패턴을 선택할 수 있습니다. 각 패턴을 차례로 따로 생성하며 진행 상황과 결과를 각각 확인할 수 있습니다.'],
   'patterns.required': ['パターンを1つ以上選んでください。', 'Select at least one pattern.', '请至少选择一个模式。', '패턴을 하나 이상 선택하세요.'],
   'patterns.costNote': ['表示の費用は1パターン分の目安で、合計ではありません。', 'The displayed estimate is for one pattern, not the total.', '显示的费用仅为一个模式的估算，并非总额。', '표시된 비용은 패턴 하나의 예상치이며 총액이 아닙니다.'],
+  'job.cancelling': ['キャンセルしています…', 'Cancelling…', '正在取消…', '취소하는 중…'],
   'patternBar.label': ['作ったパターン', 'Patterns made so far', '已制作的模板', '만든 패턴'],
   'patternBar.title': ['この手順で見るパターン:', 'Patterns at this step:', '此步骤的模板：', '이 단계에서 볼 패턴:'],
   'patternBar.notYet': ['{0}（この手順にはまだ進んでいません）', '{0} (has not reached this step yet)', '{0}（尚未进行到此步骤）', '{0} (아직 이 단계에 도달하지 않았습니다)'],

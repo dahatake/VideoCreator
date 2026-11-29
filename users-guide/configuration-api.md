@@ -105,7 +105,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | BrandKit | POST `/brandkit/enhance` | 登録済みの高画質化を開始 |
 | 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options |
 | Job | GET `/jobs/{id}` | 状態、候補ID、警告等 |
-| Job | POST `/jobs/{id}/cancel` | 待機／実行中の生成取消 |
+| Job | POST `/jobs/{id}/cancel` | 202 は受付。待機中は即時中止、実行中は停止後に `cancelled`（GET／SSE で確認） |
 | Job | GET `/jobs/{id}/events` | SSE（EventSource）、stage・progress等 |
 | 候補 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、approval、export、final_render_id |
 | 承認 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／falseで取り消し |

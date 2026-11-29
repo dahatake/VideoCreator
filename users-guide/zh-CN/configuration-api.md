@@ -102,7 +102,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | BrandKit | POST `/brandkit/enhance` | 开始提升已注册视频的画质 |
 | 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options |
 | Job | GET `/jobs/{id}` | 状态、候选 ID、警告等 |
-| Job | POST `/jobs/{id}/cancel` | 取消等待／执行中的生成 |
+| Job | POST `/jobs/{id}/cancel` | 202 表示已受理。等待中的任务立即取消，运行中的任务停止后变为 `cancelled`（通过 GET／SSE 确认）。 |
 | Job | GET `/jobs/{id}/events` | SSE（EventSource），stage、progress 等 |
 | 候选 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、approval、export、final_render_id |
 | 批准 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／false 撤销 |

@@ -165,7 +165,7 @@ Saved transcripts/word timecodes do not change. A changed dictionary triggers ne
 | Elapsed/remaining | Elapsed since opening screen; remaining estimated for current measurable task |
 | Stages | Proxy → transcription → signals → selection → plan → preview |
 | What is happening | Normal descriptions; cache/no AI/pattern can differ |
-| Cancel | Stops generation, not an export cancellation |
+| Cancel | Stops queued jobs immediately; running jobs show cancelled after they stop. Cancelled jobs do not resume after restart. Separate from cancelling an export. |
 
 Leaving the screen does not stop server work. On failure/cancel, read reasons and Return to project to fix conditions.
 

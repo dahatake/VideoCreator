@@ -17,6 +17,9 @@ const writes = [];
 let busyLanguageChange = false;
 let delayProjectRead = false;
 let failSettingsSave = false;
+let failJobCancel = false;
+let delayJobCancel = false;
+let includeRunningPattern = false;
 const project = { id: 'p1', name: 'USER 日本語 <name>', directory: 'C:\\Videos\\fixture', language: 'ja-JP', proper_nouns: [], created_at: '2026-11-11T00:00:00Z' };
 const assets = [{ id: 'a1', path: 'C:\\Media\\USER 日本語.mp4', media: { duration: 300, width: 1920, height: 1080, fps: 30, audio_channels: 2, video_codec: 'h264' }, role: 'main', warnings: [] }];
 const sharedBgm = [];
@@ -25,6 +28,15 @@ const qa = [
   { check_id: 'S-01', status: 'pass', message: '字幕速度', measured: 'ok', threshold: '≤6 文字/秒', stage: 'plan', items: [] },
 ];
 const job = { id: 'j1', project_id: 'p1', status: 'ready', message: '1 件の候補ができました', preset_ids: ['P4'], created_at: '2026-11-11T00:00:00Z', options: {}, warnings: ['このパターンは基準の素材（最初に選んだ動画）だけを使います'], llm_model: 'fixture', stage_seconds: {}, cost: { estimated_jpy: 0 } };
+const runningJob = { ...job, id: 'jrun', status: 'analyzing', message: 'ショット・音量・無音を解析しています' };
+const jobStreams = new Set();
+const finishJobCancellation = () => {
+  runningJob.status = 'cancelled'; runningJob.message = 'キャンセルしました';
+  for (const stream of jobStreams) {
+    stream.write(`data: ${JSON.stringify({ stage: 'cancelled', progress: 0.4, message: runningJob.message })}\n\n`);
+    stream.end();
+  }
+};
 const candidate = { id: 'c1', rank: 1, edit_plan_id: 'ep1', headline: 'MEDIA 日本語 <headline>', hook_text: '', reason: 'GENERATED 日本語 <reason>', segments: [{ t0: 0, t1: 30 }], scores: { hook: 8, standalone: 8, payoff: 7, emotion: 6, signal: 5, final: 7 }, notes: [] };
 const candidates = [{ candidate, preview: { qa, duration: 30 }, preview_url: '', approval: null }];
 const plan = {
@@ -61,6 +73,11 @@ const server = createServer(async (request, response) => {
       project.generation_settings = body;
       return json(response, body);
     }
+    if (url.pathname === '/api/jobs/jrun/cancel' && request.method === 'POST') {
+      if (delayJobCancel) await new Promise(resolve => setTimeout(resolve, 300));
+      if (failJobCancel) return json(response, { error: { code: 'E-TEST', message: 'fixture cancel failed' } }, 500);
+      response.writeHead(202); return response.end();
+    }
     if (url.pathname === '/api/editplans/ep1' && request.method === 'PATCH') {
       await new Promise(resolve => setTimeout(resolve, 150));
       for (const op of body.ops) if (op.op === 'replace_text') plan.telops.find(t => t.id === op.target).text = op.text;
@@ -83,10 +100,13 @@ const server = createServer(async (request, response) => {
       '/api/projects/p1/layouts': [],
       '/api/assets/a2/pip-scenes': [{ t0: 2, t1: 8, kind: 'slide', suggested: true }],
       '/api/brandkit': { registered: false, opening: null, closing: null, card_images: 0 },
-      '/api/projects/p1/patterns': [{ job, preset_names: ['切り抜き（長尺→30秒）'], candidates: 1, approved: 0, exported: 0 }],
+      '/api/projects/p1/patterns': [
+        { job, preset_names: ['切り抜き（長尺→30秒）'], candidates: 1, approved: 0, exported: 0 },
+        ...(includeRunningPattern ? [{ job: runningJob, preset_names: ['切り抜き（長尺→30秒）'], candidates: 0, approved: 0, exported: 0 }] : []),
+      ],
       '/api/jobs/j1': job,
       '/api/jobs/j1/candidates': candidates,
-      '/api/jobs/jrun': { ...job, id: 'jrun', status: 'analyzing', message: 'ショット・音量・無音を解析しています' },
+      '/api/jobs/jrun': runningJob,
       '/api/editplans/ep1': { plan, qa, plan_hash: 'hash', approval: null },
       '/api/assets/a1/transcript': { words: [{ id: 'w1', text: 'MEDIA 日本語', t0: 0, t1: 3, speaker: 1 }], sentences: [] },
       '/api/renders/r1': { state: 'done', project_id: 'p1', editplan_id: 'ep1', render: { qa } },
@@ -95,7 +115,15 @@ const server = createServer(async (request, response) => {
     };
     if (url.pathname.endsWith('/events')) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (url.pathname === '/api/jobs/jrun/events' && runningJob.status === 'cancelled') {
+        response.write(`data: ${JSON.stringify({ stage: 'cancelled', progress: 0.4, message: runningJob.message })}\n\n`);
+        return response.end();
+      }
       response.write(`data: ${JSON.stringify({ stage: 'analyzing', progress: 0.4, message: 'ショット・音量・無音を解析しています', step: 'ショットの切り替わり検出', step_progress: 0.5 })}\n\n`);
+      if (url.pathname === '/api/jobs/jrun/events') {
+        jobStreams.add(response);
+        response.on('close', () => jobStreams.delete(response));
+      }
       return;
     }
     return json(response, fixtures[url.pathname] ?? {});
@@ -249,6 +277,7 @@ try {
     await page.locator('#settings-close').click();
     await route('#/job/jrun', '#jobBar');
     await page.waitForTimeout(100);
+    assert.equal(await page.locator('#main h1').textContent(), { ja: '分析しています', en: 'Analyzing', 'zh-CN': '正在分析', ko: '분석 중' }[locale], `${locale}: analysis progress heading`);
     if (locale !== 'ja') assert.ok(!(await page.locator('#jobMsg').textContent()).includes('解析しています'));
     await screenshot(`${locale}-progress`);
     await route('#/job/j1', '.cols-cands');
@@ -362,6 +391,33 @@ try {
     assert.ok((await page.locator('.pip-scene-list').textContent()).includes(catalogs[locale]['pip.kind.slide']));
     await screenshot(`${locale}-pip-scenes`);
   }
+  await switchLocale('ja');
+  includeRunningPattern = true;
+  failJobCancel = true;
+  await route('#/job/jrun', '#cancel');
+  await page.locator('#cancel').click();
+  await page.waitForFunction(() => document.querySelector('#cancelMsg')?.textContent.includes('fixture cancel failed'));
+  assert.equal(await page.locator('#cancel').evaluate(el => el.disabled), false, 'a failed cancellation is shown and can be retried');
+  delayJobCancel = true;
+  const delayedCancel = page.waitForRequest(r => new URL(r.url()).pathname === '/api/jobs/jrun/cancel' && r.method() === 'POST');
+  await page.locator('#cancel').click();
+  await delayedCancel;
+  await route('#/', '#new');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('#new').count(), 1, 'a late cancellation failure cannot overwrite the next route');
+  delayJobCancel = false;
+  failJobCancel = false;
+  await route('#/job/jrun', '#cancel');
+  await page.locator('#cancel').click();
+  await page.waitForFunction(() => document.querySelector('#cancelMsg')?.textContent.includes('キャンセルしています'));
+  assert.equal(await page.locator('#cancel').evaluate(el => el.disabled), true, 'accepted cancellation stays pending until the job stops');
+  finishJobCancellation();
+  await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === '中止');
+  await page.waitForFunction(() => document.querySelector('#patternBar .cur')?.textContent.includes('中止'));
+  assert.equal(await page.locator('#cancel').count(), 0, 'cancelled job no longer offers cancellation');
+  assert.ok((await page.locator('#main').textContent()).includes('キャンセルしました'));
+  await route('#/job/jrun', '#main h1');
+  await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === '中止');
   assert.equal(writes.filter(w => w.path === '/api/projects/p1' && w.body.language).length, languageWriteCount, 'UI switching never writes video language');
   assert.deepEqual(errors, [], 'browser JS errors');
   console.log(`PASS: 4 languages × home, project, settings, progress, candidates, review, exports, artifacts, delete, P11 scenes and shared BGM; ${presets.filter(preset => !preset.short).length} main presets, language contract/rollback, persistence, draft/media preservation, in-flight saves, stale routes and blocked storage. Screenshots: ${output}`);

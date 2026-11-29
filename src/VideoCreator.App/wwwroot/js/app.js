@@ -2070,11 +2070,13 @@ async function job(jobId) {
   if (gone()) return;
   if (j.status === 'ready' || j.status === 'done') return candidates(j);
   await saveWorkflowState(j.project_id, { step: 'job', job_id: j.id });
-  setSteps(2, 2, withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/p/${j.project_id}/settings` }, j.project_id, j.id));
+  if (gone()) return;
+  const stepLinks = withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/p/${j.project_id}/settings` }, j.project_id, j.id);
+  setSteps(2, 2, stepLinks);
   const started = Date.now();
   const skeleton = (failed, message) => {
     main.innerHTML = `
-      <h1>${trUi('m411')}</h1>
+      <h1>${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : trUi('m411')}</h1>
       <div class="grid cols-2" style="align-items:start">
         <section class="card">
           ${failed ? errorBar(failed) : `<p id="jobMsg" aria-live="polite">${esc(message)}</p>`}
@@ -2083,6 +2085,7 @@ async function job(jobId) {
           <p class="caption" style="margin-top:8px">${trUi('m412')} <span id="elapsed">0:00</span><span id="eta"></span>${j.cost ? trUi('m407', [j.cost.estimated_jpy.toFixed(1)]) : ''} · ${j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409')}</p>
           <div id="stages">${stageLabels().map(([k, label]) => `<div class="stage" data-stage="${k}"><span class="dot"></span><span>${label}</span><span class="caption"></span></div>`).join('')}</div>
           <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `<fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
+          ${failed ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
         </section>
         <section class="card"><h2>${trUi('m413')}</h2>
           <ul class="caption" style="line-height:20px">
@@ -2095,7 +2098,18 @@ async function job(jobId) {
             <li>${trUi('m420')}</li>
           </ul></section>
       </div>`;
-    $('#cancel')?.addEventListener('click', async () => { try { await api(`/api/jobs/${jobId}/cancel`, { method: 'POST' }); } catch { } });
+    const cancel = $('#cancel');
+    cancel?.addEventListener('click', async () => {
+      cancel.disabled = true;
+      const notice = $('#cancelMsg');
+      notice.innerHTML = '';
+      try {
+        await api(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
+        if (!gone() && cancel.isConnected) notice.innerHTML = info(trUi('job.cancelling'));
+      } catch (e) {
+        if (!gone() && cancel.isConnected) { notice.innerHTML = errorBar(e); cancel.disabled = false; }
+      }
+    });
   };
   // update values in place: rebuilding the DOM on every SSE message would restart the bars' animation and reset screen readers
   let stepKey = null, stepT0 = 0;
@@ -2137,10 +2151,12 @@ async function job(jobId) {
     if (u.stage === 'failed' || u.stage === 'cancelled') {
       es.close(); clearInterval(timer);
       const cur = await api(`/api/jobs/${jobId}`);
+      if (gone()) return;
       skeleton({ message: cur.message, code: cur.error_code ?? (u.stage === 'cancelled' ? 'CANCELLED' : '') });
       update({ ...last, step_progress: null });
       $$('#stages .stage.active').forEach(el => { el.lastElementChild.textContent = u.stage === 'cancelled' ? trUi('m380') : trUi('m379'); });
       $('#eta')?.replaceChildren();
+      setSteps(2, 2, stepLinks);
       return;
     }
     last = u;
