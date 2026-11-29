@@ -38,6 +38,8 @@ public static class ScreenRoles
 public sealed record ScreenLayout(int W, int H, int BoxY, int BoxH, int D, int Border, int Margin)
 {
     public int Ring => D + 2 * Border;
+    /// <summary>Diameter of each wipe when two people get one each (top-left and top-right): a large preset diameter shrinks so both fit side by side.</summary>
+    public int PairD => Math.Min(D, (W - 3 * Margin) / 2 - 2 * Border) & ~1;
     public double BoxAspect => (double)W / BoxH;
 
     /// <summary>
@@ -199,6 +201,7 @@ public static class ScreenPlanner
         // 5. framing per run of consecutive screen clips: one zoom level and one PiP corner per run, the pan follows the activity
         var clips = res.Select(x => x.Clip).ToList();
         int framedRuns = 0, fitRuns = 0, groupShown = 0, groupMissed = 0;
+        bool pairShown = false;
         for (int i = 0; i < clips.Count;)
         {
             if (clips[i].Reframe.Mode != "screen") { i++; continue; }
@@ -209,11 +212,13 @@ public static class ScreenPlanner
             if (presenter != null && withPip.Count > 0)
             {
                 PlacePip(clips, withPip, screen, presenter, master, act, ctx.Details ?? [], faces.GetValueOrDefault(presenter.Id), lay, out var crowd);
-                if (crowd.Shown >= 2) groupShown = Math.Max(groupShown, crowd.Shown);
+                if (crowd.Right != null) pairShown = true;
+                else if (crowd.Shown >= 2) groupShown = Math.Max(groupShown, crowd.Shown);
                 else if (crowd.Seen >= 2) groupMissed = Math.Max(groupMissed, crowd.Seen);
             }
             i = j;
         }
+        if (pairShown) notes.Add("話し手のカメラに映る 2 人を、テレビ番組のように左上と右上のワイプに 1 人ずつ表示しました");
         if (groupShown >= 2) notes.Add($"話し手のワイプに {groupShown} 人をまとめて表示しました");
         if (groupMissed >= 2) notes.Add($"話し手のカメラに {groupMissed} 人映っていますが、離れていてワイプに収まらないため、最も大きく映る 1 人を表示しました");
         // contiguous pieces of one presenter stretch (split only by the grid) join again
@@ -323,6 +328,35 @@ public static class ScreenPlanner
     static void PlacePip(List<Clip> clips, List<int> idx, SourceAsset screen, SourceAsset presenter, SourceAsset master, IReadOnlyList<ActivitySample> act, IReadOnlyList<DetailSample> details, List<FaceSample>? faces, ScreenLayout lay,
         out PresenterFraming crowd)
     {
+        var samples = new List<FaceSample>();
+        if (faces != null)
+            foreach (var k in idx)
+            {
+                double p0 = presenter.CameraTime(clips[k].MasterIn, master.Id), p1 = p0 + (clips[k].SrcOut - clips[k].SrcIn);
+                samples.AddRange(faces.Where(f => f.T >= p0 - 0.5 && f.T <= p1 + 0.5));
+            }
+        var crop = PresenterCrop(samples, presenter.Media.Width, presenter.Media.Height);
+        crowd = crop;
+        if (crop.Right is { } right)
+        {
+            // two people: a TV-style wipe each, the left person top-left and the right person top-right
+            int d = lay.PairD, ring = d + 2 * lay.Border, top = lay.BoxY + lay.Margin;
+            foreach (var k in idx)
+            {
+                var c = clips[k];
+                double s0 = Math.Round(presenter.CameraTime(c.MasterIn, master.Id), 3);
+                clips[k] = c with
+                {
+                    Pip = new PipSpec
+                    {
+                        AssetId = presenter.Id, SrcIn = s0, CropX = crop.X & ~1, CropY = crop.Y & ~1, CropS = crop.S, X = lay.Margin, Y = top, D = d, Border = lay.Border, Corner = "tl",
+                        Second = new PipSpec { AssetId = presenter.Id, SrcIn = s0, CropX = right.X & ~1, CropY = right.Y & ~1, CropS = right.S, X = lay.W - lay.Margin - ring, Y = top, D = d, Border = lay.Border, Corner = "tr" },
+                    },
+                };
+            }
+            return;
+        }
+
         int sw = screen.Media.Width, sh = screen.Media.Height;
         var cost = ScreenLayout.Corners.ToDictionary(k => k, _ => 0.0);
         int n = 0;
@@ -352,17 +386,7 @@ public static class ScreenPlanner
         }
         var best = ScreenLayout.Corners.OrderBy(k => Math.Round(cost[k] / Math.Max(1, n), 3)).First();
         var (x, y) = lay.Corner(best);
-
-        var samples = new List<FaceSample>();
-        if (faces != null)
-            foreach (var k in idx)
-            {
-                double p0 = presenter.CameraTime(clips[k].MasterIn, master.Id), p1 = p0 + (clips[k].SrcOut - clips[k].SrcIn);
-                samples.AddRange(faces.Where(f => f.T >= p0 - 0.5 && f.T <= p1 + 0.5));
-            }
-        var crop = PresenterCrop(samples, presenter.Media.Width, presenter.Media.Height);
         int S = crop.S, cx0 = crop.X, cy0 = crop.Y;
-        crowd = crop;
         foreach (var k in idx)
         {
             var c = clips[k];
@@ -370,8 +394,12 @@ public static class ScreenPlanner
         }
     }
 
-    /// <summary>The PiP's square crop in the presenter's source pixels; <see cref="Shown"/> &lt; <see cref="Seen"/> when the people on camera could not all fit.</summary>
-    public sealed record PresenterFraming(int X, int Y, int S, int Shown, int Seen);
+    /// <summary>The PiP's square crop in the presenter's source pixels; <see cref="Shown"/> &lt; <see cref="Seen"/> when the people on camera could not all fit.
+    /// <see cref="Right"/>: two people on camera — X/Y/S frame the left person and Right the right person, each in a wipe of their own.</summary>
+    public sealed record PresenterFraming(int X, int Y, int S, int Shown, int Seen)
+    {
+        public (int X, int Y, int S)? Right { get; init; }
+    }
 
     /// <summary>A person counts when seen in this share of the sampled moments that have a face (passers-by and stray detections do not)…</summary>
     public const double MinPersonPresence = 0.3;
@@ -383,8 +411,9 @@ public static class ScreenPlanner
     const double CircleSafe = 0.97;
 
     /// <summary>
-    /// One person (or none measured): a head-and-shoulders square around the median largest face, as before. Several people who keep appearing:
-    /// the smallest square whose inscribed circle — the PiP is round — holds every face (its oval with a little margin, over the spread of that
+    /// One person (or none measured): a head-and-shoulders square around the median largest face, as before. Exactly two people who keep appearing:
+    /// one such square each (<see cref="PresenterFraming.Right"/>), shown as two wipes like a TV programme, each kept clear of the other's face where they
+    /// sit far enough apart. Three or more: the smallest square whose inscribed circle — the PiP is round — holds every face (its oval with a little margin, over the spread of that
     /// person's positions), never tighter than one person's framing. When they are too far apart for a square of the frame's short side, or their
     /// faces would be smaller than <see cref="MinGroupFaceShare"/>, the most prominent person is framed alone and the caller says so.
     /// </summary>
@@ -399,6 +428,15 @@ public static class ScreenPlanner
         }
         var people = People(seen);
         if (people.Count <= 1) return Single(seen.Select(f => f.Boxes.MaxBy(b => b.W * b.H)!).ToList(), pw, ph, people.Count);
+        if (people.Count == 2)
+        {
+            // one wipe per person; each crop stops short of the other's face when they sit close (never tighter than the face and a little room)
+            var (l, r) = (people[0], people[1]);
+            double lx = Q(l.Select(b => b.Cx), 0.5) * pw, rx = Q(r.Select(b => b.Cx), 0.5) * pw;
+            var left = Single(l, pw, ph, 2, 2 * (Q(r.Select(b => b.X), 0.5) * pw - lx));
+            var right = Single(r, pw, ph, 2, 2 * (rx - Q(l.Select(b => b.X + b.W), 0.5) * pw));
+            return left with { Shown = 2, Right = (right.X, right.Y, right.S) };
+        }
 
         // each face's oval with a little margin (forehead and hair may be clipped, the face may not); a face cut by the frame only needs its visible part
         var heads = people.Select(p => (
@@ -420,10 +458,10 @@ public static class ScreenPlanner
         return Single(lead, pw, ph, people.Count);
     }
 
-    static PresenterFraming Single(IReadOnlyList<FaceBox> boxes, int pw, int ph, int seen)
+    static PresenterFraming Single(IReadOnlyList<FaceBox> boxes, int pw, int ph, int seen, double maxS = double.MaxValue)
     {
         double fx = Q(boxes.Select(b => b.Cx), 0.5) * pw, fy = Q(boxes.Select(b => b.Cy), 0.5) * ph, fh = Q(boxes.Select(b => b.H), 0.5) * ph;
-        int s = (int)Math.Round(Math.Clamp(2.6 * fh, 0.35 * Math.Min(pw, ph), Math.Min(pw, ph))) & ~1;
+        int s = (int)Math.Round(Math.Min(Math.Clamp(2.6 * fh, 0.35 * Math.Min(pw, ph), Math.Min(pw, ph)), Math.Max(maxS, 1.6 * fh))) & ~1;
         return new((int)Math.Round(Math.Clamp(fx - s / 2.0, 0, pw - s)), (int)Math.Round(Math.Clamp(fy - 0.45 * s, 0, ph - s)), s, 1, Math.Max(1, seen));
     }
 

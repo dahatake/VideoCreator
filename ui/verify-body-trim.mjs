@@ -80,6 +80,14 @@ try {
     throw e;
   }
 
+  const thirdStep = page.locator('#steps .step').nth(2);
+  assert.equal(await thirdStep.textContent(), '3自動編集の分析');
+  await page.setViewportSize({ width: 375, height: 800 });
+  await thirdStep.scrollIntoViewIfNeeded();
+  const stepBox = await thirdStep.boundingBox(), barBox = await page.locator('#steps').boundingBox();
+  assert.ok(stepBox.x >= barBox.x && stepBox.x + stepBox.width <= barBox.x + barBox.width, 'third step is fully visible when scrolled into view');
+  await page.setViewportSize({ width: 1540, height: 1100 });
+
   const trimGroup = page.locator('[data-group="trim"]');
   const firstPattern = page.locator('#presets [role=checkbox][data-id="P4"]');
   const secondPattern = page.locator('#presets [role=checkbox][data-id="P6"]');

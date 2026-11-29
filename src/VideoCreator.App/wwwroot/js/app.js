@@ -3139,10 +3139,9 @@ async function exportView(renderId) {
 
 applyShell();
 const languageButtons = $$('#ui-language [data-language]');
-languageButtons.forEach(button => { button.setAttribute('aria-pressed', String(button.dataset.language === getLanguage())); });
-$('#ui-language').addEventListener('click', async e => {
-  const selector = e.target.closest('[data-language]');
-  if (!selector || selector.dataset.language === getLanguage()) return;
+languageButtons.forEach(button => { button.setAttribute('aria-checked', String(button.dataset.language === getLanguage())); });
+const syncLanguageGroup = radioGroup(languageButtons, async selector => {
+  if (selector.dataset.language === getLanguage()) return;
   languageButtons.forEach(button => { button.disabled = true; });
   const hash = location.hash;
   try {
@@ -3163,7 +3162,7 @@ $('#ui-language').addEventListener('click', async e => {
       localeDraft = { projectId, properNouns };
     }
     setLanguage(selector.dataset.language);
-    languageButtons.forEach(button => { button.setAttribute('aria-pressed', String(button === selector)); });
+    languageButtons.forEach(button => { button.setAttribute('aria-checked', String(button === selector)); });
     applyShell();
     refreshProvider();
     if (location.hash !== hash) return;
@@ -3183,10 +3182,11 @@ $('#ui-language').addEventListener('click', async e => {
   } catch (err) { main.insertAdjacentHTML('afterbegin', errorBar(err)); }
   finally {
     languageButtons.forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.language === getLanguage()));
+      button.setAttribute('aria-checked', String(button.dataset.language === getLanguage()));
       button.disabled = false;
     });
-    selector.focus();
+    syncLanguageGroup();
+    languageButtons.find(button => button.dataset.language === getLanguage())?.focus();
   }
 });
 refreshProvider();

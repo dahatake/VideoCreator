@@ -45,20 +45,25 @@ select.native:focus-visible, input.native:focus-visible { outline: 2px solid var
 .appbar-sub { color: var(--colorNeutralForeground3); font-size: 12px; }
 .spacer { flex: 1; }
 .provider { font-size: 12px; color: var(--colorNeutralForeground2); }
-.ui-language { display: flex; align-items: center; gap: var(--s8); font-size: 12px; white-space: nowrap; }
-.ui-language-toggle { display: inline-flex; overflow: hidden; border: 1px solid var(--colorNeutralStroke1, #d1d1d1); border-radius: var(--borderRadiusMedium, 4px); }
-.ui-language-toggle button { min-height: 32px; padding: 4px 8px; border: 0; border-right: 1px solid var(--colorNeutralStroke1, #d1d1d1); color: var(--colorNeutralForeground1, #242424); background: var(--colorNeutralBackground1, #fff); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.ui-language-toggle button:last-child { border-right: 0; }
-.ui-language-toggle button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--colorNeutralBackground1Hover, #f5f5f5); }
-.ui-language-toggle button[aria-pressed="true"] { color: var(--colorNeutralForegroundOnBrand, #fff); background: var(--colorBrandBackground, #0f6cbd); font-weight: 600; }
-.ui-language-toggle button:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--colorStrokeFocus2, #000); outline-offset: -2px; }
+.ui-language { display: flex; align-items: center; gap: var(--s8); min-width: 0; font-size: 12px; }
+.ui-language-label { display: inline-flex; align-items: center; gap: var(--s4); color: var(--colorNeutralForeground2, #424242); font-weight: 600; white-space: nowrap; }
+.ui-language-label svg { flex: none; }
+.ui-language-toggle { display: inline-flex; align-items: stretch; gap: 2px; padding: 3px; border: 1px solid var(--colorNeutralStroke2, #e0e0e0); border-radius: var(--borderRadiusXLarge, 8px); background: var(--colorNeutralBackground3, #f5f5f5); }
+.ui-language-toggle button { position: relative; min-width: 0; min-height: 32px; padding: 4px 8px 6px; border: 1px solid transparent; border-radius: var(--borderRadiusLarge, 6px); color: var(--colorNeutralForeground2, #424242); background: transparent; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; transition: box-shadow var(--durationFaster, 100ms); }
+.ui-language-toggle button:hover:not(:disabled):not([aria-checked="true"]) { color: var(--colorNeutralForeground1, #242424); background: var(--colorNeutralBackground3Hover, #ebebeb); }
+.ui-language-toggle button[aria-checked="true"] { color: var(--colorBrandForeground1, #0f6cbd); background: var(--colorNeutralBackground1, #fff); box-shadow: var(--shadow2, 0 1px 2px rgba(0,0,0,.14)); font-weight: 600; }
+.ui-language-toggle button[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 16px; height: 2px; border-radius: 2px; background: currentColor; transform: translateX(-50%); }
+.ui-language-toggle button:focus-visible { z-index: 1; outline: 2px solid var(--colorStrokeFocus2, #000); outline-offset: -2px; }
 .ui-language-toggle button:disabled { opacity: .5; cursor: default; }
-@media (forced-colors: active) { .ui-language-toggle button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+@media (forced-colors: active) { .ui-language-toggle { border-color: ButtonText; } .ui-language-toggle button[aria-checked="true"] { border-color: Highlight; } .ui-language-toggle button[aria-checked="true"]::after { background: Highlight; } }
 .video-language { display: grid; gap: var(--s4); max-width: 640px; margin-bottom: var(--s12); }
 .video-language label { display: flex; align-items: center; gap: var(--s8); }
 html:lang(zh-CN) { --font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; }
 html:lang(ko) { --font: "Segoe UI", "Malgun Gothic", system-ui, sans-serif; }
 @media (max-width: 1100px) { .appbar { flex-wrap: wrap; } .provider { order: 2; width: 100%; } .appbar-sub { display: none; } }
+@media (max-width: 700px) { .appbar { padding: var(--s8) var(--s16); } .ui-language { order: 2; width: 100%; justify-content: space-between; } .provider { order: 3; } }
+@media (max-width: 700px), (pointer: coarse) { .ui-language-toggle button { min-width: 44px; min-height: 44px; } }
+@media (max-width: 420px) { .ui-language { flex-wrap: wrap; gap: var(--s4); } .ui-language-toggle { width: 100%; } .ui-language-toggle button { flex: 1 1 0; padding-inline: var(--s4); } }
 
 .steps { display: flex; gap: var(--s4); padding: var(--s8) var(--s24); background: var(--colorNeutralBackground1); border-bottom: 1px solid var(--colorNeutralStroke2); overflow-x: auto; }
 .steps:empty { display: none; }

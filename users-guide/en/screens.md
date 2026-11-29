@@ -21,6 +21,7 @@ Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440
 | Top-left VideoCreator logo | Project list; does not stop work |
 | Top-right transcription/selection | Current providers; availability also depends on connection/permissions |
 | Settings | AI selector, destinations, storage, tools |
+| Interface language | Select and save the display language in the browser without changing the video language. Use Tab to reach the selected language and arrow keys to switch |
 | Assets → Pattern → Generate → Candidates → Review/edit → Export | Workflow position: blue current, check completed; not navigation tabs |
 | Show safe area | Preview guide against posting-UI overlap; does not alter video |
 | Messages/badges | Success/warnings/errors/approvals; read text/codes, not just colors |

@@ -492,6 +492,12 @@ public sealed record PipSpec
     public int Border { get; init; } = 8;
     /// <summary>tl | tr | bl | br — chosen to cover the least on-screen activity.</summary>
     public string Corner { get; init; } = "br";
+    /// <summary>
+    /// Circle insets only: a second wipe of the same recording at the same time (two people on the presenter camera, one per wipe: this one top-left,
+    /// the second top-right). Only its crop, position, diameter, ring and corner are used; asset and time are this inset's.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PipSpec? Second { get; init; }
 }
 
 public sealed record Clip

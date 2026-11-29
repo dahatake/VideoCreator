@@ -237,9 +237,11 @@ public static class TelopLayout
                     }
                 }
                 // Protect the entire inset, including faces between samples and the surrounding ring.
-                if (c.Pip is { } pip) result.Add(new(pip.X - FacePadding, pip.Y - FacePadding,
-                    pip.X + (pip.Shape is "rectangle" or "panel" ? pip.Width : pip.D + 2 * pip.Border) + FacePadding,
-                    pip.Y + (pip.Shape is "rectangle" or "panel" ? pip.Height : pip.D + 2 * pip.Border) + FacePadding));
+                if (c.Pip is { } pip)
+                    foreach (var w in pip.Second is { } second ? new[] { pip, second } : [pip])
+                        result.Add(new(w.X - FacePadding, w.Y - FacePadding,
+                            w.X + (pip.Shape is "rectangle" or "panel" ? w.Width : w.D + 2 * w.Border) + FacePadding,
+                            w.Y + (pip.Shape is "rectangle" or "panel" ? w.Height : w.D + 2 * w.Border) + FacePadding));
             }
             off += c.Length;
         }

@@ -37,7 +37,7 @@ public static class LayoutPreview
         switch (p.Planner)
         {
             case "pip": basis = Pip(p, assets, main, mainFaces, c, beats, issues); break;
-            case "screen": Screen(p, assets, main, c, beats, issues); break;
+            case "screen": Screen(p, assets, main, mainFaces, c, beats, issues); break;
             case "switch": Switch(p, assets, main, c, beats, issues); break;
             default:
                 beats.Add(new Beat("single", 3, Picture(main, "main", CameraFrame(main), c)));
@@ -78,7 +78,7 @@ public static class LayoutPreview
         return basis;
     }
 
-    static void Screen(Preset p, IReadOnlyList<SourceAsset> assets, SourceAsset main, Canvas c, List<Beat> beats, List<string> issues)
+    static void Screen(Preset p, IReadOnlyList<SourceAsset> assets, SourceAsset main, IReadOnlyList<FaceSample>? faces, Canvas c, List<Beat> beats, List<string> issues)
     {
         var cfg = p.Screen ?? new PresetScreen();
         // ScreenPlanner.Detect: the asset set to 画面, else the stillest recording (only known after analysis)
@@ -87,11 +87,24 @@ public static class LayoutPreview
         screen ??= Placeholder("screen", Desktop);
         var presenter = (main.Id != screen.Id ? main : assets.FirstOrDefault(a => a.Id != screen.Id && a.Role != AssetRole.AudioMaster)) ?? Placeholder("presenter", Camera);
         var lay = ScreenLayout.For(c, p);
-        var (x, y) = lay.Corner("bl");
+        // the cached faces are the presenter's (AssetRoles.Presenter): two people get a wipe each, top-left and top-right, as ScreenPlanner.PlacePip does
+        bool pair = faces != null && presenter.Id == AssetRoles.Presenter(assets)?.Id
+            && ScreenPlanner.PresenterCrop(faces, presenter.Media.Width, presenter.Media.Height).Right != null;
+        var wipes = new List<Box>();
+        if (pair)
+        {
+            int ring = lay.PairD + 2 * lay.Border;
+            wipes.Add(new Box("presenter", Id(presenter), "circle", lay.Margin, lay.BoxY + lay.Margin, ring, ring));
+            wipes.Add(new Box("presenter", Id(presenter), "circle", lay.W - lay.Margin - ring, lay.BoxY + lay.Margin, ring, ring));
+        }
+        else
+        {
+            var (x, y) = lay.Corner("bl");
+            wipes.Add(new Box("presenter", Id(presenter), "circle", x, y, lay.Ring, lay.Ring));
+        }
         double hold = Math.Max(cfg.MinHoldSec, 2.5);
         beats.Add(new Beat("hook", Math.Max(1, cfg.HookPresenterSec), Picture(presenter, "presenter", CameraFrame(presenter), c)));
-        beats.Add(new Beat("screen", hold, [.. Picture(screen, "screen", new ReframeSpec { Mode = "screen", BoxY = lay.BoxY, BoxH = lay.BoxH }, c),
-            new Box("presenter", Id(presenter), "circle", x, y, lay.Ring, lay.Ring)]));
+        beats.Add(new Beat("screen", hold, [.. Picture(screen, "screen", new ReframeSpec { Mode = "screen", BoxY = lay.BoxY, BoxH = lay.BoxH }, c), .. wipes]));
         beats.Add(new Beat("static", Math.Max(cfg.MinHoldSec, 2), Picture(presenter, "presenter", CameraFrame(presenter), c)));
     }
 

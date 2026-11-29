@@ -16,6 +16,7 @@ const presets = await Promise.all(presetFiles.map(name => fs.readFile(new URL(`.
 const writes = [];
 let busyLanguageChange = false;
 let delayProjectRead = false;
+let failSettingsSave = false;
 const project = { id: 'p1', name: 'USER 日本語 <name>', directory: 'C:\\Videos\\fixture', language: 'ja-JP', proper_nouns: [], created_at: '2026-11-11T00:00:00Z' };
 const assets = [{ id: 'a1', path: 'C:\\Media\\USER 日本語.mp4', media: { duration: 300, width: 1920, height: 1080, fps: 30, audio_channels: 2, video_codec: 'h264' }, role: 'main', warnings: [] }];
 const sharedBgm = [];
@@ -52,6 +53,11 @@ const server = createServer(async (request, response) => {
       Object.assign(project, body); return json(response, project);
     }
     if (url.pathname === '/api/projects/p1/generation-settings' && request.method === 'PUT') {
+      if (failSettingsSave) {
+        failSettingsSave = false;
+        await new Promise(resolve => setTimeout(resolve, 150));
+        return json(response, { error: { code: 'E-TEST', message: 'fixture save failed' } }, 500);
+      }
       project.generation_settings = body;
       return json(response, body);
     }
@@ -122,11 +128,14 @@ const switchLocale = async locale => {
   const button = page.locator(`#ui-language [data-language="${locale}"]`);
   await button.click();
   await page.waitForFunction(value => document.documentElement.lang === value && [...document.querySelectorAll('#ui-language [data-language]')].every(button => !button.disabled), locale);
-  assert.equal(await button.getAttribute('aria-pressed'), 'true', `${locale}: selected language toggle`);
-  assert.equal(await page.locator('#ui-language [aria-pressed="true"]').count(), 1, `${locale}: one selected language`);
+  assert.equal(await button.getAttribute('aria-checked'), 'true', `${locale}: selected language toggle`);
+  assert.equal(await page.locator('#ui-language [aria-checked="true"]').count(), 1, `${locale}: one selected language`);
 };
 try {
   await route('#/', '#new');
+  await page.locator('#vc-tour-next').click();
+  await page.locator('#vc-tour-next').click();
+  assert.ok((await page.locator('#vc-tour-body').textContent()).includes('素材 → パターン → 自動編集の分析 → 候補'), 'tour matches the Japanese step label');
   await page.locator('#vc-tour-skip').click();
   assert.equal(await page.locator('html').getAttribute('lang'), 'ja');
   await page.locator('#name').evaluate(el => { el.value = 'UNSAVED 日本語'; });
@@ -196,6 +205,7 @@ try {
   const languageWriteCount = writes.filter(w => w.path === '/api/projects/p1' && w.body.language).length;
   for (const locale of ['ja', 'en', 'zh-CN', 'ko']) {
     await switchLocale(locale);
+    assert.equal(await page.locator('#steps .step').nth(2).textContent(), `3${{ ja: '自動編集の分析', en: 'Generate', 'zh-CN': '生成', ko: '생성' }[locale]}`, `${locale}: third step label`);
     assert.equal(await page.locator('#project-video-language').inputValue(), 'en-US', `${locale}: UI independent of video`);
     assert.equal(await page.locator('#pname').textContent(), 'UNSAVED 日本語', `${locale}: user name untouched`);
     assert.equal(await pack.locator('#tsukkomi').count(), 1, `${locale}: reaction toggle in packaging`);
@@ -275,6 +285,15 @@ try {
   await switchLocale('zh-CN');
   assert.equal(await page.locator('[data-proper-field="display_text"]').inputValue(), 'DRAFT 日本語 noun', 'new proper noun draft preserved');
   assert.equal(await page.locator('#properNounsDetails').evaluate(el => el.open), true, 'expanded editor preserved');
+  failSettingsSave = true;
+  await page.locator('#ui-language [data-language="en"]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#ui-language [data-language]')].every(button => !button.disabled));
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN', 'failed pending save keeps the previous language');
+  assert.equal(await page.locator('#ui-language [aria-checked="true"]').getAttribute('data-language'), 'zh-CN');
+  assert.equal(await page.locator('#ui-language [tabindex="0"]').getAttribute('data-language'), 'zh-CN');
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.language), 'zh-CN', 'failed language change restores focus to selection');
+  assert.ok((await page.locator('#settingsSaveMsg').textContent()).includes('E-TEST'), 'failed save is reported');
+  assert.equal(await page.locator('[data-proper-field="display_text"]').inputValue(), 'DRAFT 日本語 noun', 'failed change keeps the draft');
   await route('#/ep/ep1', 'input.telop');
   await page.locator('input.telop').fill('EDIT 日本語 <caption>');
   await page.locator('input.telop').dispatchEvent('change');

@@ -428,13 +428,22 @@ public sealed partial class Renderer(FFmpeg ff)
         else
             g.Append($"[sf{id}]scale={W}:{bh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1[sff{id}];[sbb{id}][sff{id}]overlay=(W-w)/2:{by}+({bh}-h)/2");
         if (pipHead == null || c.Pip is not { } pip) { g.Append($",setsar=1{post}[{label}];"); return; }
-        int d = S(pip.D), b = Math.Max(2, S(pip.Border)), rr = d / 2, rb = rr + b, db = d + 2 * b;
+        // two people on the presenter camera: the one camera stream feeds a wipe each
+        var wipes = pip.Second is { } second ? new[] { pip, second } : [pip];
         g.Append($"[sx{id}];");
-        g.Append($"{pipHead},crop={pip.CropS}:{pip.CropS}:{pip.CropX}:{pip.CropY},scale={d}:{d}:flags=lanczos,format=yuva420p[pv{id}];");
-        g.Append($"color=c=black:s={d}x{d}:r=30,trim=end_frame=1,format=gray,geq=lum='255*lte(hypot(X-{rr}+0.5,Y-{rr}+0.5),{rr})',loop=loop=-1:size=1,setpts=N/30/TB[pm{id}];");
-        g.Append($"color=c=white:s={db}x{db}:r=30,trim=end_frame=1,format=yuva420p,geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='255*lte(hypot(X-{rb}+0.5,Y-{rb}+0.5),{rb})',loop=loop=-1:size=1,setpts=N/30/TB[pr{id}];");
-        g.Append($"[pv{id}][pm{id}]alphamerge[pa{id}];[pr{id}][pa{id}]overlay={b}:{b}:shortest=1[pb{id}];");
-        g.Append($"[sx{id}][pb{id}]overlay={S(pip.X)}:{S(pip.Y)}:shortest=1,setsar=1{post}[{label}];");
+        if (wipes.Length > 1) g.Append($"{pipHead},split={wipes.Length}{string.Concat(Enumerable.Range(0, wipes.Length).Select(n => $"[ph{id}_{n}]"))};");
+        for (int n = 0; n < wipes.Length; n++)
+        {
+            var w = wipes[n]; string k = n == 0 ? id : $"{id}_{n}";
+            int d = S(w.D), b = Math.Max(2, S(w.Border)), rr = d / 2, rb = rr + b, db = d + 2 * b;
+            g.Append(wipes.Length > 1 ? $"[ph{id}_{n}]" : pipHead + ",");
+            g.Append($"crop={w.CropS}:{w.CropS}:{w.CropX}:{w.CropY},scale={d}:{d}:flags=lanczos,format=yuva420p[pv{k}];");
+            g.Append($"color=c=black:s={d}x{d}:r=30,trim=end_frame=1,format=gray,geq=lum='255*lte(hypot(X-{rr}+0.5,Y-{rr}+0.5),{rr})',loop=loop=-1:size=1,setpts=N/30/TB[pm{k}];");
+            g.Append($"color=c=white:s={db}x{db}:r=30,trim=end_frame=1,format=yuva420p,geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='255*lte(hypot(X-{rb}+0.5,Y-{rb}+0.5),{rb})',loop=loop=-1:size=1,setpts=N/30/TB[pr{k}];");
+            g.Append($"[pv{k}][pm{k}]alphamerge[pa{k}];[pr{k}][pa{k}]overlay={b}:{b}:shortest=1[pb{k}];");
+            g.Append($"[{(n == 0 ? $"sx{id}" : $"sx{id}_{n}")}][pb{k}]overlay={S(w.X)}:{S(w.Y)}:shortest=1");
+            g.Append(n + 1 < wipes.Length ? $"[sx{id}_{n + 1}];" : $",setsar=1{post}[{label}];");
+        }
     }
 
     /// <summary>

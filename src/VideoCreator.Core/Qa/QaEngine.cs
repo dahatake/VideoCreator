@@ -31,7 +31,8 @@ public sealed class QaEngine(FFmpeg ff)
         && (a.Pip, b.Pip) switch
         {
             (null, null) => true,
-            ({ } p, { } q) => p.Shape == q.Shape && p.X == q.X && p.Y == q.Y && p.Width == q.Width && p.Height == q.Height,
+            ({ } p, { } q) => p.Shape == q.Shape && p.X == q.X && p.Y == q.Y && p.Width == q.Width && p.Height == q.Height
+                && (p.Second, q.Second) switch { (null, null) => true, ({ } s, { } t) => s.X == t.X && s.Y == t.Y && s.D == t.D, _ => false },
             _ => false,
         }
         && (a.Panels, b.Panels) switch

@@ -21,16 +21,22 @@
     <span class="appbar-sub" data-i18n="shell.subtitle">長尺動画からショートを自動編集</span>
     <span class="spacer"></span>
     <span id="provider" class="provider" aria-live="polite"></span>
-    <div class="ui-language" id="ui-language" role="group" aria-label="表示言語" data-i18n-aria="shell.language">
-      <span data-i18n="shell.language">表示言語</span>
-      <div class="ui-language-toggle">
-        <button type="button" lang="ja" data-language="ja" aria-pressed="true">日本語</button>
-        <button type="button" lang="en" data-language="en" aria-pressed="false">English</button>
-        <button type="button" lang="zh-CN" data-language="zh-CN" aria-pressed="false">简体中文</button>
-        <button type="button" lang="ko" data-language="ko" aria-pressed="false">한국어</button>
+    <fluent-button id="settings-btn" appearance="subtle" aria-label="設定" data-i18n="shell.settings" data-i18n-aria="shell.settings">設定</fluent-button>
+    <div class="ui-language" id="ui-language">
+      <span class="ui-language-label">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">
+          <circle cx="10" cy="10" r="7.5"></circle>
+          <path d="M2.5 10h15M10 2.5c2 2 3 4.5 3 7.5s-1 5.5-3 7.5c-2-2-3-4.5-3-7.5s1-5.5 3-7.5z"></path>
+        </svg>
+        <span id="ui-language-label" data-i18n="shell.language">表示言語</span>
+      </span>
+      <div class="ui-language-toggle" role="radiogroup" aria-labelledby="ui-language-label" aria-orientation="horizontal">
+        <button type="button" role="radio" lang="ja" data-language="ja" aria-checked="true" tabindex="0">日本語</button>
+        <button type="button" role="radio" lang="en" data-language="en" aria-checked="false" tabindex="-1">English</button>
+        <button type="button" role="radio" lang="zh-CN" data-language="zh-CN" aria-checked="false" tabindex="-1">简体中文</button>
+        <button type="button" role="radio" lang="ko" data-language="ko" aria-checked="false" tabindex="-1">한국어</button>
       </div>
     </div>
-    <fluent-button id="settings-btn" appearance="subtle" aria-label="設定" data-i18n="shell.settings" data-i18n-aria="shell.settings">設定</fluent-button>
   </header>
   <nav class="steps" id="steps" aria-label="作業の手順" data-i18n-aria="shell.steps"></nav>
   <main id="main" tabindex="-1"></main>

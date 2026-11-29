@@ -931,17 +931,18 @@ public class MultiSourceTests : IAsyncLifetime
             .All(a => Math.Pow((f.Cx + f.W / 2 * Math.Cos(a)) * pw - ox, 2) + Math.Pow((f.Cy + f.H / 2 * Math.Sin(a)) * ph - oy, 2) <= c.S * c.S / 4.0);
     }
 
-    [Fact] // two people who stay on camera both fit in the round PiP; a passer-by, a tiny face in the background and jitter do not change who counts
+    [Fact] // a group (three people) who stay on camera all fit in the round PiP; a passer-by, a tiny face in the background and jitter do not change who counts
     public void Pip_frames_everyone_who_keeps_appearing()
     {
-        var left = new FaceBox(0.30, 0.30, 0.10, 0.18, 1); var right = new FaceBox(0.55, 0.32, 0.10, 0.18, 1);
+        var left = new FaceBox(0.30, 0.30, 0.10, 0.18, 1); var mid = new FaceBox(0.42, 0.31, 0.10, 0.18, 1); var right = new FaceBox(0.55, 0.32, 0.10, 0.18, 1);
         var poster = new FaceBox(0.90, 0.08, 0.03, 0.05, 1); var passer = new FaceBox(0.02, 0.45, 0.10, 0.18, 1);
         FaceBox J(FaceBox b, int i) => b with { X = b.X + (i % 3 - 1) * 0.004, Y = b.Y + (i % 2) * 0.004 };
         var samples = Enumerable.Range(0, 40).Select(i => new FaceSample(i / 2.0,
-            [J(left, i), J(right, i), poster, .. i < 4 ? new[] { passer } : []])).ToList();
+            [J(left, i), J(mid, i), J(right, i), poster, .. i < 4 ? new[] { passer } : []])).ToList();
         var c = ScreenPlanner.PresenterCrop(samples, 1280, 720);
-        Assert.Equal((2, 2), (c.Shown, c.Seen));
-        Assert.True(InCircle(left, c, 1280, 720) && InCircle(right, c, 1280, 720), $"{c}");
+        Assert.Equal((3, 3), (c.Shown, c.Seen));
+        Assert.Null(c.Right);
+        Assert.True(InCircle(left, c, 1280, 720) && InCircle(mid, c, 1280, 720) && InCircle(right, c, 1280, 720), $"{c}");
         Assert.True(c.S < 720, $"not wider than needed: {c}");
 
         // one person: the framing is the same whether or not a background face is detected too
@@ -951,13 +952,46 @@ public class MultiSourceTests : IAsyncLifetime
         Assert.Equal((1, 1), (alone.Shown, alone.Seen));
     }
 
-    [Fact] // people at both edges of a wide shot cannot share one circle: the larger one is framed, never half of each, and the plan says so
+    [Fact] // two people (side by side or at both edges of a wide shot): a wipe each, like a TV programme — left person top-left, right person top-right
+    public void Pip_gives_each_of_two_people_a_wipe_of_their_own()
+    {
+        var pres = Asset("a1", "pres.mp4", 60, 1280, 720, AssetRole.Main);
+        var scr = Asset("a2", "scr.mp4", 60, 1920, 1080);
+        var act = Enumerable.Range(1, 120).Select(i => new ActivitySample(i / 2.0, 0.2, 0.6, 0.1, 0.9, 0.3)).ToList();
+        foreach (var (l, r) in new[] { (new FaceBox(0.30, 0.30, 0.10, 0.18, 1), new FaceBox(0.45, 0.32, 0.10, 0.18, 1)), (new FaceBox(0.03, 0.30, 0.09, 0.16, 1), new FaceBox(0.85, 0.28, 0.11, 0.20, 1)) })
+        {
+            var faces = Enumerable.Range(0, 60).Select(i => new FaceSample(5 + i / 2.0, [r, l])).ToList();
+            var c = ScreenPlanner.PresenterCrop(faces, 1280, 720);
+            Assert.Equal((2, 2), (c.Shown, c.Seen));
+            var rc = c with { X = c.Right!.Value.X, Y = c.Right.Value.Y, S = c.Right.Value.S };
+            Assert.True(InCircle(l, c, 1280, 720) && InCircle(r, rc, 1280, 720), $"{c}");
+            Assert.True(c.X + c.S <= r.X * 1280 && rc.X >= (l.X + l.W) * 1280, $"each wipe keeps the other face out: {c}");
+
+            foreach (var p in new[] { Fixtures.Presets["P10"], Fixtures.Presets["P10"] with { Screen = Fixtures.Presets["P10"].Screen! with { PipDiameter = 540 } } })
+            {
+                var notes = new List<string>();
+                var shot = ScreenPlanner.Plan([new Clip { ClipId = "s", AssetId = "a1", SrcIn = 5, SrcOut = 20, AudioIn = 5 }],
+                    new Transcript { Provider = "t", Duration = 60, Sentences = [new Sentence(0, 5, 20, "ここをクリックしてください", 1, 0, 0)] },
+                    [pres, scr], pres, new ScreenContext("a2", "a1", act, []), new Dictionary<string, List<FaceSample>> { ["a1"] = faces }, p, new Canvas(), notes)
+                    .First(x => x.Pip != null);
+                var (a, b) = (shot.Pip!, shot.Pip!.Second!);
+                var lay = ScreenLayout.For(new Canvas(), p);
+                Assert.Equal(("tl", "tr", lay.BoxY + lay.Margin, lay.BoxY + lay.Margin), (a.Corner, b.Corner, a.Y, b.Y));
+                Assert.Equal((c.X & ~1, c.Y & ~1, c.S, rc.X & ~1, rc.Y & ~1, rc.S), (a.CropX, a.CropY, a.CropS, b.CropX, b.CropY, b.CropS));
+                Assert.True(a.X >= lay.Margin && a.X + a.D + 2 * a.Border < b.X && b.X + b.D + 2 * b.Border <= lay.W - lay.Margin, $"{a.X}+{a.D} / {b.X}+{b.D}");
+                Assert.Contains("話し手のカメラに映る 2 人を、テレビ番組のように左上と右上のワイプに 1 人ずつ表示しました", notes);
+                Assert.DoesNotContain(notes, n => n.Contains("人映っていますが") || n.Contains("まとめて"));
+            }
+        }
+    }
+
+    [Fact] // a group spread across a wide shot cannot share one circle: the larger one is framed, never part of each, and the plan says so
     public void Pip_falls_back_to_the_most_prominent_person_when_a_group_cannot_fit()
     {
-        var small = new FaceBox(0.03, 0.30, 0.09, 0.16, 1); var big = new FaceBox(0.85, 0.28, 0.11, 0.20, 1);
-        var faces = Enumerable.Range(0, 60).Select(i => new FaceSample(5 + i / 2.0, [small, big])).ToList();
+        var small = new FaceBox(0.03, 0.30, 0.09, 0.16, 1); var mid = new FaceBox(0.45, 0.30, 0.09, 0.16, 1); var big = new FaceBox(0.85, 0.28, 0.11, 0.20, 1);
+        var faces = Enumerable.Range(0, 60).Select(i => new FaceSample(5 + i / 2.0, [small, mid, big])).ToList();
         var c = ScreenPlanner.PresenterCrop(faces, 1280, 720);
-        Assert.Equal((1, 2), (c.Shown, c.Seen));
+        Assert.Equal((1, 3), (c.Shown, c.Seen));
         Assert.True(InCircle(big, c, 1280, 720), $"{c}");
 
         var pres = Asset("a1", "pres.mp4", 60, 1280, 720, AssetRole.Main);
@@ -969,14 +1003,15 @@ public class MultiSourceTests : IAsyncLifetime
             .First(x => x.Pip != null).Pip!;
         var n1 = new List<string>(); var p1 = Pip(faces, n1);
         Assert.Equal((c.X & ~1, c.Y & ~1, c.S), (p1.CropX, p1.CropY, p1.CropS));
-        Assert.Contains(n1, n => n.Contains("2 人映っていますが"));
+        Assert.Null(p1.Second);
+        Assert.Contains(n1, n => n.Contains("3 人映っていますが"));
         var n2 = new List<string>();
-        Pip(faces.Select(s => s with { Boxes = [small with { X = 0.36 }, big with { X = 0.55 }] }).ToList(), n2);
-        Assert.Contains("話し手のワイプに 2 人をまとめて表示しました", n2);
+        Pip(faces.Select(s => s with { Boxes = [small with { X = 0.33 }, mid with { X = 0.44 }, big with { X = 0.55 }] }).ToList(), n2);
+        Assert.Contains("話し手のワイプに 3 人をまとめて表示しました", n2);
     }
 
-    [Fact] // AT: a real two-person shot through the whole P10 path (detector → plan → render); an independent detection on the output's circle finds both
-    public async Task Pip_shows_both_people_of_a_real_photo_in_the_rendered_circle()
+    [Fact] // AT: a real two-person shot through the whole P10 path (detector → plan → render); an independent detection on each rendered wipe finds one person
+    public async Task Pip_shows_each_person_of_a_real_photo_in_their_own_wipe()
     {
         var det = new VideoCreator.Faces.FaceService(Ff, Path.Combine(Fixtures.RepoRoot, "tools", "models", "ultraface.onnx"));
         string presFile = P("pair.mp4"), scrFile = P("desk.mp4");
@@ -997,19 +1032,24 @@ public class MultiSourceTests : IAsyncLifetime
         var tr = new Transcript { Provider = "t", Duration = 8, Sentences = [new Sentence(0, 0.5, 7.5, "ここをクリックしてください", 1, 0, 0)] };
         var timeline = ScreenPlanner.Plan([new Clip { ClipId = "s", AssetId = "a1", SrcIn = 0.5, SrcOut = 7.5, AudioIn = 0.5 }], tr, [pres, scr], pres,
             new ScreenContext("a2", "a1", act, []), new Dictionary<string, List<FaceSample>> { ["a1"] = faces }, p, new Canvas(), notes);
-        Assert.Contains("話し手のワイプに 2 人をまとめて表示しました", notes);
+        Assert.Contains("話し手のカメラに映る 2 人を、テレビ番組のように左上と右上のワイプに 1 人ずつ表示しました", notes);
         var shot = timeline.First(c => c.Pip != null);
         var plan = new EditPlan { EditplanId = "ep", ProjectId = "p", Preset = p.Ref, Timeline = timeline, Audio = new AudioSpec { Master = "a1" } };
         var outp = await new Renderer(Ff).RenderAsync(plan, p, new[] { pres, scr }.ToDictionary(a => a.Id), P("p10.mp4"), preview: true, Ct);
 
-        // the circle as rendered (preview = half size), padded to the detector's 4:3 input
-        var pip = shot.Pip!; int ring = (pip.D + 2 * pip.Border) / 2, x = pip.X / 2, y = pip.Y / 2;
-        var still = P("pip.png");
-        await Ff.RunFfmpegCheckedAsync(["-hide_banner", "-loglevel", "error", "-y", "-ss", F(shot.Length / 2), "-i", outp.Path, "-frames:v", "1",
-            "-vf", $"crop={ring}:{ring}:{x}:{y},pad={ring * 4 / 3}:{ring}:(ow-iw)/2:0", still], Ct);
-        var seen = await det.DetectAtAsync(still, 0, Ct);
-        Assert.True(seen.Count == 2, $"{seen.Count} faces in the rendered PiP (crop {pip.CropX},{pip.CropY} {pip.CropS})");
-        Assert.True(seen.Min(f => f.Cx) < 0.5 && seen.Max(f => f.Cx) > 0.5, "one person on each side");
+        // each circle as rendered (preview = half size), padded to the detector's 4:3 input: one person in each, the left one's face left of the right one's
+        var cx = new List<double>();
+        foreach (var (pip, n) in new[] { (shot.Pip!, 0), (shot.Pip!.Second!, 1) })
+        {
+            int ring = (pip.D + 2 * pip.Border) / 2, x = pip.X / 2, y = pip.Y / 2;
+            var still = P($"pip{n}.png");
+            await Ff.RunFfmpegCheckedAsync(["-hide_banner", "-loglevel", "error", "-y", "-ss", F(shot.Length / 2), "-i", outp.Path, "-frames:v", "1",
+                "-vf", $"crop={ring}:{ring}:{x}:{y},pad={ring * 4 / 3}:{ring}:(ow-iw)/2:0", still], Ct);
+            var seen = await det.DetectAtAsync(still, 0, Ct);
+            Assert.True(seen.Count == 1, $"{seen.Count} faces in the rendered {pip.Corner} wipe (crop {pip.CropX},{pip.CropY} {pip.CropS})");
+            cx.Add(pip.CropX + (seen[0].Cx * 4 / 3 - 1 / 6.0) * pip.CropS);   // the face's centre in the source: the circle spans 1/6..7/6 of the padded width
+        }
+        Assert.True(shot.Pip.X < shot.Pip.Second!.X && cx[0] < cx[1], "the left person top-left, the right person top-right");
     }
 
     [Fact] // the screen band sits between the headline and the emphasis telops; the PiP fits in it
@@ -1109,6 +1149,10 @@ public class MultiSourceTests : IAsyncLifetime
         var (cx, cy) = lay.Corner("bl");
         var wipe = sc.Beats.Single(b => b.Kind == "screen").Boxes.Single(b => b.Shape == "circle");
         Assert.Equal(("m", cx, cy, lay.Ring), (wipe.AssetId, wipe.X, wipe.Y, wipe.W));
+        // two people measured on the presenter camera: one wipe each, top-left and top-right
+        var two = Enumerable.Range(0, 9).Select(i => new FaceSample(i * 0.5, [new FaceBox(0.15, 0.2, 0.2, 0.12, 1), new FaceBox(0.62, 0.22, 0.2, 0.12, 1)])).ToList();
+        var pair = LayoutPreview.For(p10, [main, screen], two).Beats.Single(b => b.Kind == "screen").Boxes.Where(b => b.Shape == "circle").ToList();
+        Assert.Equal([(lay.Margin, lay.BoxY + lay.Margin), (lay.W - lay.Margin - pair[1].W, lay.BoxY + lay.Margin)], pair.Select(b => (b.X, b.Y)));
 
         // P7 without speakers: the cameras' microphones decide, shown as one beat per camera
         var sw = LayoutPreview.For(Fixtures.Presets["P7"], [main, Asset("b", "b.mov", 20, 1080, 1920)]);
