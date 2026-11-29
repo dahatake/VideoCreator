@@ -158,9 +158,11 @@ body.fit .fit-top.all-collapsed .cols-steps { flex: none; }
 .card.selectable:focus-visible { outline: 2px solid var(--colorStrokeFocus2, #000); outline-offset: 2px; }
 .card.selected { border-color: var(--colorBrandStroke1, #0f6cbd); }
 .card.disabled { opacity: .6; cursor: not-allowed; }
-/* preset card = radio (content) + example links outside it, so links are not nested in the radio */
+/* Example links are outside the checkbox. */
 .preset-radio:focus-visible { outline: none; }
 .preset:has(.preset-radio:focus-visible) { outline: 2px solid var(--colorStrokeFocus2, #000); outline-offset: 2px; }
+.preset-radio .card-head::before { content: ''; display: inline-block; flex: none; width: 16px; height: 16px; margin-right: 8px; border: 1px solid currentColor; border-radius: 3px; }
+.preset-radio[aria-checked="true"] .card-head::before { content: '✓'; color: white; background: var(--colorBrandBackground, #0f6cbd); text-align: center; line-height: 16px; }
 .card-head { display: flex; align-items: baseline; gap: var(--s8); justify-content: space-between; margin-bottom: var(--s8); }
 /* whole card is clickable via the title link's ::after, so the delete button is not nested inside a link */
 .project-card { position: relative; }

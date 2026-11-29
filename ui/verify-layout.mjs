@@ -26,7 +26,7 @@ const panel = page.locator('#layoutPreview');
 const visibleBeat = () => panel.locator('svg.lp-large .lp-beat').evaluateAll(gs => gs.map(g => getComputedStyle(g).opacity === '1' ? g.dataset.kind : null).filter(Boolean));
 try {
   await page.goto(`${base}/#/p/${project.id}`);
-  await page.locator('#presets [role=radio][data-id="P11"]').click();
+  await page.locator('#presets [role=checkbox][data-id="P11"]').click();
   await panel.locator('svg.lp-large').waitFor();
 
   // roles not set yet: the sketch says what the pipeline would do and what is missing
@@ -52,7 +52,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('#layoutPreview')?.textContent.includes('役割が「画面」'), null, { timeout: 10000 }).catch(() => { });
   await request(`/assets/${screen.id}`, 'PATCH', { pip_scenes: [{ t0: 2, t1: 8 }] });
   await page.reload();
-  await page.locator('#presets [role=radio][data-id="P11"]').click();
+  await page.locator('#presets [role=checkbox][data-id="P11"]').waitFor();
   await panel.locator('svg.lp-large').waitFor();
   check(await panel.locator('.lp-notes li.warn').count() === 0, 'with main + screen + scenes there is nothing to fix');
   const inset = panel.locator('svg.lp-large .lp-beat[data-kind="pip"] rect[stroke="#fff"]');
@@ -64,13 +64,13 @@ try {
   if (shotDir) await panel.screenshot({ path: `${shotDir}/layout-p11.png` });
 
   // another pattern updates the panel without a reload
-  await page.locator('#presets [role=radio][data-id="P10"]').click();
+  await page.locator('#presets [role=checkbox][data-id="P10"]').click();
   check(await panel.locator('svg.lp-large circle').count() >= 1, 'P10 shows the presenter as a round wipe');
   if (shotDir) await panel.screenshot({ path: `${shotDir}/layout-p10.png` });
 
   // reduced motion: no animation, the most telling layout stays visible
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.locator('#presets [role=radio][data-id="P11"]').click();
+  await page.locator('#presets [role=checkbox][data-id="P10"]').click();
   await page.waitForTimeout(300);
   const still = await visibleBeat();
   check(still.length === 1 && still[0] === 'pip', `reduced motion shows the PiP layout still: ${still}`);

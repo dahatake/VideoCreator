@@ -8,6 +8,7 @@ import axe from 'axe-core';
 
 const root = path.resolve(fileURLToPath(new URL('../src/VideoCreator.App/wwwroot/', import.meta.url)));
 const preset = JSON.parse(await fs.readFile(new URL('../presets/P4.json', import.meta.url), 'utf8'));
+const secondPreset = JSON.parse(await fs.readFile(new URL('../presets/P6.json', import.meta.url), 'utf8'));
 const shortPreset = JSON.parse(await fs.readFile(new URL('../presets/P12.json', import.meta.url), 'utf8'));
 const project = { id: 'p-trim', name: 'Trim fixture', directory: 'C:\\Videos\\fixture', language: 'ja-JP', generation_settings: {} };
 const asset = { id: 'a-main', path: 'C:\\Videos\\talk.mp4', media: { duration: 20, width: 1920, height: 1080, fps: 30, audio_channels: 1, video_codec: 'h264' }, role: 'main', warnings: [] };
@@ -49,7 +50,7 @@ const server = createServer(async (req, res) => {
       '/api/projects': [],
       '/api/projects/p-trim': { project, assets, rights, rights_statement: '', jobs: [], resume_state: { step: 'project' } },
       '/api/projects/p-trim/estimate': { duration: 20, scopes: ['economy', 'balanced', 'full'].map(scope => ({ scope, share: 1, cost: { estimated_jpy: 0, asr_minutes: 0 } })) },
-      '/api/presets': [preset, shortPreset],
+      '/api/presets': [preset, secondPreset, shortPreset],
       '/api/bgm': [], '/api/bgm/shared': [],
       '/api/brandkit': { registered: false, opening: null, closing: null },
       '/api/projects/p-trim/layouts': [],
@@ -80,6 +81,37 @@ try {
   }
 
   const trimGroup = page.locator('[data-group="trim"]');
+  const firstPattern = page.locator('#presets [role=checkbox][data-id="P4"]');
+  const secondPattern = page.locator('#presets [role=checkbox][data-id="P6"]');
+  await secondPattern.focus();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.deepEqual(project.generation_settings.preset_ids, ['P4', 'P6']);
+  assert.match(await page.locator('#costShort').innerText(), /合計ではありません/);
+  await page.reload();
+  await secondPattern.waitFor();
+  assert.equal(await firstPattern.getAttribute('aria-checked'), 'true');
+  assert.equal(await secondPattern.getAttribute('aria-checked'), 'true');
+  await page.locator('#shortMode fluent-radio[value="with"]').click();
+  await page.locator('#gen').click();
+  await page.waitForURL('**/#/job/j-scope');
+  assert.deepEqual(writes.filter(w => w.path.endsWith('/jobs')).at(-1).body.preset_ids, ['P4', 'P6', 'P12']);
+  await page.goto(`${base}/#/p/p-trim`);
+  await secondPattern.waitFor();
+  await firstPattern.click();
+  await secondPattern.click();
+  await page.locator('#gen').click();
+  assert.match(await page.locator('#genMsg').innerText(), /1つ以上/);
+  assert.equal(writes.filter(w => w.path.endsWith('/jobs')).length, 1, 'empty selection does not start a job');
+  await page.locator('#shortMode fluent-radio[value="only"]').click();
+  await page.locator('#gen').click();
+  await page.waitForURL('**/#/job/j-scope');
+  assert.deepEqual(writes.filter(w => w.path.endsWith('/jobs')).at(-1).body.preset_ids, ['P12']);
+  await page.goto(`${base}/#/p/p-trim`);
+  await firstPattern.waitFor();
+  await page.locator('#shortMode fluent-radio[value="off"]').click();
+  await firstPattern.click();
+  writes.splice(0, writes.length);
   assert.equal(await trimGroup.evaluate(el => el.open), false, 'trim starts compact when unused');
   assert.match(await page.locator('#sum-trim').innerText(), /削除なし/);
   assert.equal(await page.locator('#orientation').isVisible(), true, 'existing settings remain visible');
@@ -132,7 +164,8 @@ try {
   await page.locator('#trim-end').fill('16');
   await trimGroup.locator('summary').click();
   assert.match(await page.locator('#sum-trim').innerText(), /未保存/);
-  await page.locator('#presets [role=radio]').first().click();
+  await page.locator('#presets [role=checkbox]').first().click();
+  await page.locator('#presets [role=checkbox]').first().click();
   assert.match(await page.locator('#sum-trim').innerText(), /未保存/, 'other settings do not hide unsaved trim');
   await page.locator('#gen').click();
   assert.equal(await trimGroup.evaluate(el => el.open), true, 'generation reopens unsaved trim');
@@ -166,6 +199,10 @@ try {
     await toggle(name).click();
   }
   await page.addScriptTag({ content: axe.source });
+  const patternViolations = await page.evaluate(async () => (await axe.run(document.getElementById('presets'), {
+    runOnly: { type: 'rule', values: ['aria-toggle-field-name', 'aria-valid-attr', 'aria-valid-attr-value', 'aria-allowed-attr'] },
+  })).violations);
+  assert.deepEqual(patternViolations, [], 'pattern checkboxes have valid accessible names and attributes');
   for (const id of ['h-src', 'h-pat', 'h-gen']) {
     const violations = await page.evaluate(async headingId => (await axe.run(document.getElementById(headingId), {
       runOnly: { type: 'rule', values: ['button-name', 'aria-valid-attr', 'aria-valid-attr-value', 'aria-allowed-attr'] },
@@ -174,7 +211,7 @@ try {
   }
   failSettingsSave = true;
   await toggle('settings').click();
-  await page.locator('#presets [role=radio]').first().click();
+  await page.locator('#presets [role=checkbox]').first().click();
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('Fixture save failure'));
   assert.equal(await toggle('settings').getAttribute('aria-expanded'), 'true', 'a failed settings save is visible');
   failSettingsSave = false;
@@ -289,6 +326,7 @@ try {
   await page.goto(`${base}/#/p/p-trim`);
   await page.locator('#seriesSw').waitFor();
   assert.equal(await page.locator('#seriesSw').evaluate(el => el.checked), true, 'saved trim does not reset series on reload');
+  await page.waitForFunction(() => document.querySelector('#shortMode fluent-radio[value="with"]')?.checked);
   assert.equal(await page.locator('#shortMode fluent-radio[value="with"]').evaluate(el => el.checked), true, 'saved trim does not reset shorts on reload');
   await setSeries(false);
   await page.locator('#trim-reset').click();

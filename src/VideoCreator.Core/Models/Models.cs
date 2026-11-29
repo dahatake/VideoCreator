@@ -34,6 +34,7 @@ public sealed record ProjectGenerationSettings
     public bool MakeEngageImage { get; init; }
     public string EngageImageDeployment { get; init; } = "";
     public string PresetId { get; init; } = "P4";
+    public List<string>? PresetIds { get; init; }
     public string Scope { get; init; } = "balanced";
     public string Bgm { get; init; } = "auto";
     /// <summary>Whether this project also chooses from the app-wide BGM (BgmTrack.Source "shared"). Missing in older projects = use them.</summary>

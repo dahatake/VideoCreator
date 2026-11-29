@@ -378,6 +378,9 @@ public static class Api
                     return Error(422, "E-VALIDATION", "生成設定の形式が正しくありません");
                 if (string.IsNullOrWhiteSpace(settings.PresetId) || !rt.Presets.TryGetValue(settings.PresetId, out var preset) || !preset.Available || preset.Short)
                     return Error(422, "E-VALIDATION", "利用できるパターンを選んでください");
+                if (settings.PresetIds is { } savedIds && (savedIds.Distinct().Count() != savedIds.Count ||
+                    savedIds.Any(pid => string.IsNullOrWhiteSpace(pid) || !rt.Presets.TryGetValue(pid, out var item) || !item.Available || item.Short)))
+                    return Error(422, "E-VALIDATION", "利用できるパターンを選んでください");
                 if (settings.Short is not ("off" or "with" or "only"))
                     return Error(422, "E-VALIDATION", "ショート動画は off / with / only のどれかを指定してください");
                 if (settings.ShortCount is < 1 or > Selection.SelectionService.MaxShortCount)
@@ -1399,15 +1402,13 @@ public static class Api
         if (options.Bgm is not ("auto" or "none" or "scene") && rt.CreateRunner().SelectableBgm(projectId, options.Bgm) == null) return Error(422, "E-BGM-NOTFOUND", "指定した BGM が見つかりません");
         var project = rt.Store.Get<Project>(Kinds.Project, projectId);
         if (project == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
-        if (presetIds is not { Count: > 0 } || presetIds.Any(id => !rt.Presets.ContainsKey(id))) return Error(422, "E-VALIDATION", "パターンを選んでください");
+        if (presetIds is not { Count: > 0 } || presetIds.Any(id => string.IsNullOrWhiteSpace(id) || !rt.Presets.ContainsKey(id)) || presetIds.Distinct().Count() != presetIds.Count) return Error(422, "E-VALIDATION", "パターンを選んでください");
         options = options with { BodyTrim = project.BodyTrim };
-        if (presetIds.Any(a => presetIds.Any(b => rt.Presets[a].IncompatibleWith.Contains(b)))) return Error(422, "E-PRESET-CONFLICT", "同時に選べないパターンの組み合わせです（§8.2）");
-        // A short (Preset.Short) chosen together with another template becomes a second, linked job; both are validated before either is queued.
+        // Each template is a separate job; incompatibilities apply to combining rules, not to independent jobs.
         var shorts = presetIds.Where(id => rt.Presets[id].Short).Distinct().ToList();
         var others = presetIds.Where(id => !rt.Presets[id].Short).ToList();
         if (shorts.Count > 1) return Error(422, "E-VALIDATION", "ショート動画のパターンは1つだけ選んでください");
-        var groups = new List<List<string>>();
-        if (others.Count > 0) groups.Add(others);
+        var groups = others.Select(id => new List<string> { id }).ToList();
         if (shorts.Count > 0) groups.Add(shorts);
         var assets = rt.Store.Assets(projectId);
         if (assets.Count == 0) return Error(422, "E-ING-UNSUPPORTED", "素材を追加してください");
@@ -1455,13 +1456,14 @@ public static class Api
                 ExcludeCandidateIds = exclude, DerivedFromJobId = derivedFrom, Cost = runner.EstimateCost(mainAsset, o.IsSeries ? "full" : o.Scope, o.ReuseAnalysis, transcribedBefore: after),
             });
         }
-        if (jobs.Count == 2)
+        if (others.Count > 0 && shorts.Count > 0)
         {
-            jobs[0] = jobs[0] with { CompanionJobId = jobs[1].Id };
-            jobs[1] = jobs[1] with { CompanionJobId = jobs[0].Id };
+            int shortIndex = jobs.Count - 1;
+            jobs[0] = jobs[0] with { CompanionJobId = jobs[shortIndex].Id };
+            jobs[shortIndex] = jobs[shortIndex] with { CompanionJobId = jobs[0].Id };
         }
         foreach (var j in jobs) q.EnqueueJob(j);
-        return Results.Json(new { job_id = jobs[0].Id, cost = jobs[0].Cost, companion_job_id = jobs.Count > 1 ? jobs[1].Id : null, job_ids = jobs.Select(j => j.Id) },
+        return Results.Json(new { job_id = jobs[0].Id, cost = jobs[0].Cost, companion_job_id = jobs[0].CompanionJobId, job_ids = jobs.Select(j => j.Id) },
             Json.Options, statusCode: 202);
     }
 

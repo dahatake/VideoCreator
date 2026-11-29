@@ -53,6 +53,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         using var response = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings", new
         {
             preset_id = "P3",
+            preset_ids = new[] { "P3", "P9" },
             scope = "economy",
             bgm = "none",
             sfx = false,
@@ -74,6 +75,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         using var reopened = new Store(Path.Combine(_root, "data", "videocreator.db"));
         var saved = reopened.Get<Project>(Kinds.Project, _id)!.GenerationSettings;
         Assert.Equal("P3", saved.PresetId);
+        Assert.Equal(["P3", "P9"], saved.PresetIds);
         Assert.Equal("economy", saved.Scope);
         Assert.Equal("none", saved.Bgm);
         Assert.False(saved.Sfx);
@@ -89,6 +91,20 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         Assert.True(saved.MakeEngageImage);
         Assert.Equal("engage-gpt-image", saved.EngageImageDeployment);
         Assert.Equal(["秘密の語"], saved.MaskWords);
+    }
+
+    [Fact]
+    public async Task Invalid_pattern_lists_are_rejected_without_overwriting_saved_settings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var valid = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings", new { preset_id = "P4", preset_ids = new[] { "P4", "P6" } }, ct);
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        foreach (var ids in new[] { new[] { "P4", "P12" }, new[] { "P4", "P4" }, new[] { "P4", "missing" } })
+        {
+            using var invalid = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings", new { preset_id = "P4", preset_ids = ids }, ct);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        }
+        Assert.Equal(["P4", "P6"], _app.Services.GetRequiredService<Runtime>().Store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.PresetIds);
     }
 
     [Fact]

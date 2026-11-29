@@ -946,7 +946,11 @@ async function project(id, showSettings = false) {
   const saved = d.project.generation_settings ?? {};
   // the Shorts template (preset.short) is not one of the patterns: it is made instead of, or together with, the chosen one
   const mainPresets = presets.filter(p => !p.short), shortPreset = presets.find(p => p.short && p.available);
-  let selected = mainPresets.some(p => p.id === saved.preset_id) ? saved.preset_id : 'P4';
+  let selected = mainPresets.some(p => p.id === saved.preset_id && p.available) ? saved.preset_id : 'P4';
+  let selectedIds = Array.isArray(saved.preset_ids)
+    ? saved.preset_ids.filter(id => mainPresets.some(p => p.id === id && p.available))
+    : [selected];
+  if (selectedIds.length && !selectedIds.includes(selected)) selected = selectedIds[0];
   const opts = { scope: saved.scope ?? 'balanced', bgm: saved.bgm ?? 'auto', use_shared_bgm: saved.use_shared_bgm ?? true, sfx: saved.sfx ?? true, tsukkomi: saved.tsukkomi ?? false, tsukkomi_style: ['auto', 'telop', 'card'].includes(saved.tsukkomi_style) ? saved.tsukkomi_style : 'auto', orientation: ['auto', 'portrait', 'landscape'].includes(saved.orientation) ? saved.orientation : 'auto', short: ['off', 'with', 'only'].includes(saved.short) ? saved.short : 'off', short_count: Number.isInteger(saved.short_count) && saved.short_count >= 1 && saved.short_count <= 30 ? saved.short_count : 3, series: saved.series ?? false, series_by: saved.series_by ?? 'parts', parts: saved.parts ?? 2, part_minutes: saved.part_minutes ?? 15,
     opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
@@ -1091,10 +1095,11 @@ async function project(id, showSettings = false) {
           ${field(trUi('engageImage.choice'), `<fluent-switch slot="input" id="engageImageChoice" ${opts.make_engage_image ? 'checked' : ''}></fluent-switch>`)}
           <p class="caption" id="engage-image-help">${trUi('engageImage.help')}</p>
         </section>
-        <div class="grid" id="presets" role="radiogroup" aria-label="${trUi('m289')}">
+        <p class="caption">${trUi('patterns.multiHelp')}</p>
+        <div class="grid" id="presets" role="group" aria-label="${trUi('m289')}">
           ${mainPresets.map(p => `
-            <div class="card selectable preset ${p.available ? '' : 'disabled'} ${p.id === selected ? 'selected' : ''}" style="padding:16px">
-              <div class="preset-radio" role="radio" aria-checked="${p.id === selected}" aria-disabled="${!p.available}" tabindex="-1" data-id="${esc(p.id)}">
+            <div class="card selectable preset ${p.available ? '' : 'disabled'} ${selectedIds.includes(p.id) ? 'selected' : ''}" style="padding:16px">
+              <div class="preset-radio" role="checkbox" aria-checked="${selectedIds.includes(p.id)}" aria-disabled="${!p.available}" tabindex="${p.available ? '0' : '-1'}" data-id="${esc(p.id)}">
               <div class="card-head"><span><span class="pid">${esc(p.id)}</span> <b>${esc(p.name)}</b></span>
                 <span class="badges"><fluent-badge appearance="tint" color="informative">${esc(p.genre)}</fluent-badge>${p.available ? `<fluent-badge appearance="tint" color="brand">${trUi('m173', [p.target.duration_sec[0], p.target.duration_sec[1]])}</fluent-badge>` : `<fluent-badge appearance="tint" color="subtle">${trUi('m174')}</fluent-badge>`}</span></div>
               ${p.card || layoutIcon(p) ? `<div class="lp-card-row">${layoutIcon(p)}${p.card ? `<dl class="facts"><dt>${trUi('m175')}</dt><dd>${esc(p.card.opening)}</dd><dt>${trUi('m176')}</dt><dd>${esc(p.card.tempo)}</dd><dt>${trUi('m177')}</dt><dd>${esc(p.card.telop)}</dd><dt>${trUi('m178')}</dt><dd>${esc(p.card.sound)}</dd></dl>` : ''}</div>` : ''}
@@ -1438,7 +1443,7 @@ async function project(id, showSettings = false) {
   const saveOpts = (delay = 0) => {
     updateSums();
     const revision = ++saveRevision;
-    const settings = { ...opts, preset_id: selected };
+    const settings = { ...opts, preset_id: selected, preset_ids: [...selectedIds] };
     const status = $('#settingsSaveMsg');
     status.textContent = trUi('m314');
     const save = async () => {
@@ -1494,8 +1499,9 @@ async function project(id, showSettings = false) {
     const list = reuseAnalysis || !estimate.analysis ? estimate.scopes : estimate.analysis.redo_scopes;
     $$('#scopes [data-scope]').forEach(card => { const b = $('.scope-cost', card), sc = list.find(s => s.scope === card.dataset.scope); if (b && sc) b.textContent = trUi('m193', [jpy(sc.cost)]); });
     const c = scopeCost(list);
-    $('#costShort').textContent = trUi('m341', [jpy(c)]);
-    el.textContent = trUi('m343', [jpy(c), c.asr_minutes, reuseAnalysis && estimate.analysis?.transcript_cached ? trUi('m342') : '', formatNumber(c.llm_input_tokens), serverText(c.basis)]);
+    const multiple = opts.short === 'only' ? false : selectedIds.length + (opts.short === 'with' && shortPreset ? 1 : 0) > 1;
+    $('#costShort').textContent = multiple ? trUi('patterns.costNote') : trUi('m341', [jpy(c)]);
+    el.textContent = `${trUi('m343', [jpy(c), c.asr_minutes, reuseAnalysis && estimate.analysis?.transcript_cached ? trUi('m342') : '', formatNumber(c.llm_input_tokens), serverText(c.basis)])}${multiple ? ` ${trUi('patterns.costNote')}` : ''}`;
     updateSums();
   };
   showCost();
@@ -1558,7 +1564,7 @@ async function project(id, showSettings = false) {
     grid.classList.toggle('muted-box', only); grid.inert = only; $('#shortOnlyNote').hidden = !only;
   };
   showShort();
-  $('#shortMode')?.addEventListener('change', () => { const v = $$('#shortMode fluent-radio').find(r => r.checked)?.value; if (v && v !== opts.short) { opts.short = v; $('#shortCountRow').hidden = v === 'off'; saveOpts(); showShort(); } });
+  $('#shortMode')?.addEventListener('change', () => { const v = $$('#shortMode fluent-radio').find(r => r.checked)?.value; if (v && v !== opts.short) { opts.short = v; $('#shortCountRow').hidden = v === 'off'; saveOpts(); showShort(); showCost(); } });
   $('#shortCount')?.addEventListener('input', () => { const n = Number($('#shortCount').value); if (Number.isInteger(n) && n >= 1 && n <= 30) { opts.short_count = n; saveOpts(); } });
   $('#maskWords').addEventListener('input', () => {
     opts.mask_words = $('#maskWords').value.split(/[,、，\n]/).map(s => s.trim()).filter(Boolean);
@@ -1903,24 +1909,36 @@ async function project(id, showSettings = false) {
     try { await api(`/api/projects/${id}/rights`, { method: 'POST', body: { asset_id: cb.dataset.asset, confirmed: true } }); router(); }
     catch (e) { $('#assetMsg').innerHTML = errorBar(e); }
   }));
-  const presetRadios = $$('#presets [role=radio]');
+  const presetChecks = $$('#presets [role=checkbox]');
   const showLayout = () => {
     const el = $('#layoutPreview'), lp = layouts.find(l => l.preset_id === selected), p = presets.find(x => x.id === selected);
     if (el) el.innerHTML = lp && p ? layoutPanel(lp, p, assets, roleLabel) : '';
   };
   showLayout();
   const choose = (el) => {
-    selected = el.dataset.id; saveOpts(); showLayout();
-    presetRadios.forEach(c => { c.closest('.preset').classList.toggle('selected', c === el); c.setAttribute('aria-checked', String(c === el)); });
-    // the pattern's pause threshold changes the length after jump cuts, so refresh the series preview
-    if (assets.length) api(`/api/projects/${id}/estimate?preset=${encodeURIComponent(selected)}`).then(e => { if (!gone()) { estimate = e; showSeries(); } }).catch(() => { });
+    if (el.getAttribute('aria-disabled') === 'true') return;
+    const pid = el.dataset.id;
+    if (selectedIds.includes(pid)) {
+      selectedIds = selectedIds.filter(id => id !== pid);
+      if (selected === pid && selectedIds.length) selected = selectedIds.at(-1);
+    } else { selectedIds.push(pid); selected = pid; }
+    presetChecks.forEach(c => {
+      const checked = selectedIds.includes(c.dataset.id);
+      c.closest('.preset').classList.toggle('selected', checked); c.setAttribute('aria-checked', String(checked));
+    });
+    saveOpts(); showLayout(); showCost();
+    const estimatePreset = selected;
+    if (assets.length) api(`/api/projects/${id}/estimate?preset=${encodeURIComponent(estimatePreset)}`).then(e => { if (!gone() && selected === estimatePreset) { estimate = e; showSeries(); showCost(); } }).catch(() => { });
   };
-  const syncPresets = radioGroup(presetRadios, choose);
-  // the whole card is the click target; the example links below the radio keep working as links
+  presetChecks.forEach(el => {
+    el.addEventListener('click', () => choose(el));
+    el.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); choose(el); } });
+  });
+  // The example links are outside the checkbox and remain independently usable.
   $$('#presets .preset').forEach(card => card.addEventListener('click', (e) => {
-    const r = $('[role=radio]', card);
+    const r = $('[role=checkbox]', card);
     if (e.target.closest('a') || r.contains(e.target) || r.getAttribute('aria-disabled') === 'true') return;
-    choose(r); syncPresets();
+    choose(r);
   }));
   $('#gen').addEventListener('click', async () => {
     if (notReady) {
@@ -1938,13 +1956,21 @@ async function project(id, showSettings = false) {
     }
     const { series, series_by, parts, part_minutes, short, ...rest } = opts;
     const options = { ...rest, parts: series && series_by === 'parts' ? Number(parts) : null, part_minutes: series && series_by !== 'parts' ? Number(part_minutes) : null, reuse_analysis: reuseAnalysis };
-    const presetIds = !shortPreset || short === 'off' ? [selected] : short === 'only' ? [shortPreset.id] : [selected, shortPreset.id];
+    if ((!shortPreset || short !== 'only') && !selectedIds.length) {
+      $('#genMsg').innerHTML = info(trUi('patterns.required'), 'warning');
+      setPanelOpen($('.step-col[data-panel="pattern"]'), true);
+      presetChecks.find(c => c.getAttribute('aria-disabled') !== 'true')?.focus();
+      return;
+    }
+    const presetIds = !shortPreset || short === 'off' ? [...selectedIds] : short === 'only' ? [shortPreset.id] : [...selectedIds, shortPreset.id];
+    const button = $('#gen'); button.disabled = true;
     try {
       clearTimeout(maskSaveTimer);
       if (!await saveOpts()) return;
       const r = await api(`/api/projects/${id}/jobs`, { method: 'POST', body: { preset_ids: presetIds, options, derived_from_job_id: derivedFrom?.project === id ? derivedFrom.job : null } }); derivedFrom = null; location.hash = `#/job/${r.job_id}`;
     }
     catch (e) { $('#genMsg').innerHTML = errorBar(e); }
+    finally { button.disabled = false; }
   });
 }
 
@@ -2006,7 +2032,7 @@ async function loadPatterns(projectId, presets) {
       const kept = base ? null : (await api(`/api/projects/${projectId}`)).project.generation_settings ?? {};
       const o = base ? base.options ?? {} : { ...kept, ...(x.job.options ?? {}), orientation: kept.orientation, opening: kept.opening, closing: kept.closing, scene_cards: kept.scene_cards, tsukkomi_style: kept.tsukkomi_style, parts: kept.series && kept.series_by === 'parts' ? kept.parts : null, part_minutes: kept.series && kept.series_by !== 'parts' ? kept.part_minutes : null };
       await api(`/api/projects/${projectId}/generation-settings`, { method: 'PUT', body: {
-        preset_id: base ? base.preset_ids[0] : kept.preset_id ?? 'P4', short, short_count: o.short_count ?? kept.short_count ?? 3, scope: o.scope ?? 'balanced', bgm: o.bgm ?? 'auto', sfx: o.sfx ?? true, tsukkomi: !!o.tsukkomi, tsukkomi_style: o.tsukkomi_style ?? 'auto', orientation: o.orientation ?? 'auto',
+        preset_id: base ? base.preset_ids[0] : kept.preset_id ?? 'P4', preset_ids: base ? [base.preset_ids[0]] : kept.preset_ids, short, short_count: o.short_count ?? kept.short_count ?? 3, scope: o.scope ?? 'balanced', bgm: o.bgm ?? 'auto', sfx: o.sfx ?? true, tsukkomi: !!o.tsukkomi, tsukkomi_style: o.tsukkomi_style ?? 'auto', orientation: o.orientation ?? 'auto',
         series: !!(o.parts || o.part_minutes), series_by: o.parts ? 'parts' : 'minutes', parts: o.parts ?? 2, part_minutes: o.part_minutes ?? 15,
         opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, mask_words: o.mask_words ?? [],
         make_engage_image: o.make_engage_image ?? false, engage_image_deployment: o.engage_image_deployment ?? '' } });

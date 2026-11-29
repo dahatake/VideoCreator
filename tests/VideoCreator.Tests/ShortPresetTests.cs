@@ -135,6 +135,51 @@ public sealed class ShortPresetTests : IAsyncLifetime
         Assert.Equal(0, shorts.Cost!.AsrMinutes); // the source is transcribed once, by the first job
     }
 
+    [Fact]
+    public async Task Multiple_patterns_and_a_short_are_separate_jobs_and_reuse_analysis()
+    {
+        AddLandscapeSource();
+        using var response = await Start(["P3", "P9", "P12"], new { opening = false, closing = false, bgm = "none", reuse_analysis = false });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var ids = body.GetProperty("job_ids").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(3, ids.Length);
+        var jobs = ids.Select(id => Rt.Store.Get<Job>(Kinds.Job, id)!).ToArray();
+        Assert.Equal(["P3", "P9", "P12"], jobs.Select(j => Assert.Single(j.PresetIds)));
+        Assert.False(jobs[0].Options.ReuseAnalysis);
+        Assert.All(jobs.Skip(1), j => Assert.True(j.Options.ReuseAnalysis));
+        Assert.Equal(ids[2], jobs[0].CompanionJobId);
+        Assert.Equal(ids[0], jobs[2].CompanionJobId);
+        Assert.Null(jobs[1].CompanionJobId);
+        Assert.Equal(ids[2], body.GetProperty("companion_job_id").GetString());
+    }
+
+    [Fact]
+    public async Task Multiple_main_patterns_do_not_become_short_companions()
+    {
+        AddLandscapeSource();
+        using var response = await Start(["P3", "P9"], new { bgm = "none" });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var ids = body.GetProperty("job_ids").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(2, ids.Length);
+        Assert.False(body.TryGetProperty("companion_job_id", out _));
+        Assert.All(ids, id => Assert.Null(Rt.Store.Get<Job>(Kinds.Job, id)!.CompanionJobId));
+        Assert.Equal(["P3", "P9"], ids.Select(id => Assert.Single(Rt.Store.Get<Job>(Kinds.Job, id)!.PresetIds)));
+    }
+
+    [Fact]
+    public async Task Invalid_later_pattern_or_duplicate_does_not_queue_any_job()
+    {
+        AddLandscapeSource();
+        using var incompatibleSeries = await Start(["P6", "P8"], new { bgm = "none", parts = 2 });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, incompatibleSeries.StatusCode);
+        Assert.Equal("E-SERIES-PRESET", (await incompatibleSeries.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("error").GetProperty("code").GetString());
+        using var duplicate = await Start(["P6", "P6"], new { bgm = "none" });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
+        Assert.Empty(Rt.Store.List<Job>(Kinds.Job, _id));
+    }
+
     [Fact] // the short drops opening/closing itself, so a missing brand kit does not block it
     public async Task Short_alone_ignores_bumper_options_and_queues_one_job()
     {

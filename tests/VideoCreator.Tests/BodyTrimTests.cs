@@ -293,25 +293,31 @@ public sealed class BodyTrimTests
             var validation = await tooShortForSeries.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
             Assert.Equal("E-SERIES-PARTS", validation.GetProperty("error").GetProperty("code").GetString());
             using var response = await http.PostAsJsonAsync("/api/projects/p/jobs",
-                new { preset_ids = new[] { "P8" }, options = new { bgm = "none", sfx = false } }, ct);
+                new { preset_ids = new[] { "P8", "P5" }, options = new { bgm = "none", sfx = false } }, ct);
             Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
             var started = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
-            var jobId = started.GetProperty("job_id").GetString()!;
-            Job? generated = null;
-            for (int i = 0; i < 150; i++)
+            var jobIds = started.GetProperty("job_ids").EnumerateArray().Select(e => e.GetString()!).ToArray();
+            Assert.Equal(2, jobIds.Length);
+            for (int n = 0; n < jobIds.Length; n++)
             {
-                generated = runtime.Store.Get<Job>(Kinds.Job, jobId);
-                if (generated?.Status is JobStatus.Ready or JobStatus.Failed) break;
-                await Task.Delay(200, ct);
+                var jobId = jobIds[n];
+                Job? generated = null;
+                for (int i = 0; i < 300; i++)
+                {
+                    generated = runtime.Store.Get<Job>(Kinds.Job, jobId);
+                    if (generated?.Status is JobStatus.Ready or JobStatus.Failed) break;
+                    await Task.Delay(200, ct);
+                }
+                Assert.True(generated?.Status == JobStatus.Ready, generated?.Message);
+                Assert.NotNull(generated);
+                Assert.Equal(applied, generated.Options.BodyTrim);
+                var bodyCandidate = Assert.Single(runtime.Store.List<Candidate>(Kinds.Candidate, jobId));
+                var savedPlan = runtime.Store.Get<EditPlan>(Kinds.EditPlan, bodyCandidate.EditPlanId!)!;
+                Assert.Equal(n == 0 ? "P8" : "P5", savedPlan.Preset.Id);
+                Assert.Equal(applied.End - applied.Start, savedPlan.Duration, 3);
+                Assert.Equal(applied.Start, savedPlan.Timeline[0].SrcIn, 3);
+                Assert.Equal(applied.End, savedPlan.Timeline[^1].SrcOut, 3);
             }
-            Assert.True(generated?.Status == JobStatus.Ready, generated?.Message);
-            Assert.NotNull(generated);
-            Assert.Equal(applied, generated.Options.BodyTrim);
-            var bodyCandidate = Assert.Single(runtime.Store.List<Candidate>(Kinds.Candidate, jobId));
-            var savedPlan = runtime.Store.Get<EditPlan>(Kinds.EditPlan, bodyCandidate.EditPlanId!)!;
-            Assert.Equal(applied.End - applied.Start, savedPlan.Duration, 3);
-            Assert.Equal(applied.Start, savedPlan.Timeline[0].SrcIn, 3);
-            Assert.Equal(applied.End, savedPlan.Timeline[^1].SrcOut, 3);
             using var cleared = await http.PutAsJsonAsync("/api/projects/p/body-trim", new { mode = "off" }, ct);
             Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
             Assert.Null(runtime.Store.Get<Project>(Kinds.Project, project.Id)!.BodyTrim);

@@ -228,8 +228,9 @@ try {
       const expected = locale === 'ja' ? preset.name : presetDisplays[preset.id][locale][0];
       assert.equal(await page.locator(`[data-id="${preset.id}"] b`).textContent(), expected, `${locale}: ${preset.id} display name`);
     }
-    await page.locator('#presets [role=radio][data-id="P13"]').click();
-    assert.equal(await page.locator('#presets [role=radio][data-id="P13"]').getAttribute('aria-checked'), 'true', `${locale}: P13 selected`);
+    const newsPattern = page.locator('#presets [role=checkbox][data-id="P13"]');
+    if (await newsPattern.getAttribute('aria-checked') !== 'true') await newsPattern.click();
+    assert.equal(await newsPattern.getAttribute('aria-checked'), 'true', `${locale}: P13 selected`);
     await page.reload(); await page.locator('#gen').waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), locale, 'persisted UI language');
     await page.locator('#settings-btn').click();
@@ -305,8 +306,9 @@ try {
   for (const locale of ['ja', 'en', 'zh-CN', 'ko']) {
     await route('#/p/p1/settings', '#project-video-language');
     await switchLocale(locale);
-    await page.locator('[data-id="P11"]').click();
-    assert.equal(await page.locator('[data-id="P11"]').getAttribute('aria-checked'), 'true');
+    const pipPattern = page.locator('#presets [role=checkbox][data-id="P11"]');
+    if (await pipPattern.getAttribute('aria-checked') !== 'true') await pipPattern.click();
+    assert.equal(await pipPattern.getAttribute('aria-checked'), 'true');
     assert.equal(await page.locator('.pip-scenes').textContent(), catalogs[locale]['pip.scenes']);
     assert.ok((await page.locator('.deck-box').textContent()).includes(catalogs[locale]['deck.help']), `${locale}: presentation guidance`);
     const sound = page.locator('[data-group="sound"]');
