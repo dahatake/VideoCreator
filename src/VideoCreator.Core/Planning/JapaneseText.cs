@@ -64,6 +64,20 @@ public static partial class JapaneseText
     public static bool CanStartSentence(string token) => Conjunctions.Contains(token);
     public static bool EndsSentence(string token) => token.Length > 0 && "。！？!?".Contains(token[^1]);
 
+    /// <summary>Words that open with a particle's letter but are whole words (相づち 「はい」, 「なりたて」の「なり」, 「できる」…): a caption starting with one is no left-over particle.
+    /// The recogniser often splits them into tokens (は｜い, な｜り｜たて), so this is judged on the displayed text, not on the first token.</summary>
+    static readonly string[] WordInitial =
+    [
+        "はい", "はあ", "はぁ", "はー", "へえ", "へぇ", "へー", "なるほど", "なんか", "なんて", "なんで", "なんだ", "なんと", "なにか", "なに", "なぜ",
+        "なる", "なり", "なれ", "なっ", "なかっ", "なお", "できる", "できな", "でき", "とても", "とにかく", "ともかく", "もう", "もし", "もちろん", "もっと", "もっ",
+        "よく", "よう", "よろしく", "やっぱ", "やはり", "やって", "やっ", "やる", "やり", "やれ", "わかる", "わから", "わかり", "わかっ", "わかん", "かなり",
+    ];
+    public static bool StartsWord(string displayed)
+    {
+        var s = displayed.TrimStart('　', ' ');
+        return WordInitial.Any(w => s.StartsWith(w, StringComparison.Ordinal));
+    }
+
     /// <summary>A break the layout must not make unless nothing else fits (kinsoku / inseparable).</summary>
     public const double Forbidden = 60;
     /// <summary>Starting a caption with a particle/auxiliary: avoided like kinsoku, but when every option breaks a rule this is the lesser evil.</summary>

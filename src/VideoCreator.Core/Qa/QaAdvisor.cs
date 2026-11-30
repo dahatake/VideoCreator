@@ -3,7 +3,7 @@ using VideoCreator.Models;
 namespace VideoCreator.Qa;
 
 /// <summary>Recommended fix for each QA check. Repair "rule"/"ai" checks can be fixed by QaRepair (verified by re-running QaEngine.PlanChecks); "manual" needs a person;
-/// "none" (set by QaRepair.Assess) = a repairable check none of whose findings can be fixed without changing the spoken words.</summary>
+/// "none" (set by QaRepair.Assess) = a repairable check none of whose findings can be fixed (no rule applies and no LLM is configured).</summary>
 public static class QaAdvisor
 {
     static readonly Dictionary<string, (string Recommendation, string Repair)> Table = new()
@@ -19,14 +19,14 @@ public static class QaAdvisor
         ["H-09"] = ("素材・挿入ファイルの権利を確認し、「権利確認済み」にしてください。", "manual"),
         ["H-10"] = ("テロップ・カードに残った伏せ語を「●」で伏せます。音声が残っている場合は伏せ字を設定し直して作り直してください。", "rule"),
         ["H-11"] = ("区間内の連続した根拠単語を自動で結び直します。文言を AI が変更した場合は未承認の修正案となるため、書き出し前に内容を確認して承認してください。", "ai"),
-        ["S-01"] = ("字幕は話した言葉どおりに保持します。前後の空き時間へ表示を延ばし（発話の終わりから 0.5 秒・始まりの 0.25 秒前まで）、足りなければ隣の字幕と結合するか単語を付け替えます。語句は省略せず、解消できない速度の警告は残します。", "rule"),
-        ["S-02"] = ("字幕は語句を省略せず、言葉の切れ目で 2 つに分けるか、はみ出した単語を隣の字幕へ付け替えて区切りを調整します。解消できない警告は残します。強調テロップは見た目を優先し、根拠発話に沿って AI が短くします（要承認）。", "ai"),
+        ["S-01"] = ("前後の空き時間へ表示を延ばし（発話の終わりから 0.5 秒・始まりの 0.25 秒前まで）、足りなければ隣の字幕と結合するか単語を付け替えます。それでも収まらない字幕は、AI が音声認識の誤りや言いよどみ・繰り返しを整理して短くします（要承認）。", "ai"),
+        ["S-02"] = ("言葉の切れ目で 2 つに分けるか、はみ出した単語を隣の字幕へ付け替えて区切りを調整します。収まらない字幕は、AI が意味を変えずに短くします（要承認）。強調テロップは見た目を優先し、根拠発話に沿って AI が短くします（要承認）。", "ai"),
         ["S-03"] = ("見どころを冒頭に先出しするか、オープニングを無効にしてください。", "manual"),
         ["S-04"] = ("短すぎるショットは「区間の調整」で前後とつなげるか、条件を変えて作り直してください。", "manual"),
-        ["S-05"] = ("顔に重なるテロップを短くするか無効にしてください。顔保護で非表示になった場合は解析情報や表示区間を確認し、必要なら再生成してください。字幕の語句は削りません。", "manual"),
+        ["S-05"] = ("顔に重なるテロップを短くするか無効にしてください。顔保護で非表示になった場合は解析情報や表示区間を確認し、必要なら再生成してください。", "manual"),
         ["S-06"] = ("黒画面・フリーズの箇所を確認し、必要なら区間を調整してください。", "manual"),
         ["S-07"] = ("「区間の調整」で冒頭を指示語（これ・それ など）の前の文脈から始めてください。", "manual"),
-        ["S-08"] = ("字幕の先頭にある助詞・助動詞を前の字幕の末尾へ移します。入りきらないときや行頭に置けない文字で始まるときは、字幕の区切りを付け替えるか、前後の字幕と結合します。", "rule"),
+        ["S-08"] = ("字幕の先頭にある助詞・助動詞を前の字幕の末尾へ移します。入りきらないときや行頭に置けない文字で始まるときは、字幕の区切りを付け替えるか、前後の字幕と結合します。それでも直らない字幕は、AI が言い回しを直します（要承認）。「はい」のような相づちや、間を置いて始まる発話は指摘しません。", "ai"),
         ["S-09"] = ("根拠発話の否定（〜ない など）をテロップに戻します。", "ai"),
         ["S-11"] = ("1 本あたりの長さを短くして作り直してください。", "manual"),
         ["S-12"] = ("オープニング・クロージングには出力と同じ解像度（縦 1080×1920・横 1920×1080）以上の素材を使ってください。", "manual"),
@@ -43,8 +43,6 @@ public static class QaAdvisor
         var repair = a.Repair;
         // only some H-10 findings (telop text) are rule-fixable; spoken leaks need a re-plan
         if (q.CheckId == "H-10" && q.Items is { Count: > 0 } items && items.All(i => i.Kind == "audio")) repair = "manual";
-        if (q.CheckId == "S-02" && q.Items is { Count: > 0 } wide && plan != null
-            && wide.All(i => plan.Telops.Any(t => t.Id == i.Target && t.Type == TelopType.Caption))) repair = "rule";
         // H-08 only fails for a stale approval when nothing is unapproved
         var rec = q.CheckId == "H-08" && q.Items is { Count: 0 } ? "編集後に候補の承認が失効しています。内容を確認して承認し直してください。" : a.Recommendation;
         return q with { Advice = new QaAdvice(rec, repair) };

@@ -360,6 +360,9 @@ public sealed record Word(string Id, double T0, double T1, string Text, int Spea
 
 public sealed record Sentence(int Index, double T0, double T1, string Text, int Speaker, int FirstWord, int LastWord);
 
+/// <summary>A proper noun the recogniser misheard (<see cref="Heard"/>, e.g. 「おーぱす」) and its spelling confirmed by a web page (<see cref="Text"/> 「Opus」, <see cref="SourceUrl"/>).</summary>
+public sealed record TermFix(string Heard, string Text, string SourceUrl, string SourceTitle = "");
+
 public sealed record Transcript
 {
     public required string Provider { get; init; }
@@ -368,6 +371,8 @@ public sealed record Transcript
     public double Duration { get; init; }
     public List<Word> Words { get; init; } = [];
     public List<Sentence> Sentences { get; init; } = [];
+    /// <summary>The spellings already applied to <see cref="Words"/> by the proper-noun search; null = not searched yet (an empty list = searched, nothing to fix).</summary>
+    public List<TermFix>? Terms { get; init; }
     public string FullText => VideoLanguages.JoinWords(Sentences.Select(s => s.Text), Language);
 }
 

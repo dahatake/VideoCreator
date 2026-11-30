@@ -686,6 +686,7 @@ public sealed class PipelineRunner(PipelineServices s)
         if (s.Asr?.Name == AzureFastTranscriber.MaiName && tr.Provider == AzureFastTranscriber.StandardName)
             warnings.Add("Speech の接続先が MAI-Transcribe-2 に対応していない（リージョン外か、録音が 2 時間・250 MB 以上）ため、標準モデルで書き起こしました");
         // series cuts are placed between sentences: restore sentence ends the recogniser ran together (「…と思います　あともう一個…」)
+        tr = await ResolveTermsAsync(main, tr, warnings, (st, pct, msg) => Stage(st, pct, msg), ct);
         if (job.Options.IsSeries) tr = SplitCues.Resegment(tr);
         Mark("transcribe");
 
@@ -940,7 +941,7 @@ public sealed class PipelineRunner(PipelineServices s)
         IReadOnlyDictionary<string, List<FaceSample>> faces, BgmTrack? bgm, IReadOnlyList<Interval>? overrideSegments, CancellationToken ct, IReadOnlyList<Interval>? bursts = null, SeriesPart? part = null, ScreenContext? screen = null,
         IReadOnlyList<BgmTrack>? bgmPool = null)
         => await PlanBuilder.BuildAsync(new PlanRequest(c, tr, sig, p, assets, main, projectId, job, faces, bgm, s.Llm, overrideSegments, bursts, part, BrandKitFor(projectId), screen, bgmPool,
-            KeepWholeTerms(projectId)), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
+            KeepWholeTerms(projectId).Concat(tr.Terms?.Select(t => t.Text) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList()), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
 
     /// <summary>The picture each meeting recording was planned on: its crop ("meeting-x_y_w_h"), or "" for the frame as registered.</summary>
     static Dictionary<string, string> SourceViews(IEnumerable<SourceAsset> assets) =>
@@ -1111,6 +1112,34 @@ public sealed class PipelineRunner(PipelineServices s)
         var mask = plan.Provenance.JobId is { } jobId ? s.Store.Get<Job>(Kinds.Job, jobId)?.Options.MaskWords : null;
         var approval = plan.Provenance.CandidateId is { } cid ? s.Store.Get<Candidate>(Kinds.Candidate, cid)?.Approval : null;
         return new QaContext(plan, s.Presets[plan.Preset.Id], tr, rights, DictionaryFor(plan.ProjectId), assets, mask, approval);
+    }
+
+    /// <summary>
+    /// The recogniser writes English names by sound (「おーぱす」). When the AI connection can search the web, the names the talk is about are looked up and the
+    /// words rewritten with the confirmed spelling (「Opus」); the result is saved with the transcript so a run searches once, and every fix is reported with its source.
+    /// A failed search changes nothing and is retried by the next run. Not done in local-only mode (no AI connection).
+    /// </summary>
+    async Task<Transcript> ResolveTermsAsync(SourceAsset a, Transcript tr, List<string> warnings, Action<JobStatus, double, string> stage, CancellationToken ct)
+    {
+        if (tr.Terms != null || tr.Words.Count == 0 || s.Llm == null) return tr;
+        if (s.Llm is not IWebSearch search)
+        {
+            warnings.Add("固有名詞の確認: 設定中の AI 接続は Web 検索に対応していないため、書き起こしのままにします");
+            return tr;
+        }
+        stage(JobStatus.Transcribing, 0.3, $"字幕の固有名詞を Web 検索で確認しています（{search.Name}）");
+        var project = s.Store.Get<Project>(Kinds.Project, a.ProjectId);
+        var known = (project?.ProperNouns ?? []).SelectMany(n => new[] { n.DisplayText }.Concat(n.Variants)).Concat(s.Dictionary);
+        var (fixes, notes) = await TermSearch.FetchAsync(search, tr, known, ct);
+        warnings.AddRange(notes);
+        if (fixes == null) return tr;
+        var (fixed1, counts) = TermSearch.Apply(tr, fixes);
+        var result = fixed1 with { Terms = fixes.Where(counts.ContainsKey).ToList() };
+        await WriteCacheAsync(TranscriptFile(a, DictionaryFor(a.ProjectId)), Json.Serialize(result), ct);
+        foreach (var (fix, n) in counts)
+            warnings.Add($"固有名詞の補正: 「{fix.Heard}」→「{fix.Text}」（{n} 箇所。出典: {fix.SourceTitle} {fix.SourceUrl}）");
+        s.Log($"[{a.ProjectId}] terms via {search.Name}: {counts.Count} fixed, {fixes.Count - counts.Count} not found in the words");
+        return result;
     }
 
     public Transcript LoadTranscript(SourceAsset a, string? language = null)

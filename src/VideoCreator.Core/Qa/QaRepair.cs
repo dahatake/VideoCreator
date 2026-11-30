@@ -10,9 +10,10 @@ public sealed record QaRepairChange(string CheckId, string Target, string Kind, 
 public sealed record QaRepairSkip(string CheckId, string Target, string Reason, double? Start = null);
 public sealed record QaRepairResult(EditPlan Plan, List<QaRepairChange> Changes, List<QaRepairSkip> Skipped, List<QaResult> Before, List<QaResult> After, string? Llm);
 
-/// <summary>「Copilotで自動修復」: deterministic rule fixes first, then batched LLM requests for non-caption text.
+/// <summary>「Copilotで自動修復」: deterministic rule fixes first, then batched LLM requests for text.
 /// Every proposal is applied to a copy of the plan and kept only when QaEngine.PlanChecks shows its finding gone with no other check getting worse
-/// (the one allowed exception: AI-written telop/card text is left unapproved, so it may add itself to H-08).</summary>
+/// (the one allowed exception: AI-written telop/card/caption text is left unapproved, so it may add itself to H-08).
+/// The recogniser is not perfect, so an LLM may also correct or tighten a caption's wording, but only without new numbers/names or a dropped negation.</summary>
 public static class QaRepair
 {
     sealed record Proposal(string CheckId, QaItem Item, string Method, EditPlan Plan, string? Before, string? After, bool NeedsApproval);
@@ -25,7 +26,8 @@ public static class QaRepair
 - 発話（文字起こし）に出てこない数字・固有名詞・事実を足さない。数字と単位と対象の組み合わせは発話どおりにする
 - 発話の否定（〜ない、〜ません など）を落とさない
 - H-11 の修正では、根拠発話にある連続した語句をそのまま使い、言い換えない。根拠に結び付けられない場合は元の文字を返す
-- 字幕は修正対象外。演出テロップ・カードだけを、読みやすさと見た目を優先して修正する
+- 種類が caption（字幕）のときは、話し言葉のまま、音声認識の誤認識の訂正と、言いよどみ・繰り返し・フィラーの整理による短縮だけをする。意味を変えず、発話にない語を足さない
+- 種類が caption 以外の演出テロップ・カードは、読みやすさと見た目を優先して修正する
 - 字数の上限を守る
 - 直せない場合は元の文字をそのまま返す
 - 入力の id ごとに 1 件ずつ返す
@@ -52,8 +54,9 @@ public static class QaRepair
 
         string? Try(Proposal pr)
         {
-            if (pr.CheckId != "H-10" && !CaptionsPreserved(plan, pr.Plan))
-                return "字幕の語句や発話との対応が変わるため採用しませんでした（字幕は話した言葉どおりに保持します）";
+            // rule proposals keep every caption word (a rule that moves one is a bug); an AI proposal may correct the wording and is re-checked below
+            if (pr.CheckId != "H-10" && pr.Method == "rule" && !CaptionsPreserved(plan, pr.Plan))
+                return "字幕の語句や発話との対応が意図せず変わるため採用しませんでした";
             var after = QaEngine.PlanChecks(qctx with { Plan = pr.Plan });
             var why = Regression(current, plan, after, pr.Plan, pr);
             if (why != null) return why;
@@ -95,22 +98,21 @@ public static class QaRepair
             if (!AiChecks.Contains(check)) skipped.Add(new(check, item.Target, why, item.Start));
         }
 
-        // 2) LLM text repair is for presentation telops/cards, never spoken captions.
+        // 2) LLM text repair: presentation telops/cards, and captions the rules could not fix (ASR is not perfect; the answer is checked in TextProposal).
         var remaining = targets.Where(x => !done.Contains((x.CheckId, x.Item.Target))).ToList();
-        foreach (var (check, item) in remaining.Where(x => x.CheckId is "S-01" or "S-02" or "S-08"
-            && plan.Telops.Any(t => t.Id == x.Item.Target && t.Type == TelopType.Caption)))
-        {
-            skipped.RemoveAll(s => s.CheckId == check && s.Target == item.Target);
-            var rule = ruleWhy.TryGetValue((check, item.Target), out var rw) ? $"。{rw}" : "";
-            skipped.Add(new(check, item.Target, $"字幕は話した言葉どおりに保持するため、言い換え・省略・削除はしません。表示時間・区切り・結合の調整では解消できないため、警告を残します{rule}", item.Start));
-        }
-        var aiTargets = remaining.Where(x => AiChecks.Contains(x.CheckId) && x.Item.Kind is "telop" or "insert"
-            && !plan.Telops.Any(t => t.Id == x.Item.Target && t.Type == TelopType.Caption)).ToList();
+        bool IsCaption(string id) => plan.Telops.Any(t => t.Id == id && t.Type == TelopType.Caption);
+        var aiTargets = remaining.Where(x => x.Item.Kind is "telop" or "insert"
+            && (IsCaption(x.Item.Target) ? WordChecks.Contains(x.CheckId) : AiChecks.Contains(x.CheckId))).ToList();
+        // the reason shown for a caption is the rule's, plus what the LLM did (or why it was not asked)
+        foreach (var x in aiTargets.Where(x => IsCaption(x.Item.Target))) skipped.RemoveAll(s => s.CheckId == x.CheckId && s.Target == x.Item.Target);
         string? llmName = null;
         if (aiTargets.Count > 0)
         {
             if (llm == null)
-                foreach (var (c, i) in aiTargets) skipped.Add(new(c, i.Target, "LLM が設定されていないため自動修復できません（設定で Microsoft Foundry / GitHub Copilot を選んでください）", i.Start));
+                foreach (var (c, i) in aiTargets)
+                    skipped.Add(new(c, i.Target, IsCaption(i.Target) && ruleWhy.TryGetValue((c, i.Target), out var rw0)
+                        ? $"{rw0}。LLM が設定されていないため、AI による字幕の修正もできません（設定で Microsoft Foundry / GitHub Copilot を選んでください）"
+                        : "LLM が設定されていないため自動修復できません（設定で Microsoft Foundry / GitHub Copilot を選んでください）", i.Start));
             else
             {
                 llmName = $"{llm.Name} ({llm.Model})";
@@ -176,7 +178,7 @@ public static class QaRepair
         List<QaResult>? current = null;
         bool Accepted(Proposal? pr)
         {
-            if (pr == null || pr.CheckId != "H-10" && !CaptionsPreserved(plan, pr.Plan)) return false;
+            if (pr == null || pr.CheckId != "H-10" && pr.Method == "rule" && !CaptionsPreserved(plan, pr.Plan)) return false;
             current ??= QaEngine.PlanChecks(qctx);
             return Regression(current, plan, QaEngine.PlanChecks(qctx with { Plan = pr.Plan }), pr.Plan, pr) == null;
         }
@@ -190,7 +192,7 @@ public static class QaRepair
                 case "H-07" or "S-09": return text && llm ? "ai" : null;
                 case "S-01" or "S-02" or "S-08" when caption.Contains(i.Target):
                     prep ??= new Prep(plan, ctx); flags ??= Flags(plan, prep);
-                    return RuleProposals(check, plan, ctx, i, prep, flags).Any() ? "rule" : null;
+                    return RuleProposals(check, plan, ctx, i, prep, flags).Any() ? "rule" : llm ? "ai" : null;
                 case "S-02": return text && llm ? "ai" : null;
                 default: return null;
             }
@@ -660,7 +662,10 @@ public static class QaRepair
             switch (t.Type)
             {
                 case TelopType.Caption:
-                    return null;
+                    int lineChars = AssWriter.CaptionLineChars(p, plan.Canvas.Width);
+                    int fit = (int)Math.Floor(p.Telop.Caption.MaxCps * Math.Max(0.5, t.End - t.Start));
+                    int cap = Math.Min(PlanEditor.MaxTelopLength, Math.Max(2, Math.Max(fit, lineChars)));
+                    return ("caption", t.Text, $"字幕（話し言葉）。音声認識の誤認識の訂正、言いよどみ・繰り返し・フィラーの整理による短縮ができる。意味・数字・固有名詞・否定は変えず、発話にない語を足さない。表示 {t.End - t.Start:F1} 秒・毎秒 {p.Telop.Caption.MaxCps} 字以内（目安 {fit} 字）、1 行 {lineChars} 字以内、{cap} 文字以内", context);
                 case TelopType.Tsukkomi:
                     return ("tsukkomi", t.Text, "視聴者のツッコミ。14 文字以内。発話をそのまま引用しない。発話にない数字・名前を使わない", context);
                 case TelopType.Emphasis or TelopType.Hook or TelopType.Headline or TelopType.Counter:
@@ -700,7 +705,18 @@ public static class QaRepair
         if (plan.Telops.FirstOrDefault(t => t.Id == item.Target) is { } t)
         {
             var s = CaptionText.Normalize(text, plan.Language);
-            if (t.Type == TelopType.Caption) return (null, "字幕は話した言葉どおりに保持するため、AI で文言を変更しません");
+            if (t.Type == TelopType.Caption)
+            {
+                if (s.Length == 0 || s == t.Text) return (null, "LLM が直せないと判断しました");
+                if (s.Length > PlanEditor.MaxTelopLength) return (null, $"修正案が {PlanEditor.MaxTelopLength} 文字を超えました");
+                var own = VideoLanguages.JoinWords(ctx.Transcript.Words.Where(w => t.SourceWordIds.Contains(w.Id)).Select(w => w.Text), plan.Language);
+                var near = Spoken(plan, ctx, t.Start - 1.5, t.End + 1.5);
+                // a corrected wording may use a registered name; anything else new (a number, a name) is not what was said
+                if (JapaneseText.UngroundedClaims(s, near + own, ctx.Dictionary.Concat(plan.ProperNouns ?? [])) is { Count: > 0 } bad)
+                    return (null, $"修正案に発話にない数字・固有名詞（{string.Join("・", bad.Take(3))}）があります");
+                if (TelopGrounding.HasNegation(own) && !TelopGrounding.HasNegation(s)) return (null, "修正案で否定が抜けています");
+                return (new(check, item, "ai", SetTelop(plan, t.Id, x => x with { Text = s, Approved = false }), t.Text, s, true), null);
+            }
             if (s.Length == 0 || s == t.Text) return (null, "LLM が直せないと判断しました");
             if (s.Length > PlanEditor.MaxTelopLength) return (null, $"修正案が {PlanEditor.MaxTelopLength} 文字を超えました");
             switch (t.Type)

@@ -120,28 +120,53 @@ public sealed class QaRepairTests
 
     [Theory]
     [InlineData("あのちょっと今日は方法を話します", "今日は方法を話します")]
-    [InlineData("ちょうどいい落としどころかなと", "ちょうどいい落としどころかな")]
-    [InlineData("いいですかねこれはどうでしょうか", "ですかねこれはどうでしょうか")]
-    [InlineData("今日はみんなでパワーアップの方法を話します", "方法を紹介します")]
-    [InlineData("今日はみんなでパワーアップの方法を話します", "今日はみんなで方法を話")]
-    public async Task Caption_words_are_never_shortened_even_when_ai_could_clear_the_warning(string text, string answer)
+    [InlineData("いいですかねこれはどうでしょうか", "これはどうでしょうか")]
+    [InlineData("今日はみんなでパワーアップの方法を話します", "みんなで方法を話します")]
+    public async Task Caption_wording_can_be_tightened_by_ai_but_needs_approval(string text, string answer)
     {
         var tr = Words(1, text);
         var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 3, text, "w0")), tr);
         Assert.Equal(QaStatus.Warn, Check(ctx, "S-02").Status);
-        Assert.Equal("rule", Check(ctx, "S-01").Advice!.Repair);
-        Assert.Equal("rule", Check(ctx, "S-02").Advice!.Repair);
+        Assert.Equal("ai", Check(ctx, "S-01").Advice!.Repair);
+        Assert.Equal("ai", Check(ctx, "S-02").Advice!.Repair);
+        Assert.Equal("ai", QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), llm: true).Single(q => q.CheckId == "S-02").Items!.Single().Repair);
         var llm = new RepairLlm(_ => answer);
-        foreach (var filter in new IReadOnlyCollection<string>?[] { ["S-01"], ["S-02"], null })
-        {
-            var r = await QaRepair.RunAsync(ctx, filter, llm, Ct);
-            Assert.Empty(r.Changes);
-            Assert.Equal(EditPlanFingerprint.Of(ctx.Plan), EditPlanFingerprint.Of(r.Plan));
-            Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains("話した言葉どおり") && s.Reason.Contains("警告を残します"));
-            Assert.Equal(QaStatus.Warn, r.After.Single(q => q.CheckId == "S-02").Status);
-            Assert.Null(r.Llm);
-        }
-        Assert.Empty(llm.Prompts);
+        var r = await QaRepair.RunAsync(ctx, ["S-02"], llm, Ct);
+        var c = Assert.Single(r.Changes);
+        Assert.Equal(("S-02", "ai", answer, true), (c.CheckId, c.Method, c.After, c.NeedsApproval));
+        var t = r.Plan.Telops.Single();
+        Assert.Equal((answer, false), (t.Text, t.Approved));
+        Assert.Equal(["w0"], t.SourceWordIds);
+        Assert.Equal(QaStatus.Pass, r.After.Single(q => q.CheckId == "S-02").Status);
+        Assert.Contains("種類: caption", Assert.Single(llm.Prompts));
+        Assert.NotNull(r.Llm);
+    }
+
+    [Theory]
+    [InlineData("今日はみんなでパワーアップの方法を話します", "100人でパワーアップの方法", "発話にない")]   // a number nobody said
+    [InlineData("今日はみんなでパワーアップの方法を話します", "みんなでGPTの方法", "発話にない")]       // a name nobody said
+    [InlineData("今日はこの方法は使いませんよ絶対に使えません", "この方法は使います", "否定")]            // the negation is gone
+    public async Task Caption_rewrite_that_adds_a_fact_or_drops_a_negation_is_rejected(string text, string answer, string reason)
+    {
+        var tr = Words(1, text);
+        var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 3, text, "w0")), tr);
+        var r = await QaRepair.RunAsync(ctx, ["S-02"], new RepairLlm(_ => answer), Ct);
+        Assert.Empty(r.Changes);
+        Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains(reason));
+        Assert.Equal(EditPlanFingerprint.Of(ctx.Plan), EditPlanFingerprint.Of(r.Plan));
+    }
+
+    [Fact] // without an LLM a caption the rules cannot fix keeps its warning, with the rule's reason and the missing LLM named
+    public async Task Caption_the_rules_cannot_fix_stays_a_warning_without_llm()
+    {
+        var tr = Words(1, Long);
+        var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 3, Long, "w0")), tr);
+        Assert.Null(QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), llm: false).Single(q => q.CheckId == "S-02").Items!.Single().Repair);
+        var r = await QaRepair.RunAsync(ctx, null, null, Ct);
+        Assert.Empty(r.Changes);
+        var skip = Assert.Single(r.Skipped, s => s.Target == "c1" && s.CheckId == "S-02");
+        Assert.Contains("LLM が設定されていない", skip.Reason);
+        Assert.DoesNotContain("話した言葉どおり", skip.Reason);
     }
 
     [Fact] // S-01 is first fixed by timing: the caption stays on into the free time after it (≤0.5 s past its last word), words untouched
@@ -175,7 +200,7 @@ public sealed class QaRepairTests
     }
 
     [Fact]
-    public async Task Presentation_telop_can_be_shortened_by_ai_while_captions_stay_verbatim()
+    public async Task Presentation_telop_and_caption_can_both_be_shortened_by_ai()
     {
         var tr = TranscriptOf((Condensable, 1), (Long, 1));
         var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 3, Condensable, "w0"),
@@ -183,27 +208,26 @@ public sealed class QaRepairTests
         Assert.Equal("ai", Check(ctx, "S-02").Advice!.Repair);
         var llm = new RepairLlm(_ => "方法を話します");
         var r = await QaRepair.RunAsync(ctx, ["S-02"], llm, Ct);
-        var c = Assert.Single(r.Changes);
-        Assert.Equal(("e1", "ai", "方法を話します", true), (c.Target, c.Method, c.After, c.NeedsApproval));
-        Assert.False(r.Plan.Telops.Single(t => t.Id == "e1").Approved);
-        Assert.Equal(Condensable, r.Plan.Telops.Single(t => t.Id == "c1").Text);
-        AssertCaptionWordsPreserved(ctx.Plan, r.Plan);
-        Assert.Contains(r.After.Single(q => q.CheckId == "S-02").Items!, i => i.Target == "c1");
-        Assert.DoesNotContain("id: c1", Assert.Single(llm.Prompts));
+        Assert.Equal(["c1", "e1"], r.Changes.Select(c => c.Target).Order());
+        Assert.All(r.Changes, c => Assert.Equal(("ai", "方法を話します", true), (c.Method, c.After, c.NeedsApproval)));
+        Assert.All(r.Plan.Telops, t => Assert.False(t.Approved));
+        Assert.Equal(["w0"], r.Plan.Telops.Single(t => t.Id == "c1").SourceWordIds);
+        Assert.Empty(r.After.Single(q => q.CheckId == "S-02").Items ?? []);
+        Assert.Contains("id: c1", Assert.Single(llm.Prompts));
     }
 
     [Fact]
-    public async Task Short_content_caption_is_not_sent_to_the_llm()
+    public async Task Short_caption_the_rules_cannot_fix_goes_to_the_llm_and_keeps_its_warning_when_it_declines()
     {
         var tr = Words(1, "撮", "り", "ま", "し", "た");
         // neighbours by another speaker: no merge / move across a speaker change
         var ctx = Ctx(Plan(T("c0", TelopType.Caption, 0.5, 0.9, "はい", "w0") with { Speaker = 2 }, T("c1", TelopType.Caption, 1, 1.4, "撮りました", Ids(5)), T("c2", TelopType.Caption, 1.5, 3, "それでは") with { Speaker = 2 }), tr);
         Assert.Contains("c1", Check(ctx, "S-01").Items!.Select(i => i.Target));
-        var llm = new RepairLlm(_ => "撮りま");
+        var llm = new RepairLlm(_ => "");
         var r = await QaRepair.RunAsync(ctx, ["S-01"], llm, Ct);
         Assert.DoesNotContain(r.Changes, c => c.Target == "c1");
-        Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains("話した言葉どおり") && s.Reason.Contains("結合"));
-        Assert.DoesNotContain("id: c1", string.Concat(llm.Prompts));
+        Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains("直せない") && s.Reason.Contains("結合"));
+        Assert.Contains("id: c1", string.Concat(llm.Prompts));
     }
 
     [Theory]
@@ -222,7 +246,7 @@ public sealed class QaRepairTests
         Assert.All(r.Plan.Telops, t => Assert.True(t.Enabled));
         Assert.Equal([first, second, "始めましょう"], r.Plan.Telops.Select(t => t.Text));
         Assert.Equal(["w0", "w1", "w2"], r.Plan.Telops.SelectMany(t => t.SourceWordIds));
-        Assert.Empty(llm.Prompts);
+        Assert.DoesNotContain(r.Changes, c => c.Method == "ai");   // the LLM declined: nothing is deleted on its own
     }
 
     [Fact] // regression: a boundary between captions spanning under 0.4s made Math.Clamp throw (E-INTERNAL)
@@ -295,13 +319,28 @@ public sealed class QaRepairTests
         Assert.Equal(["c2 先頭が「が」"], Flagged(Tr("はい", "が", "実はね"), T("c1", TelopType.Caption, 1, 1.4, "はい", "w0"), T("c2", TelopType.Caption, 1.4, 2.2, "が実はね", "w1", "w2")));
     }
 
+    [Fact] // 「はい」(は｜い) is an 相づち, 「なりたて」(な｜り｜たて) a verb, and a caption after a pause opens a new utterance: none is a particle left over from the caption before
+    public void Leading_particle_check_accepts_whole_words_and_new_utterances()
+    {
+        static List<string> Flagged(Transcript tr, params Telop[] ts) => Check(Ctx(Plan(ts), tr), "S-08").Items?.Select(i => $"{i.Target} {i.Detail}").ToList() ?? [];
+        Assert.Equal([], Flagged(Timed((1, 1.4, "それで"), (1.4, 1.6, "は"), (1.6, 1.8, "い")),
+            T("c1", TelopType.Caption, 1, 1.4, "それで", "w0"), T("c2", TelopType.Caption, 1.4, 2.2, "はい", "w1", "w2")));
+        Assert.Equal([], Flagged(Timed((1, 1.6, "エンジニア"), (1.6, 1.8, "な"), (1.8, 2, "り"), (2, 2.4, "たて")),
+            T("c1", TelopType.Caption, 1, 1.6, "エンジニア", "w0"), T("c2", TelopType.Caption, 1.6, 2.6, "なりたて", "w1", "w2", "w3")));
+        Assert.Equal([], Flagged(Timed((1, 1.4, "今日"), (2.2, 2.6, "は"), (2.6, 3, "晴れ")),
+            T("c1", TelopType.Caption, 1, 2.2, "今日", "w0"), T("c2", TelopType.Caption, 2.2, 3.2, "は晴れ", "w1", "w2")));
+        Assert.Equal(["c2 先頭が「は」"], Flagged(Timed((1, 1.4, "今日"), (1.5, 1.9, "は"), (1.9, 2.3, "晴れ")),
+            T("c1", TelopType.Caption, 1, 1.5, "今日", "w0"), T("c2", TelopType.Caption, 1.5, 2.5, "は晴れ", "w1", "w2")));
+    }
+
     [Fact] // S-08 rule: the particle at the head of a caption moves (text, words, time) to the end of the previous caption
     public async Task Kinsoku_rule_moves_leading_particle_to_previous_caption()
     {
-        var tr = TranscriptOf(("今日", 1), ("は", 1), ("晴れ", 1));
+        var tr = Timed((1, 4, "今日"), (4, 4.5, "は"), (4.5, 5, "晴れ"));
         var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 4, "今日", "w0"), T("c2", TelopType.Caption, 4, 9, "は晴れ", "w1", "w2")), tr);
         Assert.Equal(QaStatus.Warn, Check(ctx, "S-08").Status);
-        Assert.Equal("rule", Check(ctx, "S-08").Advice!.Repair);
+        Assert.Equal("ai", Check(ctx, "S-08").Advice!.Repair);
+        Assert.Equal("rule", Assert.Single(QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), llm: false).Single(q => q.CheckId == "S-08").Items!).Repair);
         var r = await QaRepair.RunAsync(ctx, ["S-08"], null, Ct);   // no LLM needed
         var c = Assert.Single(r.Changes);
         Assert.Equal(("S-08", "rule"), (c.CheckId, c.Method));
@@ -363,7 +402,7 @@ public sealed class QaRepairTests
         var ctx = Ctx(Plan(T("c0", TelopType.Caption, 0.4, 1, "はい", "w0") with { Speaker = 2 },
             T("c1", TelopType.Caption, 1, 1.6, "こんにちはみなさん", "w1"),
             T("c2", TelopType.Caption, 1.6, 2.4, "どうも", "w2") with { Speaker = 2 }), tr);
-        var shown = QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), llm: true).Single(q => q.CheckId == "S-01");
+        var shown = QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), llm: false).Single(q => q.CheckId == "S-01");
         var item = Assert.Single(shown.Items!, i => i.Target == "c1");
         Assert.Null(item.Repair);
         Assert.Contains("話す速さ", item.Note);
@@ -487,7 +526,7 @@ public sealed class QaRepairTests
         var r = await QaRepair.RunAsync(ctx, null, null, Ct);
         Assert.DoesNotContain(r.Changes, c => c.Method == "ai");   // timing rules still apply
         Assert.Contains(r.Skipped, s => s.Target == "e1" && s.Reason.Contains("LLM が設定されていない"));
-        Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains("話した言葉どおり"));
+        Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains("LLM が設定されていない"));
 
         var llm = new RepairLlm(id => id == "c1" ? "方法を話します" : "A社100万円");
         var only = await QaRepair.RunAsync(ctx, ["H-11"], llm, Ct);

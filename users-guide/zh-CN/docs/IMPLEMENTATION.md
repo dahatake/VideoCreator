@@ -747,22 +747,28 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
   - UI只≥1可修项有“修此项，N件目标”，可修先、不可折叠含原因N；零显不能自动无按钮。顶部显项目数件数，零禁。
   - 真实12条各520～570字幕P3/P4无LLM，事前实际一致S02 66/66、S08 3/3、H11 9/9、S01 346/359=96%；前修占空隙会使后不修。未预判但修一件。GET最大0.52秒。旧S02两计划46/23均0，新66/76。
 - POST /api/editplans/{id}/qa/repair可check_ids筛，面板修此项。[QaRepair.cs](../../../src/VideoCreator.Core/Qa/QaRepair.cs)顺：
-  1. 规则候选由轻至重，重QA取首过：H10屏蔽；H11重关联，即句含别人词亦以区间最短连续词按人专名数字、近显示时优先；S01延至下字幕前两帧、末词后0.5秒、首词前0.25，前条余韵可在仍可读内让；S08首助移前；S01/02/08邻并、边词移、词界分二，优先间文节再均长，后半新ID从其首词发时；合移分后亦延。不跨说话人剪或>0.6间，原间标点以全角空格分。**词本身不改**。
-  2. 配置LLM Foundry/Copilot修装饰卡H07/11/S09及长强调S02，不含字幕。先硬再时间，每次200、每批25、并四，某请求失败其他仍用，余再按续；送文字前后转写，按钮下显目标。
+  1. 规则候选由轻至重，重QA取首过：H10屏蔽；H11重关联，即句含别人词亦以区间最短连续词按人专名数字、近显示时优先；S01延至下字幕前两帧、末词后0.5秒、首词前0.25，前条余韵可在仍可读内让；S08首助移前；S01/02/08邻并、边词移、词界分二，优先间文节再均长，后半新ID从其首词发时；合移分后亦延。  不跨说话人剪或>0.6间，原间标点以全角空格分。**规则下字幕的词与顺序不变**（AI 校对见下一步）。
+    2. 配置LLM Foundry/Copilot修规则未能修的字幕（S01/02/08）、装饰卡H07/11/S09及长强调S02。字幕可纠正识别错误并整理迟疑、重复后缩短。先硬再时间，每次200、每批25、并四，某请求失败其他仍用，余再按续；送文字前后转写，按钮下显目标。
   3. 全重QaEngine.PlanChecks，仅目标消失、其他不恶化、无新问题留；唯一例外AI改文目标H08未批准。字幕S01/02/08按SourceWordIds不按ID，分合后目标词脱离且无新增问题词才留。全重前先以LocalOk同标准查变更及前后条。不留附因，UI常显各因数量。
 - 字幕和演出政策：
-  - 字幕逐字，删除生成AI缩短，不改写摘要省词删条，含迟疑尾语附和重复，除显式屏蔽及标点空格显示整形。
-  - 采修机械验全显示词顺和SourceWordIds序前后同；时间分合不能解留S01/02/08因；S01与仅字幕S02建议rule。
+  - 字幕以转写为基础，但语音识别并不完美，可修改措辞（手动修改、专有名词修正、自动修复中的AI校对）：仅限纠正识别错误及整理迟疑、重复后缩短。
+  - AI改过的字幕（`TextProposal`）若含未说出的数字、专有名词（`JapaneseText.UngroundedClaims`，已登记专有名词除外）或丢失原话否定则不采纳，采纳的为未批准（`Approved=false`）。规则修复仍机械验全显示词顺和SourceWordIds序前后同；规则和AI都不能解的S01/02/08留警告及因，无LLM时在规则原因后加“未设置LLM，AI也无法修改字幕”。S01/02/08建议为`ai`（逐项标记：规则能修为`rule`，已设LLM且规则不能修为`ai`）。
   - 强调同字幕重时省强调不省字幕，字幕和SRT全文保、免双显。
   - 装饰卡优先外观可读；强调标题按依据验证后未批，吐槽卡经TsukkomiService.ValidateText旧标准后未批。
-- **S-08 的误检修正**：开头助词检查以实际显示在画面上的字幕为准。若先前去除迟疑或手动修正已让原首词不再显示，例如“でも｜Copilotはね”中的“でも”，则不再指摘。转写中紧接句号的句首接续词，例如“。で、えっと”中的“で”，由 `JapaneseText.CanStartSentence` 允许。前一字幕属于另一说话人时，也不将其作为违规指出。
+- 专有名词网络搜索修正（FR-ASR-07）：转写后立即通过 AI 连接的网络搜索（`IWebSearch`：Foundry `web_search` 或 Copilot CLI）确认字幕中名称的官方拼写（`TermSearch.cs`、`PipelineRunner.ResolveTermsAsync`）。
+  - 请求：传入转写（至多6000字）和已登记专有名词，按话题找出用假名写成的英文名称（おーぱす→Opus、エムエーアイ→MAI）并搜索确认；搜索词只含名称与话题。
+  - 采纳条件：来源URL为搜索工具返回的页面（用`NewsTickerService.NormalizeUrl`比对）、听错的写法（≥3字）确实在转写中、拼写≤30字、不是已登记词。最多20条。
+  - 应用（`TermSearch.Apply`）：由长到短跨词替换。拼写放入该写法起始的词，被跨越的词保留ID与时间，文字为剩余部分（可为空），因此字幕、依据ID、剪辑点仍有效。
+  - 保存：以`Terms`写入转写缓存（空表示已搜索但无需修正），同一转写不再搜索。搜索失败则不改动，下次运行重试。修正连同来源显示在`warnings`。无AI连接（仅本地）时不运行。修正后的拼写也加入不可从中间切断的词（`PlanRequest.ProperNouns`）。
+- **S-08 的误检修正**：开头助词检查以实际显示在画面上的字幕为准。若先前去除迟疑或手动修正已让原首词不再显示，例如“でも｜Copilotはね”中的“でも”，则不再指摘。转写中紧接句号的句首接续词，例如“。で、えっと”中的“で”，由 `JapaneseText.CanStartSentence` 允许。前一字幕属于另一说话人时，也不将其作为违规指出。识别器把一个词拆开的开头（は｜い→はい、な｜り｜たて→なりたて，`JapaneseText.StartsWord` 词首列表）以及与前一词间隔 0.6 秒以上后开始的字幕（`CaptionChecks.NewUtteranceGap`）同样不指摘。
 - 修前计划存qarepair，POST /api/editplans/{id}/qa/repair/{repairId}/undo精确回含hash，所以旧批准导出有效性亦回。修后又编409 E-PLAN-STALE，第二撤404；删模式项目一起删。
 - 结果在点击项卡内，若全部问题消失则面板顶，并滚入；常显已修未修及最多四种最多原因，全部折叠未修项。
 - 验证：
-  - [QaRepairTests.cs](../../../tests/VideoCreator.Tests/QaRepairTests.cs)：成品时、延合移二分、全文词ID保、迟疑尾语短重复不删、字幕不发AI、仅装饰AI短未批、S08误、不跨人剪、拒恶化、限额分批、无LLM、事前none快语因及事前实际同、无LLM H11 rule。
+  - [QaRepairTests.cs](../../../tests/VideoCreator.Tests/QaRepairTests.cs)：成品时、延合移二分、全文词ID保、迟疑尾语短重复在AI拒绝时不删、AI字幕校对及批准、未说出数字/名称或丢失否定的拒绝、仅装饰AI短未批、S08误检（はい、なりたて、停顿后发言）、不跨人剪、拒恶化、限额分批、无LLM、事前none快语因及事前实际同、无LLM H11 rule。
+  - [TermSearchTests.cs](../../../tests/VideoCreator.Tests/TermSearchTests.cs)：跨词名称替换（おーぱす→Opus、エムエーアイ→MAI）保ID与时间；词内、重复替换；拒绝搜索未返回的来源、转写中没有的写法、已登记词、无法读取的回答。
   - [V12Tests.cs](../../../tests/VideoCreator.Tests/V12Tests.cs)有无LLM都逐字依据全文、未解S01留。
   - AT16 [AcceptanceQaRepairTests.cs](../../../tests/VideoCreator.Tests/AcceptanceQaRepairTests.cs) Repair_promise_matches_result_and_can_be_undone通过GET→repair→undo真实UI所用API：S02 rule1/S01 none0且15.0字秒因同实际；S01无改hash无撤对象；S02二分字词ID同；撤hash回。
-  - AT17 Caption_words_are_never_shortened_even_when_ai_could_clear_the_warning、Short_repetitions_and_fillers_are_not_deleted、Presentation_telop_can_be_shortened_by_ai_while_captions_stay_verbatim：mock建议缩删仍字幕零改不送，装饰仅未批短。
+  - AT17 Caption_wording_can_be_tightened_by_ai_but_needs_approval、Caption_rewrite_that_adds_a_fact_or_drops_a_negation_is_rejected、Short_repetitions_and_fillers_are_not_deleted、Presentation_telop_and_caption_can_both_be_shortened_by_ai：规则能修的字幕一字不变不发LLM；规则不能修的字幕若含未说出数字/名称或丢失否定则拒绝；采纳的字幕和装饰文字未批准。
   - 当前政策相关80测试全过，涵QA修生成布局PRD边界旧文字，JS语法及差分空白亦过。
   - 以前真实数据浏览器结果属允许删字幕旧政策，AI删除数量不计当前修复实绩。
 - 限制：语快仅时间分隔无法合标准留警告；此改不自动恢复旧字幕。旧修删若undo有效可还原，生成已短需从转写重建。

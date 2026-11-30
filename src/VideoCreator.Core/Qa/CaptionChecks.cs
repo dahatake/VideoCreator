@@ -39,6 +39,9 @@ public sealed class CaptionChecks
     public string? Kinsoku(Telop t, IEnumerable<Telop> caps) =>
         JapaneseText.KinsokuViolations(AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language, keep)).FirstOrDefault() ?? (tr.Language == "ja-JP" ? DetachedHead(t, caps) : null);
 
+    /// <summary>A silence at least this long (seconds) before a caption's first word starts a new utterance (the same 0.6 s the resegmenter never spans).</summary>
+    public const double NewUtteranceGap = 0.6;
+
     string? DetachedHead(Telop t, IEnumerable<Telop> caps)
     {
         if (t.SourceWordIds.Count == 0 || t.Start <= 0.01 || !wordIndex.TryGetValue(t.SourceWordIds[0], out var i0)) return null;
@@ -46,6 +49,10 @@ public sealed class CaptionChecks
         if (JapaneseText.IsPunct(w0) || JapaneseText.CanStartLine(w0)) return null;
         // judged on what is shown: a head the filler cleaning / a hand edit removed is not on screen
         if (Bare(w0) is not { Length: > 0 } b0 || !Bare(t.Text).StartsWith(b0, StringComparison.Ordinal)) return null;
+        // 「はい」「なりたて」: the recogniser split a whole word, the head is not a particle
+        if (JapaneseText.StartsWord(Bare(t.Text))) return null;
+        // after a pause the caption opens a new utterance; a particle left over from the previous caption is spoken without a break
+        if (i0 > 0 && tr.Words[i0].T0 - tr.Words[i0 - 1].T1 >= NewUtteranceGap) return null;
         // 「。で、えっと」: a conjunction opening a new sentence, not a particle left over from the previous caption
         if (JapaneseText.CanStartSentence(w0) && i0 > 0 && JapaneseText.EndsSentence(tr.Words[i0 - 1].Text)) return null;
         return caps.Any(o => o.End >= t.Start - 0.05 && o.Start < t.Start && o.Speaker == t.Speaker) ? $"先頭が「{w0}」" : null;

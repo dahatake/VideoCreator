@@ -576,7 +576,7 @@ export const translated = `
 574|{0} findings|{0} 项|{0}개
 575|Why some findings were not repaired|未修复的原因|복구하지 못한 이유
 576|{0} unrepaired findings|未修复的 {0} 项|복구하지 못한 항목 {0}개
-577|Captions preserve spoken words, hesitations, endings and repetition; only timing, splitting and merging change (except configured masks). AI repairs presentation text/cards and requires approval. Checks rerun after each change, retaining only changes that do not worsen other checks.|字幕保留原话、停顿、语尾及重复，仅调整显示时间、拆分与合并（已配置屏蔽词除外）。AI 优化特效字幕和卡片，修改后需批准。每次更改都重新检查，仅保留不使其他项目变差的改动。|자막은 말한 단어·머뭇거림·어미·반복을 유지하고 시간·분할·결합만 고칩니다(설정한 가림 제외). 연출 자막·카드는 AI가 수정하고 승인이 필요합니다. 매번 재검사하여 다른 항목을 악화하지 않는 변경만 남깁니다.
+577|Timing, splitting and merging come first; captions that still do not fit are shortened by AI, which corrects recognition errors and tidies hesitations and repetition (numbers, names and negations stay as spoken; approval required). Presentation text and cards are also fixed by AI for appearance and need approval. Checks rerun after each change, retaining only changes that do not worsen other checks.|先调整显示时间、拆分与合并；仍无法容纳的字幕由 AI 修正识别错误并整理口吃、重复后缩短（数字、专有名词、否定保持原样，需批准）。特效字幕和卡片也由 AI 按外观优化并需批准。每次更改都重新检查，仅保留不使其他项目变差的改动。|먼저 표시 시간·분할·결합으로 고치고, 그래도 맞지 않는 자막은 AI가 인식 오류를 고치고 머뭇거림·반복을 정리해 줄입니다(숫자·고유명사·부정은 그대로 두며 승인 필요). 연출 자막·카드도 AI가 보기 좋게 수정하며 승인이 필요합니다. 매번 재검사하여 다른 항목을 악화하지 않는 변경만 남깁니다.
 578|Approved · {0}|已批准 · {0}|승인됨 · {0}
 579|Repairing…|正在修复…|복구 중…
 580|Repair this check ({0} findings)|修复此项（涉及 {0} 处）|이 항목 복구({0}개 대상)

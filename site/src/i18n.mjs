@@ -30,12 +30,12 @@ export const t = {
     },
     home: {
       title: 'VideoCreator — 社内動画から字幕付きの短い動画を作るアプリ',
-      description: '動画編集が初めてでも、社内動画から字幕付きの短い動画を作れるオープンソースのアプリ。14の編集パターン、話した言葉どおりの字幕、自動QAで、確認してから書き出せます。',
+      description: '動画編集が初めてでも、社内動画から字幕付きの短い動画を作れるオープンソースのアプリ。14の編集パターン、書き起こしを基にした字幕（固有名詞は Web 検索で補正）、自動QAで、確認してから書き出せます。',
       eyebrow: 'オープンソース · MIT License',
       h1a: '長い動画から、', h1b: '伝わる短い1本へ。',
       lead: '動画を選び、編集パターンを指定するだけ。AI が場面の候補を提案し、字幕・テロップ・音量を整えます。書き出す前に人が確認して承認し、投稿は自動では行いません。',
       ctaUser: '最初の1本を作る', ctaDev: 'カスタマイズする', ctaRepo: 'GitHub で見る',
-      facts: ['自分のPCで動くアプリ（Windows / macOS）', '音声は Azure Speech で書き起こし', '字幕は話した言葉どおり', 'SNS への自動投稿なし', '画面は4言語'],
+      facts: ['自分のPCで動くアプリ（Windows / macOS）', '音声は Azure Speech で書き起こし', '字幕の固有名詞は Web 検索で補正', 'SNS への自動投稿なし', '画面は4言語'],
       scene: {
         words: ['今日は', '新しい', '機能を', '3分で', '紹介します'], caption: '新しい機能を3分で紹介します',
         status: ['音声を書き起こし中…', '場面の候補を選定中…', 'テロップを配置中…', 'QA 合格', 'MP4 を書き出しました'],
@@ -158,12 +158,12 @@ export const t = {
     },
     home: {
       title: 'VideoCreator — Turn internal videos into short subtitled clips',
-      description: 'An open-source app that turns internal videos into short subtitled clips, even if you have never edited video. 14 editing patterns, verbatim captions and automatic QA, with human review before export.',
+      description: 'An open-source app that turns internal videos into short subtitled clips, even if you have never edited video. 14 editing patterns, transcript-based captions (proper nouns confirmed by web search) and automatic QA, with human review before export.',
       eyebrow: 'Open source · MIT License',
       h1a: 'From a long recording', h1b: 'to one clip that lands.',
       lead: 'Pick a video and an editing pattern. AI proposes candidate scenes and the app tidies captions, on-screen text and loudness. A person reviews and approves before export, and nothing is posted automatically.',
       ctaUser: 'Make your first video', ctaDev: 'Customize it', ctaRepo: 'View on GitHub',
-      facts: ['Runs on your PC (Windows / macOS)', 'Speech transcribed by Azure Speech', 'Verbatim captions', 'No automatic social posting', 'UI in four languages'],
+      facts: ['Runs on your PC (Windows / macOS)', 'Speech transcribed by Azure Speech', 'Proper nouns in captions confirmed by web search', 'No automatic social posting', 'UI in four languages'],
       scene: {
         words: ['Today', "I'll", 'show', 'the new', 'feature'], caption: "Here's the new feature in 3 minutes",
         status: ['Transcribing audio…', 'Selecting candidate scenes…', 'Placing captions…', 'QA passed', 'MP4 exported'],
@@ -286,12 +286,12 @@ export const t = {
     },
     home: {
       title: 'VideoCreator — 사내 영상을 자막이 있는 짧은 영상으로',
-      description: '영상 편집이 처음이어도 사내 영상을 자막이 있는 짧은 영상으로 만드는 오픈 소스 앱. 13가지 편집 패턴, 말한 그대로의 자막, 자동 QA로 확인 후 내보냅니다.',
+      description: '영상 편집이 처음이어도 사내 영상을 자막이 있는 짧은 영상으로 만드는 오픈 소스 앱. 13가지 편집 패턴, 전사를 바탕으로 한 자막(고유명사는 웹 검색으로 보정), 자동 QA로 확인 후 내보냅니다.',
       eyebrow: '오픈 소스 · MIT License',
       h1a: '긴 영상에서,', h1b: '전달되는 짧은 한 편으로.',
       lead: '영상을 고르고 편집 패턴을 지정하기만 하면 됩니다. AI가 장면 후보를 제안하고 자막·텍스트·음량을 다듬습니다. 내보내기 전에 사람이 확인하고 승인하며, 게시는 자동으로 하지 않습니다.',
       ctaUser: '첫 영상 만들기', ctaDev: '커스터마이즈하기', ctaRepo: 'GitHub에서 보기',
-      facts: ['내 PC에서 실행(Windows / macOS)', '음성은 Azure Speech로 전사', '말한 그대로의 자막', 'SNS 자동 게시 없음', '화면은 4개 언어'],
+      facts: ['내 PC에서 실행(Windows / macOS)', '음성은 Azure Speech로 전사', '자막의 고유명사를 웹 검색으로 보정', 'SNS 자동 게시 없음', '화면은 4개 언어'],
       scene: {
         words: ['오늘은', '새 기능을', '3분 만에', '소개합니다'], caption: '새 기능을 3분 만에 소개합니다',
         status: ['음성 전사 중…', '장면 후보 선정 중…', '자막 배치 중…', 'QA 통과', 'MP4 내보내기 완료'],
@@ -414,12 +414,12 @@ export const t = {
     },
     home: {
       title: 'VideoCreator — 将内部视频制作成带字幕的短视频',
-      description: '即使从未剪辑过视频，也能把内部视频制作成带字幕短视频的开源应用。14 种编辑模式、逐字字幕和自动 QA，确认后再导出。',
+      description: '即使从未剪辑过视频，也能把内部视频制作成带字幕短视频的开源应用。14 种编辑模式、以转写为基础的字幕（专有名词经网络搜索确认）和自动 QA，确认后再导出。',
       eyebrow: '开源 · MIT License',
       h1a: '从冗长的录像，', h1b: '到一段能打动人的短片。',
       lead: '只需选择视频并指定编辑模式。AI 提出候选场景，并整理字幕、画面文字和音量。导出前由人工确认并批准，且不会自动发布。',
       ctaUser: '制作第一个视频', ctaDev: '进行定制', ctaRepo: '在 GitHub 上查看',
-      facts: ['在你的电脑上运行（Windows / macOS）', '语音由 Azure Speech 转写', '逐字字幕', '不自动发布到社交媒体', '界面支持 4 种语言'],
+      facts: ['在你的电脑上运行（Windows / macOS）', '语音由 Azure Speech 转写', '字幕中的专有名词经网络搜索确认', '不自动发布到社交媒体', '界面支持 4 种语言'],
       scene: {
         words: ['今天', '用三分钟', '介绍', '新功能'], caption: '用三分钟介绍新功能',
         status: ['正在转写语音…', '正在选择候选场景…', '正在放置字幕…', 'QA 通过', 'MP4 已导出'],
