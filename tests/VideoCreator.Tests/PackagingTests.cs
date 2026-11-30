@@ -91,9 +91,9 @@ public class PackagingTests : IAsyncLifetime
         };
         var ass = AssWriter.Write(plan, p);
         var lines = ass.Split('\n');
-        var text = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an4")).ToList();
+        var text = lines.Where(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,")).ToList();
         Assert.Equal(5, text.Count);
-        var badges = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an5")).Select(l => l[(l.LastIndexOf('}') + 1)..].TrimEnd('\r')).ToList();
+        var badges = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(",SceneDescription,")).Select(l => l[(l.LastIndexOf('}') + 1)..].TrimEnd('\r')).ToList();
         Assert.Equal(["01", "02", "02"], badges);   // a card at a chapter start carries that chapter's number; opening / closing have none
         Assert.Contains("0:00:01.00,0:00:11.00", text[0]);
         Assert.Contains("0:00:13.00,0:00:23.00", text[1]);
@@ -109,7 +109,7 @@ public class PackagingTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Scene_description_program_name_is_right_aligned_escaped_masked_and_narrows_the_title()
+    public void Scene_description_program_name_is_escaped_masked_and_keeps_title_width()
     {
         Assert.Equal("Hub ●●● 2", PlanBuilder.ProgramNameFor("  Hub\nらじお \t 2 ", ["らじお"]));
         Assert.Null(PlanBuilder.ProgramNameFor(" \n ", []));
@@ -119,23 +119,17 @@ public class PackagingTests : IAsyncLifetime
         {
             EditplanId = "program", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
             Timeline = [C("a", 0, 10)], Audio = new() { Master = "a1" },
-            SceneDescriptions = [new(0, new string('長', 60))], ProgramName = @"Hub{\pos(0,0)}らじお",
+            SceneDescriptions = [new(0, new string('長', 24))], ProgramName = @"Hub{\pos(0,0)}らじお",
         };
         var lines = AssWriter.Write(plan, p).Split('\n');
-        var program = Assert.Single(lines, l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an6"));
-        Assert.Contains(@"\pos(1824,", program);   // right edge minus the 5 % padding
-        Assert.Contains(@"\c&HF5DF4A&", program);
-        Assert.EndsWith("Hub｛＼pos(0,0)｝らじお", program.TrimEnd('\r'));
-        string Title(EditPlan x) => AssWriter.Write(x, p).Split('\n').Single(l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an4"));
-        int Fs(EditPlan x) => int.Parse(System.Text.RegularExpressions.Regex.Match(Title(x), @"\\fs(\d+)").Groups[1].Value);
-        Assert.True(Fs(plan) < Fs(plan with { ProgramName = null }), "the title should shrink to leave room for the program name");
-        Assert.DoesNotContain(@"\an6", AssWriter.Write(plan with { ProgramName = null }, p));
+        var program = Assert.Single(lines, l => l.StartsWith("Dialogue: 11,") && l.Contains(",SceneDescription,"));
+        Assert.EndsWith("01  /  Hub｛＼pos(0,0)｝らじお", program.TrimEnd('\r'));
+        string Title(EditPlan x) => AssWriter.Write(x, p).Split('\n').Single(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,"));
+        Assert.Contains(@"\N", Title(plan));
+        Assert.Equal(Title(plan with { ProgramName = null }), Title(plan));
         Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { ProgramName = null }));
         Assert.DoesNotContain("program_name", VideoCreator.Json.Serialize(plan with { ProgramName = null }));
-        var area = AssWriter.SceneDescriptionArea(plan.Canvas);
-        Assert.Equal($"scale={area.ContentWidth}:{area.ContentHeight},setsar=1,pad=1920:1080:{area.ContentX}:{area.ContentY}:color=0x101C3C,",
-            AssWriter.SceneDescriptionReserve(plan.Canvas, 1920, 1080));
-        Assert.Equal(area, Planning.LayoutPreview.For(p, [], null, plan.Canvas).SceneStrip);
+        Assert.Equal(AssWriter.SceneDescriptionArea(plan.Canvas), Planning.LayoutPreview.For(p, [], null, plan.Canvas).SceneCard);
     }
 
     [Theory]
@@ -143,7 +137,7 @@ public class PackagingTests : IAsyncLifetime
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Scene_description_strip_and_text_render_on_every_frame_without_other_telops(bool portrait, bool preview)
+    public async Task Scene_description_card_and_text_overlay_every_frame_without_shrinking_the_picture(bool portrait, bool preview)
     {
         var canvas = portrait ? new Canvas(720, 1280) : new Canvas(1280, 720);
         var source = Path.Combine(_dir, "scene-source.mp4");
@@ -164,29 +158,31 @@ public class PackagingTests : IAsyncLifetime
         };
         var result = await new Renderer(Ff).RenderAsync(plan, p, new Dictionary<string, SourceAsset> { [asset.Id] = asset },
             Path.Combine(_dir, "scenes.mp4"), preview, Ct);
-        int width = preview ? canvas.Width / 2 : canvas.Width;
-        int bar = (int)Math.Round(AssWriter.SceneDescriptionHeight(canvas) * (preview ? 0.5 : 1)) & ~1;
+        var area = AssWriter.SceneDescriptionArea(canvas);
+        int scale = preview ? 2 : 1;
+        int width = canvas.Width / scale;
+        int top = (area.Y / scale & ~1) - 8;
+        int height = (area.Height(2, hasLabel: true) / scale + 8) & ~1;
         using var buffer = new MemoryStream();
-        await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vf", $"crop=iw:{bar}:0:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: buffer);
+        var frames = await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vf", $"crop=iw:{height}:0:{top}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: buffer);
+        Assert.True(frames.ExitCode == 0, frames.StdErr);
         var bytes = buffer.ToArray();
-        int frameSize = width * bar * 3;
+        int frameSize = width * height * 3;
         Assert.Equal(75 * frameSize, bytes.Length);
         for (int frame = 0; frame < 75; frame++)
         {
             int offset = frame * frameSize, white = 0;
-            Assert.InRange(bytes[offset + (width - 2) * 3 + 2], 0, 65);
-            for (int i = 0; i < width * bar * 3; i += 3)
+            for (int i = 0; i < frameSize; i += 3)
                 if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 160 && bytes[offset + i + 2] > 160) white++;
-            Assert.True(white > 5, $"frame {frame} has no readable header text");
+            Assert.True(white > 5, $"frame {frame} has no readable card text");
         }
-        Assert.False(bytes.AsSpan(20 * frameSize, width * bar * 3).SequenceEqual(bytes.AsSpan(50 * frameSize, width * bar * 3)));
-        // the body is shrunk under the strip (navy pillars), so nothing of the picture is hidden behind it
-        using var row = new MemoryStream();
-        await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vf", $"select=eq(n\\,20),crop=iw:2:0:{bar + 6}", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: row);
-        var px = row.ToArray();
-        Assert.True(px[0] < 40 && px[1] < 50 && px[2] is > 35 and < 90, $"left edge under the strip is not the navy pillar: {px[0]},{px[1]},{px[2]}");
-        int c = width / 2 * 3;
-        Assert.True(px[c + 2] > 150 && px[c] < 60, $"content does not start right under the strip: {px[c]},{px[c + 1]},{px[c + 2]}");
+        Assert.False(bytes.AsSpan(20 * frameSize, frameSize).SequenceEqual(bytes.AsSpan(50 * frameSize, frameSize)));
+        int x = (area.X + area.Width - area.Padding * 2) / scale;
+        int y = (area.Y + area.Padding) / scale - top;
+        int Channel(int px, int py, int channel) => bytes[20 * frameSize + (py * width + px) * 3 + channel];
+        Assert.InRange(Channel(x, y, 2), 55, 150);
+        Assert.True(Channel(x, y, 2) > Channel(x, y, 0) + 35, "the blue source should remain visible through the dark card");
+        Assert.True(Channel(x, 0, 2) > 200 && Channel(width - 8, y, 2) > 200, "the picture should fill the frame outside the card");
     }
 
     [Fact]

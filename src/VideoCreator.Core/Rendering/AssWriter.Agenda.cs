@@ -26,7 +26,12 @@ public static partial class AssWriter
         double captionTop = plan.Telops.Where(t => t.Enabled && t.Type == TelopType.Caption && t.End > start)
             .Select(t => layout[t.Id].Bounds?.Top ?? h).DefaultIfEmpty(h).Min();
         int bottom = (int)Math.Min(h * 0.78, captionTop - h * 0.02);
-        int topSafe = Math.Max(SceneDescriptionHeight(plan.Canvas), Geo(preset, plan.Canvas).Safe.Top);
+        int topSafe = Math.Max(TickerHeightFor(h), Geo(preset, plan.Canvas).Safe.Top);
+        if (plan.SceneDescriptions is { Count: > 0 })
+        {
+            var card = SceneDescriptionArea(plan.Canvas);
+            topSafe = Math.Max(topSafe, card.Y + card.Height(2, hasLabel: true) + card.Padding / 2);
+        }
         int available = bottom - topSafe;
         font = Math.Min(font, available / 9);
         if (font < 8) throw new InvalidOperationException("今日のテーマを字幕と重ならずに表示する領域がありません。字幕サイズまたは出力サイズを調整してください。");

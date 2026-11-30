@@ -81,34 +81,25 @@ function beatSvg(lp, beat, assets, large) {
   // a picture drawn over another one in the same beat is an inset (PiP / wipe): outlined like the white ring in the render
   const front = beat.boxes.filter(b => !b.backdrop);
   const pictures = beat.boxes.map(b => boxShape(b, assets, large, front.indexOf(b) > 0)).join('');
-  const a = stripArea(lp);
-  // with the scene-description strip the render shrinks the whole picture under it (captions stay in canvas coordinates)
-  return (a ? `<g class="lp-content" transform="translate(${a.content_x} ${a.content_y}) scale(${a.content_width / lp.width} ${a.content_height / lp.height})">${pictures}</g>` : pictures) + caps;
+  return pictures + caps;
 }
 
-const stripArea = (lp) => lp.strip && lp.scene_strip ? lp.scene_strip : null;
+const sceneCard = (lp) => lp.scene?.enabled ? lp.scene_card : null;
 
-/** The scene-description strip as rendered by AssWriter.SceneDescriptions: navy band, cyan rule, pink "01" pill, title, program name at the right. */
-function stripSvg(lp, uid) {
-  const a = stripArea(lp);
+function sceneCardSvg(lp) {
+  const a = sceneCard(lp);
   if (!a) return '';
-  const w = lp.width, h = a.strip_height, pad = w * 0.05, rule = Math.max(2, h * 0.05), mid = (h - rule) / 2;
-  const pillH = h * 0.62, pillW = 2 * pillH * 0.62 + pillH, font = h * 0.5;
-  const program = String(lp.strip.program ?? '').trim();
-  let programPx = h * 0.42, programW = 0;
-  if (program) {
-    const width = [...program].reduce((s, ch) => s + (ch.charCodeAt(0) > 0xff ? 1 : 0.55), 0) * programPx;
-    if (width > w * 0.35) programPx *= w * 0.35 / width;
-    programW = Math.min(width, w * 0.35) + font / 2;
-  }
-  const titleX = pad + pillW + font / 2, titleW = Math.max(0, w - pad - programW - titleX);
-  return `<clipPath id="${uid}-frame"><rect width="${w}" height="${lp.height}" rx="70"/></clipPath>` +
-    `<g class="lp-strip" clip-path="url(#${uid}-frame)"><rect width="${w}" height="${h}" fill="#101c3c"/><rect y="${h - rule}" width="${w}" height="${rule}" fill="#4adff5"/>` +
-    `<rect x="${pad}" y="${mid - pillH / 2}" width="${pillW}" height="${pillH}" rx="${pillH / 2}" fill="#e6287d"/>` +
-    `<text x="${pad + pillW / 2}" y="${mid}" text-anchor="middle" dominant-baseline="central" font-size="${h * 0.4}" font-weight="700" fill="#fff">01</text>` +
-    `<rect x="${titleX}" y="${mid - font * 0.3}" width="${titleW * 0.7}" height="${font * 0.6}" rx="${font * 0.3}" fill="#fff" opacity="0.9"/>` +
-    (program ? `<text class="lp-program" x="${w - pad}" y="${mid}" text-anchor="end" dominant-baseline="central" font-size="${programPx.toFixed(1)}" font-weight="700" fill="#4adff5">${esc(program)}</text>` : '') +
-    '</g>';
+  const { x, y, width, padding, radius, title_font: title, label_font: label } = a;
+  const program = String(lp.scene.program ?? '').trim();
+  const heading = program ? `01  /  ${program}` : '01';
+  const inner = width - 2 * padding;
+  const labelWidth = [...heading].reduce((s, ch) => s + (ch.charCodeAt(0) > 0xff ? 1 : 0.65), 0) * label;
+  const titleY = y + padding + Math.floor(label * 1.5);
+  const height = titleY - y + Math.floor(title * 1.2) + padding;
+  const shadow = Math.max(1, Math.floor(padding / 3));
+  return `<g class="lp-scene-card"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="${radius}" fill="#242424" fill-opacity="0.72" style="filter:drop-shadow(${shadow}px ${shadow}px ${shadow}px #0006)"/>` +
+    `<text class="lp-program" x="${x + padding}" y="${y + padding + label * 0.8}" font-size="${Math.min(label, label * inner / labelWidth)}" font-weight="700" fill="#fff">${esc(heading)}</text>` +
+    `<rect x="${x + padding}" y="${titleY + title * 0.25}" width="${inner * 0.7}" height="${title * 0.55}" rx="${title * 0.1}" fill="#fff"/></g>`;
 }
 
 /**
@@ -120,9 +111,9 @@ export function layoutSvg(lp, assets, { size = 'icon', label = '' } = {}) {
   const a11y = large ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true" focusable="false"';
   return `<svg class="lp-svg lp-${size}${lp.width > lp.height ? ' lp-land' : ''}" viewBox="0 0 ${lp.width} ${lp.height}" ${a11y} data-uid="${uid}">` +
     `<style>${frames(lp, uid)}</style>` +
-    `<rect width="${lp.width}" height="${lp.height}" rx="70" fill="${stripArea(lp) ? '#101c3c' : '#1b1a19'}"/>` +
+    `<rect width="${lp.width}" height="${lp.height}" rx="70" fill="#1b1a19"/>` +
     lp.beats.map((b, i) => `<g class="lp-beat${i === key ? ' lp-key' : ''}" data-kind="${esc(b.kind)}"${anim(lp, uid, i)}>${beatSvg(lp, b, assets, large)}</g>`).join('') +
-    stripSvg(lp, uid) +
+    sceneCardSvg(lp) +
     `<rect width="${lp.width}" height="${lp.height}" rx="70" fill="none" stroke="#605e5c" stroke-width="12"/></svg>`;
 }
 
@@ -158,7 +149,7 @@ export function issueText(lp, code, assets, roleLabel) {
 /** The large panel: animated canvas, the steps in order with their seconds (the current one highlighted in step with the loop), and notes. */
 export function layoutPanel(lp, preset, assets, roleLabel) {
   const steps = lp.beats.map(b => beatText(lp, b, assets, roleLabel));
-  const label = `${trUi('lp.title', [preset.id, preset.name])}: ${steps.join(' → ')}${stripArea(lp) ? ` / ${trUi('lp.strip')}` : ''}`;
+  const label = `${trUi('lp.title', [preset.id, preset.name])}: ${steps.join(' → ')}${sceneCard(lp) ? ` / ${trUi('lp.strip')}` : ''}`;
   const svg = layoutSvg(lp, assets, { size: 'large', label });
   const uid = svg.match(/data-uid="([^"]+)"/)[1];
   const total = lp.beats.reduce((s, b) => s + b.sec, 0);
@@ -166,7 +157,7 @@ export function layoutPanel(lp, preset, assets, roleLabel) {
     `<span class="lp-step-svg">${layoutSvg({ ...lp, beats: [b] }, assets, { size: 'thumb' })}</span><span class="caption">${esc(steps[i])}</span></li>`).join('');
   const notes = [...lp.issues.map(c => `<li class="warn">${esc(issueText(lp, c, assets, roleLabel))}</li>`),
     lp.face_basis ? `<li>${esc(trUi(`lp.face.${lp.face_basis}`))}</li>` : '',
-    stripArea(lp) ? `<li class="lp-strip-note">${esc(trUi('lp.strip'))}</li>` : ''].join('');
+    sceneCard(lp) ? `<li>${esc(trUi('lp.strip'))}</li>` : ''].join('');
   return `<div class="lp-panel" role="group" aria-labelledby="lp-title">
       <h3 id="lp-title" class="lp-title">${esc(trUi('lp.title', [preset.id, preset.name]))}</h3>
       <div class="lp-body">${svg}

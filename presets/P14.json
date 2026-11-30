@@ -1,0 +1,35 @@
+{
+  "id": "P14",
+  "version": "1.0.0",
+  "name": "デモ動画（ライブデモの解説）",
+  "genre": "デモ/業務デモ/チュートリアル",
+  "available": true,
+  "target": { "duration_sec": [20, 180], "aspect": "16:9" },
+  "hook": { "prefer": ["result"], "max_sec": 3 },
+  "cut": {
+    "snap_to": ["sentence_end"],
+    "min_shot_sec": 1,
+    "target_asl_sec": [3, 12],
+    "remove_silence_over_sec": 0.8,
+    "punch_in_scale": 1,
+    "cold_open": "none"
+  },
+  "telop": {
+    "types": ["caption", "headline"],
+    "look": "corporate",
+    "caption": { "max_lines": 2, "margin_v": 620, "margin_r": 160, "font_px": 64, "max_cps": 6, "max_chars_per_line": 14 }
+  },
+  "audio": { "sfx": "none", "bgm": "none", "loudnorm": { "tp": -1.5, "i": -14 } },
+  "loop": { "required": false, "enabled": false },
+  "card": {
+    "opening": "これから行う STEP の概要を見せてからデモを始める",
+    "tempo": "ライブデモだけを残し、待ち時間は早送り",
+    "telop": "STEP 表示・操作枠・早送りの倍率・まとめ",
+    "sound": "マスター音声1本（BGM・効果音なし）"
+  },
+  "selection_rules": "画面を実際に操作しているライブデモの区間だけを選ぶ。前置きの雑談や終わった後の雑談は含めない。",
+  "planner": "demo",
+  "demo": { "lead_sec": 4, "tail_sec": 6, "fast_min_sec": 3, "fast_active_min_sec": 10, "fast_out_min_sec": 1, "max_factor": 8, "min_step_sec": 10, "max_steps": 8, "min_live_gap_sec": 8 },
+  "screen": { "min_hold_sec": 2, "lead_sec": 0.6, "tail_sec": 1, "hook_presenter_sec": 2, "max_zoom": 1.5, "pip_diameter": 360 },
+  "reframe": "blur"
+}

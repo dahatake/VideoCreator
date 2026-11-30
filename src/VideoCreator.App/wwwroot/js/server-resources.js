@@ -1,6 +1,11 @@
 // Preset display metadata is keyed by the API's stable preset IDs, never by media text.
 // Each row: name, genre, opening, pace, text, sound, optional localized example title(s).
 export const presetDisplays = {
+  P14: {
+    en: ['Demo video (live demo walkthrough)', 'Demo / business demo / tutorial', 'Show the steps first, then start the demo', 'Keep only the live demo; fast-forward the waits', 'STEP strip, operation frame, fast-forward factor and a summary', 'One master audio track (no BGM or effects)'],
+    'zh-CN': ['演示视频（现场演示讲解）', '演示 / 业务演示 / 教程', '先展示步骤概要，再开始演示', '只保留现场演示，等待时间快进', 'STEP 提示、操作框、快进倍率和总结', '单一主音轨（无背景音乐和音效）'],
+    ko: ['데모 영상(라이브 데모 해설)', '데모·업무 데모·튜토리얼', '단계 개요를 먼저 보여 준 뒤 데모 시작', '라이브 데모만 남기고 대기 시간은 빨리 감기', 'STEP 표시·조작 틀·빨리 감기 배율·정리', '마스터 음성 하나(BGM·효과음 없음)'],
+  },
   P13: {
     en: ['News (anchor + visuals)', 'News / business', 'Start with the anchor', 'Edit one story at sentence boundaries; place visuals beside the presenter', 'Verbatim captions, a headline and a visual inset clear of faces and captions', 'Clear main audio (no BGM or effects by default)', 'Satya Nadella’s Ignite Keynote in under 5 minutes', 'Microsoft Ignite highlights | VEN001', 'This Morning’s Top Headlines | Morning News NOW'],
     'zh-CN': ['新闻（主播＋资料）', '新闻／商务', '从主播画面开始', '按句子边界整理一个话题，在讲话者旁叠加资料', '逐字字幕、话题标题和避开人脸、字幕的资料小窗', '清晰的主音频（默认无背景音乐和音效）', 'Satya Nadella 的 Ignite 主题演讲五分钟精华', 'Microsoft Ignite 精彩回顾 | VEN001', '今日早间头条 | Morning News NOW'],

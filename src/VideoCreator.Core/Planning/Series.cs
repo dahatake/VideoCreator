@@ -190,10 +190,11 @@ public static partial class SeriesPlanner
             if (starts.All(x => Math.Abs(s[x.i].T0 - s[c.i].T0) >= MinChapterSec) && s[c.i].T0 >= MinChapterSec && tr.Duration - s[c.i].T0 >= MinChapterSec / 2) starts.Add(c);
         starts = starts.OrderBy(x => x.i).ToList();
         var chapters = new List<ChapterMark>();
+        var titler = new TopicTitler(tr);
         for (int k = 0; k < starts.Count; k++)
         {
             int a = starts[k].i, b = k + 1 < starts.Count ? starts[k + 1].i - 1 : n - 1;
-            chapters.Add(new ChapterMark(a, TitleFromSentence(s[a].Text), (int)Math.Round(10 * Math.Min(1, starts[k].v)), BestSentence(tr, sig, a, b, []) ?? a, []));
+            chapters.Add(new ChapterMark(a, titler.For(a, b), (int)Math.Round(10 * Math.Min(1, starts[k].v)), BestSentence(tr, sig, a, b, []) ?? a, []));
         }
         return new ChapterOutline("", chapters, "text");
     }
@@ -253,7 +254,8 @@ public static partial class SeriesPlanner
 - chapters は時系列順。start はそのチャプターの最初の行の番号（#）。最初のチャプターの start は {first}
 - 1つのチャプターはおおむね {MinChapterSec:0} 秒以上。話題・企画・場面が変わる行で区切る
 - major: 会話の主題（何について話しているか）が変わる行は true。同じ主題の中の小見出し・エピソードの切り替え・話の展開の区切りは false。迷ったら false
-- title は16字以内の見出し。書き起こしの内容だけに基づき、書き起こしにない数字・固有名詞を書かない
+- title は16字以内の見出し。そのチャプターで「何を話したか」を要約した名詞句にする（例:「初めてのIgniteの印象」「会場の広さと移動の大変さ」）。書き起こしの内容だけに基づき、書き起こしにない数字・固有名詞を書かない
+  冒頭の一言をそのまま使わない。「はい」「あの」「なんですけど」などの相槌・言いよどみ・つなぎ言葉は見出しにしない。チャプター全体を読んで要約する
 - split_score（0〜10）: その行の直前で動画を別のパートに分けたとき、前のパートが自然に区切れ、かつ視聴者が次のパートを見たくなるか。話題が変わり、次への期待が高まる位置は高く、話やオチの途中で切れてしまう位置は低く。
   高くしてよいのは、直前の行が言い切り（「〜です」「〜ました」）や問いかけで話が完結し、かつその行が前の話を受けずに単体で始まる（「それ」「その」「で、」「だから」で始まらない）位置だけ。
   直前の行が「〜けど」「〜て」「〜で」「これ」「ちょっと」などで途切れている位置、オチ・笑いの前、質問の答えの途中は 0〜2- highlight: そのチャプターで最も見どころになる1行の番号（冒頭の先出しや次回予告に使う。単体で意味が通る短い発言）
@@ -323,13 +325,14 @@ public static partial class SeriesPlanner
         raw = raw.GroupBy(r => r.start).Select(g => g.First()).OrderBy(r => r.start).ToList();
         if (raw.Count == 0 || raw[0].start != first) raw.Insert(0, (first, "", 0, -1, []));
         var res = new List<ChapterMark>();
+        TopicTitler? titler = null;
         for (int k = 0; k < raw.Count; k++)
         {
             var (a, title, score, hl, emph) = raw[k];
             int b = k + 1 < raw.Count ? raw[k + 1].start - 1 : last;
             var text = string.Concat(Enumerable.Range(a, b - a + 1).Select(i => s[i].Text));
             title = Fit(JapaneseText.NormalizeTelop(title.Trim()), CandidateValidator.MaxHeadline);
-            if (title.Length == 0 || JapaneseText.UngroundedClaims(title, text).Count > 0) title = TitleFromSentence(s[a].Text);
+            if (title.Length == 0 || JapaneseText.UngroundedClaims(title, text).Count > 0) title = (titler ??= new TopicTitler(tr)).For(a, b);
             var norm = text.Normalize(NormalizationForm.FormKC);
             var words = emph.Select(w => w.Trim()).Where(w => w.Length > 0 && JapaneseText.DisplayWidth(w) <= CandidateValidator.MaxEmphasisWidth && norm.Contains(w.Normalize(NormalizationForm.FormKC), StringComparison.Ordinal))
                 .Distinct().Take(CandidateValidator.MaxEmphasis).ToList();

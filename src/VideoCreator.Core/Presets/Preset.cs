@@ -62,6 +62,15 @@ public sealed record PresetSwitching(double MinHoldSec = 2.0, double ReactionSec
 public sealed record PresetScreen(double MinHoldSec = 2.0, double PresenterAfterStaticSec = 4.0, double LeadSec = 0.6, double TailSec = 1.0,
     double HookPresenterSec = 2.0, double MaxZoom = 1.5, int PipDiameter = 360, double MainMinScale = 1.0, bool SplitAnchors = false);
 
+/// <summary>
+/// P14 demo video: only the live demo is kept (from <see cref="LeadSec"/> before the first operation to <see cref="TailSec"/> after the last).
+/// A stretch without speech of at least <see cref="FastMinSec"/> plays fast (up to <see cref="MaxFactor"/>×, never shorter than <see cref="FastOutMinSec"/> on screen);
+/// if the screen is being operated in it, only <see cref="FastActiveMinSec"/> or more.
+/// Steps start at least <see cref="MinStepSec"/> apart (at most <see cref="MaxSteps"/>). The overview shows over the lead, the summary over the tail.
+/// </summary>
+public sealed record PresetDemo(double LeadSec = 4.0, double TailSec = 6.0, double FastMinSec = 3.0, double FastOutMinSec = 1.0, double MaxFactor = 8,
+    double MinStepSec = 10, int MaxSteps = 8, double MinLiveGapSec = 8, double FastActiveMinSec = 10);
+
 public sealed record PresetTelop
 {
     public List<string> Types { get; init; } = ["caption", "emphasis", "headline"];
@@ -134,12 +143,13 @@ public sealed record Preset
     public List<PresetExample> Examples { get; init; } = [];
     public List<string> IncompatibleWith { get; init; } = [];
     public string SelectionRules { get; init; } = "";
-    /// <summary>speech | switch | speed | beat | screen | pip — which planner turns a candidate into an EditPlan.</summary>
+    /// <summary>speech | switch | speed | beat | screen | pip | demo — which planner turns a candidate into an EditPlan.</summary>
     public string Planner { get; init; } = "speech";
     /// <summary>auto: follow a single face when there is one (else blurred background); blur: always blurred background.</summary>
     public string Reframe { get; init; } = "auto";
     public PresetSwitching? Switching { get; init; }
     public PresetScreen? Screen { get; init; }
+    public PresetDemo? Demo { get; init; }
     /// <summary>
     /// A Shorts template (YouTube Shorts / TikTok / Instagram Reels). It can be chosen together with one other template (a second, linked job)
     /// and always renders 1080×1920 whatever the output-orientation setting, see <see cref="Apply"/>.
@@ -199,7 +209,9 @@ public static class PresetStore
         Req(c.MarginR >= 160, "caption.margin_r >= 160 (C-4 safe zone)");
         Req(!c.AllowOutsideSafe || c.AvoidFaces, "caption.allow_outside_safe needs caption.avoid_faces");
         Req(p.Screen is null || p.Screen.MainMinScale is >= 0.5 and <= 1, "screen.main_min_scale 0.5..1");
-        Req(p.Planner is "speech" or "switch" or "speed" or "beat" or "screen" or "pip", "planner must be speech|switch|speed|beat|screen|pip");
+        Req(p.Planner is "speech" or "switch" or "speed" or "beat" or "screen" or "pip" or "demo", "planner must be speech|switch|speed|beat|screen|pip|demo");
+        Req(p.Planner != "demo" || p.Demo is { LeadSec: >= 1 and <= 10, TailSec: >= 3 and <= 15, FastMinSec: >= 1.5 and <= 30, FastActiveMinSec: >= 3 and <= 60, FastOutMinSec: >= 0.5 and <= 3, MaxFactor: >= 2 and <= 32, MinStepSec: >= 5 and <= 60, MaxSteps: >= 2 and <= 12 },
+            "demo planner needs demo: lead_sec 1..10, tail_sec 3..15, fast_min_sec 1.5..30, fast_out_min_sec 0.5..3, max_factor 2..32, min_step_sec 5..60, max_steps 2..12");
         Req(p.SceneCards.Look is "pop" or "pause", "scene_cards.look must be pop|pause");
         Req(p.SceneCards.Max is >= 0 and <= 3, "scene_cards.max 0..3");
         Req(p.Reframe is "auto" or "blur", "reframe must be auto|blur");

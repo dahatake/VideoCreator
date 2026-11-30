@@ -55,7 +55,7 @@ const server = createServer(async (req, res) => {
       '/api/brandkit': { registered: false, opening: null, closing: null },
       '/api/projects/p-trim/layouts': [{ preset_id: 'P4', planner: 'single', width: 1920, height: 1080, captions: null, issues: [], face_basis: '',
         beats: [{ kind: 'single', sec: 3, speaker: 0, boxes: [{ slot: 'main', asset_id: 'a-main', shape: 'rect', x: 0, y: 0, w: 1920, h: 1080, backdrop: false }] }],
-        scene_strip: { strip_height: 70, content_x: 62, content_y: 70, content_width: 1796, content_height: 1010 } }],
+        scene_card: { x: 84, y: 281, width: 826, padding: 27, radius: 27, title_font: 68, label_font: 40 } }],
       '/api/projects/p-trim/patterns': [],
     };
     return json(res, fixtures[url.pathname] ?? {});
@@ -95,16 +95,17 @@ try {
   const sceneDescriptions = page.locator('#sceneDescriptionsSw');
   assert.equal(await sceneDescriptions.evaluate(el => el.checked), false);
   assert.equal(await page.locator('#programNameRow').isHidden(), true);
-  assert.equal(await page.locator('#layoutPreview .lp-strip').count(), 0);
+  assert.equal(await page.locator('#layoutPreview .lp-scene-card').count(), 0);
   await sceneDescriptions.focus();
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   assert.equal(project.generation_settings.scene_descriptions, true);
-  // the layout preview shows the strip and the picture shrunk under it; the program name appears there as it is typed
-  assert.equal(await page.locator('#layoutPreview svg.lp-large .lp-strip').count(), 1);
-  assert.match(await page.locator('#layoutPreview svg.lp-large .lp-content').first().getAttribute('transform'), /^translate\(62 70\) scale\(0\.935/);
+  const card = page.locator('#layoutPreview svg.lp-large .lp-scene-card > rect').first();
+  assert.equal(await card.getAttribute('rx'), '27');
+  assert.equal(await card.getAttribute('fill-opacity'), '0.72');
+  assert.equal(await page.locator('#layoutPreview svg.lp-large .lp-beat > rect').first().getAttribute('width'), '1920');
   await page.locator('#programName').fill('  Hubらじお ');
-  await page.waitForFunction(() => document.querySelector('#layoutPreview svg.lp-large .lp-program')?.textContent === 'Hubらじお');
+  await page.waitForFunction(() => document.querySelector('#layoutPreview svg.lp-large .lp-program')?.textContent === '01  /  Hubらじお');
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('Hubらじお'));
   assert.equal(project.generation_settings.program_name, 'Hubらじお');

@@ -672,7 +672,6 @@ public sealed partial class Renderer(FFmpeg ff)
         }
         AppendMix(g, plan, inp, "ca");
         g.Append("[cv]");
-        if (plan.SceneDescriptions is { Count: > 0 }) g.Append(AssWriter.SceneDescriptionReserve(plan.Canvas, W, H));
         if (assFile != null) g.Append($"subtitles={FFmpeg.FilterPath(assFile)}:fontsdir={FFmpeg.FilterPath(fontsDir)},");
         if (preview && !half) g.Append($"scale={W / 2}:{H / 2},");
         g.Append("format=yuv420p[vout];");
@@ -754,6 +753,7 @@ public sealed partial class Renderer(FFmpeg ff)
         bool hasText = plan.Telops.Any(t => t.Enabled) || InsertMap.Active(plan).Any(i => i.Kind == "card" && i.Text.Length > 0)
             || plan.SceneDescriptions is { Count: > 0 }
             || plan.TodayAgenda is { Count: > 0 }
+            || plan.Demo is { Steps.Count: > 0 }
             || (preset.HasTelop("ticker") && plan.Ticker?.Items.Any(i => i.Enabled && i.Text.Trim().Length > 0) == true);
         if (hasText && fontFile != null && !File.Exists(Path.Combine(ff.FontsDir, fontFile)))
             throw new FFmpegException($"Missing font {fontFile}. Run scripts/get-tools.ps1 before rendering {plan.Language}.");

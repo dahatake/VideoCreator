@@ -144,7 +144,7 @@ public class SelectionTests
     public void All_presets_load_and_mvp_presets_are_available()
     {
         var ps = Fixtures.Presets;
-        Assert.Equal(13, ps.Count);
+        Assert.Equal(14, ps.Count);
         Assert.True(ps.Values.All(p => p.Available));
         Assert.Equal(["P12"], ps.Values.Where(p => p.Short).Select(p => p.Id));
         Assert.Equal("switch", ps["P7"].Planner);
@@ -152,6 +152,7 @@ public class SelectionTests
         Assert.Equal("beat", ps["P5"].Planner);
         Assert.Equal("screen", ps["P10"].Planner);
         Assert.Equal("pip", ps["P13"].Planner);
+        Assert.Equal("demo", ps["P14"].Planner);
         Assert.Contains("P3", ps["P9"].IncompatibleWith);
     }
 

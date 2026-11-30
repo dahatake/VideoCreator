@@ -86,6 +86,7 @@ public static class PlanBuilder
             catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add("ループの終わりの判定に失敗しました: " + ex.Message); }
         }
         List<Clip> clips;
+        DemoInfo? demo = null;
         switch (keepBody ? "body" : r.Part != null ? "series" : p.Planner)
         {
             case "body":
@@ -113,6 +114,13 @@ public static class PlanBuilder
             case "speed":
                 clips = SpeedPlanner.Plan(segs[0], tr, p, master.Id, master.Media, notes);
                 break;
+            case "demo":
+            {
+                var ctx = r.Screen ?? throw new PlanException("E-SCR-NOSCREEN", "画面収録の解析結果がありません。「この設定から作り直す」で新しく生成してください。");
+                var span = new Interval(segs.Min(s => s.T0), segs.Max(s => s.T1));
+                (clips, demo) = DemoPlanner.Plan(span, ctx, tr, r.Assets, master, p, canvas, Masking.MaskText(r.Candidate.Headline, Masking.Clean(r.Job.Options.MaskWords)), notes);
+                break;
+            }
             case "beat":
             {
                 var bgm = r.Bgm ?? throw new PlanException("E-SOL-INFEASIBLE", "ビート同期には BGM が必要です");
@@ -288,6 +296,10 @@ public static class PlanBuilder
             SceneDescriptions = r.Job.Options.SceneDescriptions ? scenes : null,
             ProgramName = r.Job.Options.SceneDescriptions ? ProgramNameFor(r.Job.Options.ProgramName, maskWords) : null,
             TodayAgenda = r.Job.Options.TodayAgenda ? scenes : null,
+            Demo = demo == null ? null : demo with
+            {
+                Steps = demo.Steps.Select(s => s with { Title = Masking.MaskText(s.Title, maskWords) }).ToList(),
+            },
             BodyRange = keepBody ? new Interval(uncutSegs.Min(s => s.T0), uncutSegs.Max(s => s.T1)) : null,
             BodyCutSeconds = keepBody ? Math.Max(0, uncutSegs.Sum(s => s.Length) - segs.Sum(s => s.Length)) : 0,
             TelopFaces = r.Assets.ToDictionary(a => a.Id, a => new TelopFaceSource(a.Media, r.Faces.GetValueOrDefault(a.Id) ?? [])),

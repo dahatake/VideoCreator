@@ -727,6 +727,29 @@ public sealed record EditPlan
     public double Duration => Timeline.Sum(c => c.Length);
     /// <summary>Length of the rendered file: body + enabled inserts.</summary>
     public double TotalDuration => Duration + Inserts.Where(i => i.Enabled).Sum(i => i.Duration);
+    /// <summary>Demo template: steps, fast-forward stretches, operation frames, overview and summary windows (all on the BODY timeline). Null = not a demo edit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DemoInfo? Demo { get; init; }
+}
+
+public sealed record DemoStep(int Number, double Start, double End, string Title);
+
+/// <summary>A stretch of the body played fast; the badge shows <see cref="Factor"/>.</summary>
+public sealed record DemoFast(double Start, double End, double Factor);
+
+/// <summary>The operation frame: a rectangle (canvas pixels) around where the screen is being operated, shown from <see cref="Start"/> to <see cref="End"/>.</summary>
+public sealed record DemoFrame(double Start, double End, int X, int Y, int W, int H);
+
+public sealed record DemoInfo
+{
+    public string Title { get; init; } = "";
+    public List<DemoStep> Steps { get; init; } = [];
+    public List<DemoFast> Fast { get; init; } = [];
+    public List<DemoFrame> Frames { get; init; } = [];
+    /// <summary>The overview (steps to come) covers the body from 0 to this time.</summary>
+    public double OverviewEnd { get; init; }
+    /// <summary>The summary (the steps done) covers the body from this time to its end.</summary>
+    public double SummaryStart { get; init; }
 }
 
 /// <summary>

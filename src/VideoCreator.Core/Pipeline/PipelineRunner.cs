@@ -510,7 +510,7 @@ public sealed class PipelineRunner(PipelineServices s)
             if (assets.Count < 2) throw new PipelineException("E-SWT-ASSETS", "複数カメラの切り替えには、2 つ以上の素材（カメラ）を追加してください");
             used = assets.OrderBy(a => a.Id == main.Id ? 0 : 1).ToList();
         }
-        else if (preset.Planner == "screen") used = assets.OrderBy(a => a.Id == main.Id ? 0 : 1).ToList();
+        else if (preset.Planner is "screen" or "demo") used = assets.OrderBy(a => a.Id == main.Id ? 0 : 1).ToList();
         else if (preset.Planner == "pip")
         {
             var screens = AssetRoles.Screens(assets);
@@ -702,9 +702,9 @@ public sealed class PipelineRunner(PipelineServices s)
             foreach (var u in anchorCams) used[used.FindIndex(x => x.Id == u.Id)] = u;
         }
         ScreenContext? screen = null;
-        if (preset.Planner == "screen")
+        if (preset.Planner is "screen" or "demo")
         {
-            Stage(JobStatus.Analyzing, 0.43, "画面収録と話し手のカメラを見分けています");
+            Stage(JobStatus.Analyzing, 0.43, preset.Planner == "demo" ? "画面収録の操作を見つけています" : "画面収録と話し手のカメラを見分けています");
             screen = await AnalyzeScreenAsync(used, main, proxy, warnings, ct);
         }
         Mark("signals");
@@ -732,7 +732,7 @@ public sealed class PipelineRunner(PipelineServices s)
         }
 
         Stage(JobStatus.Selecting, 0.45, job.Options.IsSeries ? (s.Llm == null ? "話題の切れ目を書き起こしから探しています" : $"AI が話題の切れ目と章を探しています（{s.Llm.Model}）")
-            : preset.Planner == "speed" ? "早送りに向く区間を探しています" : s.Llm == null ? "音声の盛り上がりから選んでいます" : $"AI がハイライトを選んでいます（{s.Llm.Model}）");
+            : preset.Planner == "speed" ? "早送りに向く区間を探しています" : preset.Planner == "demo" ? "ライブデモの区間を探しています" : s.Llm == null ? "音声の盛り上がりから選んでいます" : $"AI がハイライトを選んでいます（{s.Llm.Model}）");
         var exclude = job.ExcludeCandidateIds.Select(id => s.Store.Get<Candidate>(Kinds.Candidate, id)).Where(c => c != null).SelectMany(c => c!.Segments).ToList();
         SelectionOutcome outcome;
         var seriesParts = new Dictionary<string, SeriesPart>();
@@ -769,6 +769,13 @@ public sealed class PipelineRunner(PipelineServices s)
         else if (preset.Planner == "speed")
         {
             var spans = SpeedPlanner.Candidates(tr, sig, main.Media, preset).Where(c => exclude.Count == 0 || exclude.All(e => Math.Min(c.Segments[0].T1, e.T1) - Math.Max(c.Segments[0].T0, e.T0) < 0.5 * c.Segments[0].Length)).ToList();
+            outcome = new SelectionOutcome(spans, "none", 0, 0, true, [], 0, 0);
+        }
+        else if (preset.Planner == "demo")
+        {
+            var scr = used.FirstOrDefault(a => a.Id == screen!.ScreenAssetId) ?? main;
+            var spans = DemoPlanner.Candidates(screen!, scr, main, tr, preset).Where(c => exclude.Count == 0 || exclude.All(e => Math.Min(c.Segments[0].T1, e.T1) - Math.Max(c.Segments[0].T0, e.T0) < 0.5 * c.Segments[0].Length)).ToList();
+            if (spans.Count == 0) throw new PipelineException("E-DEMO-NOOPS", "画面を操作している区間が見つかりませんでした。画面収録の素材（役割「画面」）を選んでください");
             outcome = new SelectionOutcome(spans, "none", 0, 0, true, [], 0, 0);
         }
         else
@@ -886,7 +893,7 @@ public sealed class PipelineRunner(PipelineServices s)
         };
     }
 
-    public const string SeriesPromptVersion = "series-1.1.0";
+    public const string SeriesPromptVersion = "series-1.2.0";
 
     /// <summary>Series mode: chapters (AI, or TextTiling without AI) → split into exactly <paramref name="parts"/> parts, or parts of about <paramref name="partMinutes"/> → one candidate per part, in order.</summary>
     async Task<(SelectionOutcome, Dictionary<string, SeriesPart>)> SelectSeriesAsync(Transcript tr, SignalSet sig, Preset preset, SourceAsset main, double? partMinutes, int? parts0, IReadOnlyList<Interval> laughs, List<string> warnings, CancellationToken ct, BodyWindow? window)
@@ -1080,7 +1087,7 @@ public sealed class PipelineRunner(PipelineServices s)
             p.Planner == "pip"
             ? assets.Where(a => a.Id == main.Id || a.Role == AssetRole.Screen || AssetRoles.Presenter(assets)?.Id == a.Id
                 || p.Screen?.SplitAnchors == true && AssetRoles.Anchors(assets).Any(x => x.Id == a.Id)).OrderBy(a => a.Id == main.Id ? 0 : 1).ToList()
-            : p.Planner is "switch" or "screen"
+            : p.Planner is "switch" or "screen" or "demo"
             ? assets.Where(a => a.Id == main.Id || old.Timeline.Any(t => t.AssetId == a.Id || t.Pip?.AssetId == a.Id)).ToList() : [main];
         var faces = new Dictionary<string, List<FaceSample>>();
         foreach (var a in used) { var f = FaceService.Load(Path.Combine(CacheDir(a), "faces.json")); if (f.Count > 0) faces[a.Id] = f; }
@@ -1092,7 +1099,7 @@ public sealed class PipelineRunner(PipelineServices s)
         // a replan keeps the plan's canvas shape (plans made before the orientation option were portrait even from landscape footage)
         var orientation = old.Canvas.IsLandscape ? "landscape" : "portrait";
         return await BuildPlanAsync(c, LoadTranscript(main, old.Language), LoadSignals(main), p, main, used, old.ProjectId, job with { Options = job.Options with { Bgm = bgmOption, Orientation = orientation } }, faces, bgm, segments, ct, LoadLaughs(main, old.Language),
-            screen: p.Planner == "screen" ? LoadScreenContext(used, old) : null, bgmPool: pool);
+            screen: p.Planner is "screen" or "demo" ? LoadScreenContext(used, old) : null, bgmPool: pool);
     }
 
     public QaContext QaContextFor(EditPlan plan)

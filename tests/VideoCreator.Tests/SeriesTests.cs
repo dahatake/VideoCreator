@@ -171,6 +171,24 @@ public class SeriesTests
         Assert.All(o.Chapters, c => Assert.Empty(JapaneseText.UngroundedClaims(c.Title, tr.FullText)));
     }
 
+    [Fact] // a chapter that opens on a backchannel / trailing filler is titled by what it talks about, never by the filler
+    public void Titles_skip_fillers_and_summarise_the_chapter()
+    {
+        string[] lines =
+        [
+            "はい", "なんですけど あのもうそれこそい", "これは展示会場ですか", "キーノート会場の座席がとても広いです", "キーノート会場の映像と音響が圧巻でした",
+            "圧巻のキーノート会場に入場します", "初めてのIgniteの印象を話します",
+        ];
+        var sents = lines.Select((t, i) => new Sentence(i, i * 4.0, i * 4.0 + 3.5, t, 1, i, i)).ToList();
+        var tr = new Transcript { Provider = "synthetic", Duration = 30, Words = [], Sentences = sents };
+        var title = new TopicTitler(tr).For(0, 5);
+        Assert.Contains("キーノート会場", title);
+        Assert.DoesNotContain("はい", title);
+        Assert.DoesNotContain("なんですけど", title);
+        Assert.Equal("", TopicTitler.Substance("はい"));
+        Assert.Equal("", TopicTitler.Substance("なんですけど あのもうそれこそい"));
+    }
+
     [Fact] // AI output is validated in code: ranges, order, highlight inside its chapter, grounded titles, verbatim emphasis
     public void ParseOutline_rejects_ungrounded_and_out_of_range_items()
     {

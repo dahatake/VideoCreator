@@ -1954,8 +1954,8 @@ async function project(id, showSettings = false) {
   const presetChecks = $$('#presets [role=checkbox]');
   const showLayout = () => {
     const el = $('#layoutPreview'), lp = layouts.find(l => l.preset_id === selected), p = presets.find(x => x.id === selected);
-    // one video has nothing to arrange, unless the strip reshapes the frame
-    if (el) el.innerHTML = lp && p && (assets.length > 1 || opts.scene_descriptions) ? layoutPanel(opts.scene_descriptions ? { ...lp, strip: { program: opts.program_name } } : lp, p, assets, roleLabel) : '';
+    // A single video still needs a layout preview when the scene card is enabled.
+    if (el) el.innerHTML = lp && p && (assets.length > 1 || opts.scene_descriptions) ? layoutPanel(opts.scene_descriptions ? { ...lp, scene: { enabled: true, program: opts.program_name } } : lp, p, assets, roleLabel) : '';
   };
   refreshLayout = showLayout;
   showLayout();

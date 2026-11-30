@@ -252,6 +252,7 @@ public static partial class AssWriter
         ass = AddTicker(ass, plan, p);
         ass = AddSceneDescriptions(ass, plan);
         ass = AddAgenda(ass, plan, agenda);
+        ass = AddDemo(ass, plan, layout);
         var font = FontFor(plan.Language);
         return string.Join("\n", ass.Split('\n').Select(line => line.StartsWith("Style:", StringComparison.Ordinal)
             ? line.Replace("," + FontName + ",", "," + font + ",", StringComparison.Ordinal) : line));
