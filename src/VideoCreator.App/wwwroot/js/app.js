@@ -953,8 +953,14 @@ async function project(id, showSettings = false) {
   if (selectedIds.length && !selectedIds.includes(selected)) selected = selectedIds[0];
   const opts = { scope: saved.scope ?? 'balanced', bgm: saved.bgm ?? 'auto', use_shared_bgm: saved.use_shared_bgm ?? true, sfx: saved.sfx ?? true, tsukkomi: saved.tsukkomi ?? false, tsukkomi_style: ['auto', 'telop', 'card'].includes(saved.tsukkomi_style) ? saved.tsukkomi_style : 'auto', orientation: ['auto', 'portrait', 'landscape'].includes(saved.orientation) ? saved.orientation : 'auto', short: ['off', 'with', 'only'].includes(saved.short) ? saved.short : 'off', short_count: Number.isInteger(saved.short_count) && saved.short_count >= 1 && saved.short_count <= 30 ? saved.short_count : 3, series: saved.series ?? false, series_by: saved.series_by ?? 'parts', parts: saved.parts ?? 2, part_minutes: saved.part_minutes ?? 15,
     opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, program_name: typeof saved.program_name === 'string' ? saved.program_name : '', today_agenda: saved.today_agenda ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
+    audio_gap_cut: ['keep', 'all', 'selected'].includes(saved.audio_gap_cut) ? saved.audio_gap_cut : 'keep', audio_gap_ids: Array.isArray(saved.audio_gap_ids) ? saved.audio_gap_ids : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
   setSteps(assets.length && allRights ? 1 : 0);
+  // gaps the sound repair could not fill (listed after the first repair); the choice of cutting them out is offered as soon as damage is known
+  const gapId = (a, g) => `${a.id}:${Math.round(g.t0 * 1000)}`;
+  const gapClock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const gapList = assets.flatMap(a => (a.audio_repair?.gaps ?? []).map(g => ({ id: gapId(a, g), a, g })));
+  const gapRelevant = assets.some(a => a.audio_repair || a.audio_health?.needs_repair);
   let estimate = null;
   if (assets.length) try { estimate = await api(`/api/projects/${id}/estimate?preset=${encodeURIComponent(selected)}`); } catch { }
   if (gone()) return;
@@ -1050,7 +1056,7 @@ async function project(id, showSettings = false) {
         ${assets.map((a, ai) => `
           <div class="asset">
             <div>
-              ${assets.length > 1 ? assetChip(ai) : ''}<b id="asset-name-${esc(a.id)}">${esc((a.meeting_view?.original_path ?? a.path).split(/[\\/]/).pop())}</b>
+              ${assets.length > 1 ? assetChip(ai) : ''}<b id="asset-name-${esc(a.id)}">${esc((a.audio_repair?.original_path ?? a.meeting_view?.original_path ?? a.path).split(/[\\/]/).pop())}</b>
               <div class="caption">${fmt(a.media.duration)} · ${a.media.width}×${a.media.height} · ${a.media.fps.toFixed(2)}fps${a.media.vfr ? '（VFR）' : ''} · ${a.media.audio_channels ? trUi('m165') : trUi('m166')} · ${esc(a.media.video_codec)}</div>
               <div class="stack meeting-box">
                 <label class="caption" style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" class="meeting" data-asset="${esc(a.id)}" ${a.meeting_recording ? 'checked' : ''}> ${trUi('meeting.label')}</label>
@@ -1058,6 +1064,7 @@ async function project(id, showSettings = false) {
                 <span class="caption" style="margin-left:24px">${a.keep_participants ? trUi('meeting.kept') : a.meeting_view ? trUi('meeting.cropped', [a.meeting_view.crop.w, a.meeting_view.crop.h, a.meeting_view.original_media.width, a.meeting_view.original_media.height]) : trUi('meeting.pending')}</span>` : ''}
               </div>
               ${a.warnings.map(w => `<div class="caption warn">${esc(serverText(w))}</div>`).join('')}
+              <div class="audio-health" data-asset="${esc(a.id)}" data-pending="${a.media.audio_channels > 0 && !a.audio_health && !a.meeting_recording}" role="status" aria-live="polite"></div>
               ${assets.length > 1 ? `<div class="role-field"><span class="caption" id="role-label-${esc(a.id)}">${trUi('m167')}</span>
                 <div class="role-pick" role="radiogroup" aria-labelledby="role-label-${esc(a.id)} asset-name-${esc(a.id)}" data-asset="${esc(a.id)}">${Object.entries(roleLabel).map(([k, v]) => {
                   const since = a.role === k && rolePicked?.asset === a.id && rolePicked.role === k ? performance.now() - rolePicked.t : Infinity;
@@ -1179,6 +1186,13 @@ async function project(id, showSettings = false) {
           <p class="caption">${trUi('m217')}</p>
           ${field(trUi('m202'), `<fluent-switch slot="input" id="sfx" ${opts.sfx ? 'checked' : ''}></fluent-switch>`)}
           <label class="caption">${trUi('m219')}<input type="text" class="native" id="maskWords" maxlength="400" style="display:block;width:100%;margin-top:4px" value="${esc(opts.mask_words.join('、'))}" placeholder="${trUi('m220')}"></label>
+          ${gapRelevant ? `<div id="gapCutBox">
+            <label class="caption">${trUi('gapCut.title')} <select class="native" id="gapCut">
+              ${['keep', 'all', 'selected'].map(m => `<option value="${m}" ${opts.audio_gap_cut === m ? 'selected' : ''}>${{ keep: trUi('gapCut.keep'), all: trUi('gapCut.all'), selected: trUi('gapCut.selected') }[m]}</option>`).join('')}
+            </select></label>
+            <p class="caption">${trUi('gapCut.help')}</p>
+            <div id="gapList" ${opts.audio_gap_cut === 'selected' ? '' : 'hidden'}>${gapList.length ? gapList.map(x => `<label class="caption" style="display:block"><input type="checkbox" data-gap="${esc(x.id)}" ${opts.audio_gap_ids.includes(x.id) ? 'checked' : ''}> ${esc(trUi('gapCut.item', [assets.length > 1 ? x.a.path.split(/[\\/]/).pop() : '', x.g.channel === 0 ? 'L' : 'R', gapClock(x.g.t0), Math.round((x.g.t1 - x.g.t0) * 1000)]))}</label>`).join('') : `<p class="caption">${trUi('gapCut.none')}</p>`}</div>
+          </div>` : ''}
           <details ${userBgm.length ? 'open' : ''}><summary class="caption">${trUi('m221', [userBgm.length ? trUi('m207', [userBgm.length]) : trUi('m208')])}</summary>
             ${userBgm.length ? `<ul class="notes bgm-list">${userBgm.map(b => `<li>${bgmItem(b)}
               <fluent-button size="small" appearance="subtle" data-share-bgm="${esc(b.id)}" aria-label="${trUi('bgm.shareLabel', [esc(b.name)])}">${trUi('bgm.share')}</fluent-button>
@@ -1576,6 +1590,10 @@ async function project(id, showSettings = false) {
     opts.mask_words = $('#maskWords').value.split(/[,、，\n]/).map(s => s.trim()).filter(Boolean);
     clearTimeout(maskSaveTimer); maskSaveTimer = setTimeout(saveOpts, 250);
   });
+  $('#gapCut')?.addEventListener('change', (e) => { opts.audio_gap_cut = e.target.value; $('#gapList').hidden = opts.audio_gap_cut !== 'selected'; saveOpts(); });
+  $$('#gapList input[data-gap]').forEach(i => i.addEventListener('change', () => {
+    opts.audio_gap_ids = $$('#gapList input[data-gap]').filter(x => x.checked).map(x => x.dataset.gap); saveOpts();
+  }));
   $('#openingSw').addEventListener('change', (e) => { opts.opening = e.target.checked; saveOpts(); });
   $('#closingSw').addEventListener('change', (e) => { opts.closing = e.target.checked; saveOpts(); });
   $('#cardsSw').addEventListener('change', (e) => { opts.scene_cards = e.target.checked; saveOpts(); });
@@ -1754,6 +1772,17 @@ async function project(id, showSettings = false) {
     if (roleFocus === aid) { roleFocus = null; setTimeout(() => { if (!gone()) group.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true }); }); }
   });
   $$('input.aref').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { audio_ref: i.checked })));
+  // the sound check of a just-registered file runs in the background: show its warnings when it is done (damaged sound is repaired automatically when a video is made)
+  $$('.audio-health[data-pending="true"]').forEach(async box => {
+    for (let i = 0; i < 40 && !gone(); i++) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      if (gone()) return;
+      let h; try { h = await api('/api/assets/' + encodeURIComponent(box.dataset.asset) + '/audio-health'); } catch { return; }
+      if (h.checking) continue;
+      box.innerHTML = (h.warnings ?? []).map(w => '<div class="caption warn">' + esc(serverText(w)) + '</div>').join('');
+      return;
+    }
+  });
   $$('input.meeting').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { meeting_recording: i.checked })));
   $$('input.removeTiles').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, { keep_participants: !i.checked })));
   $$('input.spk').forEach(i => i.addEventListener('change', () => patchAsset(i.dataset.asset, i.value ? { speaker: Number(i.value) } : { clear_speaker: true })));
@@ -2052,6 +2081,7 @@ async function loadPatterns(projectId, presets) {
         preset_id: base ? base.preset_ids[0] : kept.preset_id ?? 'P4', preset_ids: base ? [base.preset_ids[0]] : kept.preset_ids, short, short_count: o.short_count ?? kept.short_count ?? 3, scope: o.scope ?? 'balanced', bgm: o.bgm ?? 'auto', sfx: o.sfx ?? true, tsukkomi: !!o.tsukkomi, tsukkomi_style: o.tsukkomi_style ?? 'auto', orientation: o.orientation ?? 'auto',
         series: !!(o.parts || o.part_minutes), series_by: o.parts ? 'parts' : 'minutes', parts: o.parts ?? 2, part_minutes: o.part_minutes ?? 15,
         opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, program_name: typeof o.program_name === 'string' ? o.program_name : '', today_agenda: !!o.today_agenda, mask_words: o.mask_words ?? [],
+        audio_gap_cut: ['keep', 'all', 'selected'].includes(o.audio_gap_cut) ? o.audio_gap_cut : 'keep', audio_gap_ids: o.audio_gap_ids ?? [],
         make_engage_image: o.make_engage_image ?? false, engage_image_deployment: o.engage_image_deployment ?? '' } });
       derivedFrom = { project: projectId, job: x.job.id };
       await router();
@@ -3230,3 +3260,4 @@ const tourPrepare = async () => {
   if (location.hash && location.hash !== '#/') { location.hash = '#/'; await router(); }
 };
 router().then(() => { if (shouldAutoStartTour()) startTour({ prepare: tourPrepare }); });
+

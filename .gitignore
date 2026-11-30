@@ -5,6 +5,7 @@ obj/
 .vs/
 artifacts/
 .copilot-azure/
+__pycache__/
 
 # third-party tools downloaded by scripts/get-tools.ps1
 tools/

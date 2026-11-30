@@ -132,5 +132,22 @@ dotnet test --project tests\VideoCreator.Tests
 [global.json](../../global.json)은 Microsoft.Testing.Platform runner를 지정합니다. 테스트 수는 변하므로 고정값을 수용 기준으로 삼지 않습니다. UI 번들을 바꾼다면 [ui/package.json](../../ui/package.json)의 `npm run build`, E2E는 실행 중 앱에 `node e2e.mjs <동영상> <URL>`을 사용합니다. E2E는 외부 서비스 사용·과금과 기존 스크린샷 갱신을 수반하므로 격리된 저장 위치를 지정하세요.
 
 이번 자료 작성에서 실행한 검증은 [검증과 유지 관리](verification.md)에 따로 기록했습니다.
+
+## 8. 오디오 사전 점검과 자동 복구
+
+소재의 오디오가 손상되어 있을 수 있습니다(무선 마이크 연결이 끊긴 뒤의 주기적 왜곡, 진폭 클리핑, 무음 구간). 파일을 등록할 때 판정하고, 생성을 시작할 때 자동으로 복구합니다.
+
+| 구성 요소 | 위치 | 역할 |
+|---|---|---|
+| 판정 | `VideoCreator.Core/Audio/AudioHealth.cs` | 오디오를 한 번 디코딩해 판정합니다. 주기적 왜곡은 “32개 샘플 위치별 2차 차분 크기”의 편차로, 클리핑은 최대 진폭 연속 구간으로, 음 끊김은 완전한 0의 연속으로 찾습니다. 결과는 `audio-health.v1.json`에 캐시합니다 |
+| 복구 | `audio-repair/vcrepair`(Python) | 손상된 위치 보간, Sidon(도쿄대학, MIT), 시간 어긋남 보정 순으로 처리합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 학습 쌍을 만들어 Sidon의 두 단계 사이에 두는 작은 보정 망을 추가 학습합니다. 따로 떼어 둔 오디오에서 개선이 확인될 때만 사용합니다 |
+| 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v1/`에 만들어 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
+| 준비 | `PythonAudioRepairer` | 처음 사용할 때 uv로 전용 Python 3.12와 PyTorch(CUDA 12.4 또는 CPU)를 `DataDir/audio-repair/env`에 만듭니다. PyTorch 배포물은 공개된 SHA-256으로 검증합니다 |
+
+- 설정은 `VideoCreator:AudioRepair`(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`)입니다. `Enabled=false`이면 경고만 표시하고 오디오는 복구하지 않습니다.
+- 판정은 메모리에서 수행하며 파일을 쓰지 않습니다. 13 GB, 37분짜리 실제 녹음에서 약 8초 걸렸습니다.
+- 추가 학습은 Sidon의 특징 추출기(w2v-BERT 2.0)를 바꾸지 않습니다. 배포된 가중치가 고정되어 있기 때문입니다. 학습하는 것은 그 출력과 보코더 사이의 잔차 신경망입니다.
+- 확인한 범위: 32샘플 주기 왜곡은 Shure MoveMic(MOTIV Video로 녹음)으로 만든 녹음 1건에서 확인했습니다. 클리핑과 음 끊김 외의 다른 원인의 왜곡은 검출하지 않습니다. Windows(x64) 외 환경은 확인하지 않았습니다.
+- 테스트는 `AudioHealthTests`입니다(인공 손상 오디오 판정, 작업용 사본 생성과 재사용, 렌더링 시 재생성).
 ---
 

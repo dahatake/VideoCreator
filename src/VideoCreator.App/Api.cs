@@ -393,6 +393,8 @@ public static class Api
                     return Error(422, "E-VALIDATION", "ツッコミの見せ方は auto / telop / card のどれかを指定してください");
                 if (!Canvas.Orientations.Contains(settings.Orientation))
                     return Error(422, "E-VALIDATION", "出力の向きは auto / portrait / landscape のどれかを指定してください");
+                if (!Audio.AudioGapCuts.Modes.Contains(settings.AudioGapCut) || settings.AudioGapIds is not { Count: <= 500 })
+                    return Error(422, "E-VALIDATION", "修復できなかった音切れの扱いは keep / all / selected のどれかを指定してください");
                 if (settings.EngageImageDeployment is null || settings.EngageImageDeployment.Length > 200)
                     return Error(422, "E-VALIDATION", "画像デプロイ名は200文字以内で入力してください");
                 if (settings.ProgramName is null || settings.ProgramName.Trim().Length > JobOptions.MaxProgramName)
@@ -693,6 +695,24 @@ public static class Api
             rt.Store.Put(Kinds.Asset, id, a.ProjectId, u);
             return Results.Json(u, Json.Options);
         }));
+
+        // ---- sound check (damaged samples, clipping, gaps): made in the background at registration, repaired automatically when a video is generated ----
+        api.MapGet("/assets/{id}/audio-health", (Runtime rt, string id) =>
+        {
+            var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
+            if (a == null) return Error(404, "E-NOT-FOUND", "素材がありません");
+            var r = a.AudioRepair?.Report ?? a.AudioHealth;
+            return Results.Json(new
+            {
+                checking = rt.AudioHealthCheck.IsChecking(id),
+                report = r,
+                needs_repair = r?.NeedsRepair ?? false,
+                repaired = a.AudioRepair != null,
+                setup_needed = rt.AudioRepairer?.SetupNeeded,
+                estimated_minutes = r is { NeedsRepair: true } ? VideoCreator.Audio.AudioRepair.EstimateMinutes(r) : (int?)null,
+                warnings = a.AudioRepair != null ? [] : a.Warnings.Where(w => w.StartsWith("E-AUDIO-", StringComparison.Ordinal)).ToList(),
+            }, Json.Options);
+        });
 
         // ---- transcript (FR-ASR-06) ----
         api.MapGet("/assets/{id}/transcript", (Runtime rt, string id) =>
@@ -1399,6 +1419,9 @@ public static class Api
         if (options.Scope is not ("full" or "balanced" or "economy")) return Error(422, "E-VALIDATION", "絞り込みは full / balanced / economy のどれかを指定してください");
         if (!Planning.TsukkomiPlacement.Styles.Contains(options.TsukkomiStyle)) return Error(422, "E-VALIDATION", "ツッコミの見せ方は auto / telop / card のどれかを指定してください");
         if (!Canvas.Orientations.Contains(options.Orientation)) return Error(422, "E-VALIDATION", "出力の向きは auto / portrait / landscape のどれかを指定してください");
+        if (!Audio.AudioGapCuts.Modes.Contains(options.AudioGapCut) || options.AudioGapIds is not { Count: <= 500 })
+            return Error(422, "E-VALIDATION", "修復できなかった音切れの扱いは keep / all / selected のどれかを指定してください");
+        options = options with { AudioGapIds = options.AudioGapIds.Distinct().ToList() };
         if (options.MaskWords.Count > Planning.Masking.MaxWords || options.MaskWords.Any(w => w.Trim().Length > Planning.Masking.MaxWordLength))
             return Error(422, "E-VALIDATION", $"伏せる語は {Planning.Masking.MaxWords} 語まで、1語 {Planning.Masking.MaxWordLength} 文字までです");
         options = options with { MaskWords = Planning.Masking.Clean(options.MaskWords) };
@@ -1493,8 +1516,10 @@ public static class Api
                 PipScenes = prev?.PipScenes ?? [], PipContent = prev?.MeetingView == null ? prev?.PipContent : null, AudioRef = prev?.AudioRef ?? false, AutoPipScenes = prev?.AutoPipScenes ?? [],
                 // registered again: the file as it is (the participant-free copy is made again by the next generation)
                 MeetingRecording = meeting ?? prev?.MeetingRecording ?? false, KeepParticipants = prev?.KeepParticipants ?? false,
+                AudioHealth = prev?.AudioHealth,
             };
             rt.Store.Put(Kinds.Asset, asset.Id, projectId, asset);
+            rt.AudioHealthCheck.Start(asset);
             return Results.Json(asset, Json.Options, statusCode: 201);
         }
         catch (IngestException ex) { onRejected?.Invoke(); return Error(422, ex.Code, ex.Message); }
@@ -1605,3 +1630,4 @@ public static class Api
         return !mine && Path.Exists(target) ? "同じ名前のフォルダーがすでにあります。別の名前にしてください" : null;
     }
 }
+

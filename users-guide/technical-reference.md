@@ -130,3 +130,20 @@ dotnet test --project tests\VideoCreator.Tests
 [global.json](../global.json)はMicrosoft.Testing.Platform runnerを指定します。テスト数は変わるため固定値を受け入れ基準にしません。UIバンドルを変更する場合は[ui/package.json](../ui/package.json)の `npm run build`、E2Eは起動済みアプリに対し `node e2e.mjs <動画> <URL>` を使います。E2Eは外部サービスの利用・課金と既存スクリーンショットの更新を伴うので、隔離した保存先を指定してください。
 
 今回の資料作成で実行した検証は[検証と保守](verification.md)に分けて記録しています。
+
+## 8. 音声の事前チェックと自動修復
+
+素材の音声が壊れていることがあります（ワイヤレスマイクの通信断のあとに起きる周期的な歪み、振幅の頭打ち、無音の欠落）。取り込み時に判定し、生成の最初に自動で直します。
+
+| 部品 | 場所 | 役割 |
+|---|---|---|
+| 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 音声を1回デコードして判定します。周期的な歪みは「32サンプルの各位置の2階差分の大きさ」の偏り、頭打ちは満幅の連続、音切れは完全な0の連続で見つけます。結果は `audio-health.v1.json` にキャッシュします |
+| 修復 | `audio-repair/vcrepair`（Python） | 壊れた位置の補間、Sidon（東京大学、MIT）、時間ずれの補正の順に処理します。周期的な歪みでは、同じ話者の健全な音声から学習用の組を作り、Sidon の2つの段の間に置く小さな補正網を追加学習します。保留した音声で改善が確認できたときだけ使います |
+| 統合 | `PipelineRunner.AudioRepairAsync` | 生成の最初（解析の前）に呼びます。映像はそのまま複製し、修復した音声（FLAC）を載せた作業用コピーを `cache/<sha>/audio-repair-v1/` に作って素材の `Path` を差し替えます。元の `OriginalPath` は残ります。書き起こし・音量・笑いは修復後の音声でやり直します |
+| 準備 | `PythonAudioRepairer` | 初回に uv で専用の Python 3.12 と PyTorch（CUDA 12.4 または CPU）を `DataDir/audio-repair/env` に作ります。PyTorch の配布物は公開された SHA-256 で検証します |
+
+- 設定は `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）です。`Enabled=false` では警告だけを出し、音声は直しません。
+- 判定はメモリー上で行い、ファイルを書き出しません。13 GB・37分の実録音で約8秒でした。
+- 追加学習は Sidon の特徴抽出（w2v-BERT 2.0）の中身を変えません。配布版は重みが固定されているためです。学習するのは、その出力とボコーダーの間の残差ネットワークです。
+- 確認した範囲：周期32サンプルの歪みは、Shure MoveMic（MOTIV Video で収録）の1本の録音で確認しました。ほかの原因の歪みは、頭打ちと音切れ以外は検出しません。Windows（x64）以外は未確認です。
+- テストは `AudioHealthTests`（人工の破損音声での判定、作業用コピーの作成と再利用、描画時の作り直し）です。

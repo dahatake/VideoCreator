@@ -1,0 +1,353 @@
+using System.Text.Json;
+using VideoCreator.Asr;
+using VideoCreator.Audio;
+using VideoCreator.Media;
+using VideoCreator.Models;
+using VideoCreator.Pipeline;
+using VideoCreator.Storage;
+
+namespace VideoCreator.Tests;
+
+/// <summary>
+/// The sound check and automatic repair: the detector finds periodic codec damage (the Shure MoveMic / MOTIV Video case: some sample positions of every
+/// 32 are wrong from a dropout on), clipping and gaps; a recording with damaged sound is used through a working copy with the repaired sound.
+/// The detector is verified on synthetic speech-like sound with the damage put in the way the real recording showed it (and on the real file by hand).
+/// </summary>
+public sealed class AudioHealthTests : IDisposable
+{
+    const int Sr = AudioHealth.SampleRate;
+    readonly string _root = Path.Combine(Path.GetTempPath(), "vc-audio-" + Guid.NewGuid().ToString("N")[..8]);
+    static CancellationToken Ct => TestContext.Current.CancellationToken;
+    public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
+
+    /// <summary>A resonance around 700 Hz excited by noise with a syllable-like loudness: smooth, like a voice, so the second difference is small everywhere.</summary>
+    static float[] Voice(double seconds, int seed, double peak = 0.3, bool pauses = true)
+    {
+        var rng = new Random(seed);
+        int n = (int)(seconds * Sr);
+        var x = new double[n];
+        double r = Math.Exp(-Math.PI * 150 / Sr), a1 = 2 * r * Math.Cos(2 * Math.PI * 700 / Sr), a2 = -r * r, y1 = 0, y2 = 0, max = 0;
+        for (int i = 0; i < n; i++)
+        {
+            double y = (rng.NextDouble() * 2 - 1) * 0.1 + a1 * y1 + a2 * y2;
+            y2 = y1; y1 = y;
+            double env = pauses ? 0.003 + Math.Sqrt(Math.Max(0, Math.Sin(2 * Math.PI * 1.5 * i / Sr))) : 1;   // pauses are quiet, not digital silence
+            x[i] = y * env;
+            max = Math.Max(max, Math.Abs(x[i]));
+        }
+        return x.Select(v => (float)(v / max * peak)).ToArray();
+    }
+
+    static float[] Interleave(float[] left, float[] right)
+    {
+        var o = new float[left.Length * 2];
+        for (int i = 0; i < left.Length; i++) { o[2 * i] = left[i]; o[2 * i + 1] = right[i]; }
+        return o;
+    }
+
+    /// <summary>Wrong values at some of the 32 sample positions from <paramref name="from"/> seconds on.</summary>
+    static void Corrupt(float[] x, double from, int seed, double to = double.MaxValue, int[]? phases = null)
+    {
+        var rng = new Random(seed);
+        for (int n = (int)(from * Sr); n < Math.Min(x.Length, to * Sr); n++)
+            if (Array.IndexOf(phases ?? Bad, n % AudioHealth.Period) >= 0) x[n] += (float)((rng.NextDouble() * 2 - 1) * 0.05);
+    }
+
+    static readonly int[] Bad = [14, 15, 16, 17, 26, 27, 28, 29];
+
+    [Fact]
+    public void Healthy_speech_like_sound_has_no_damage_and_no_gaps()
+    {
+        var r = AudioHealth.Analyze(Interleave(Voice(60, 1), Voice(60, 2)), 2);
+        Assert.Empty(r.Segments);
+        Assert.Empty(r.Dropouts);
+        Assert.False(r.NeedsRepair);
+        Assert.InRange(r.Duration, 59.99, 60.01);
+        Assert.All(r.ActiveRmsDb, v => Assert.InRange(v, -30, -10));
+    }
+
+    [Fact]
+    public void Periodic_damage_is_found_in_its_channel_with_its_start_and_the_wrong_positions()
+    {
+        var left = Voice(70, 3);
+        var right = Voice(70, 4);
+        Corrupt(left, 25, 9);
+        var r = AudioHealth.Analyze(Interleave(left, right), 2);
+        var s = Assert.Single(r.Segments);
+        Assert.Equal((0, AudioDamageKind.Periodic, 32), (s.Channel, s.Kind, s.Period));
+        Assert.InRange(s.T0, 24, 26.2);
+        Assert.InRange(s.T1, 69.5, 70);
+        Assert.True(s.Contrast > 3, $"contrast {s.Contrast}");
+        foreach (int p in Bad) Assert.True(s.Profile[p] > 3, $"position {p}: {s.Profile[p]}");
+        foreach (int p in new[] { 0, 1, 8, 9, 10, 22, 23, 31 }) Assert.True(s.Profile[p] < 1.5, $"position {p}: {s.Profile[p]}");
+        Assert.True(r.NeedsRepair);
+        Assert.Equal([0], r.DamagedChannels);
+    }
+
+    [Fact] // a second state (another set of wrong positions after a new dropout) is a segment of its own, with the change found within a second or two
+    public void A_change_of_the_wrong_positions_makes_a_second_segment()
+    {
+        var left = Voice(100, 5);
+        Array.Copy(Voice(40, 6), 0, left, 60 * Sr, 40 * Sr);
+        Corrupt(left, 20, 1, to: 60, phases: [14, 15, 16, 17]);
+        Corrupt(left, 60, 3, to: 100, phases: [22, 23, 24, 25, 26]);
+        var r = AudioHealth.Analyze(Interleave(left, Voice(100, 7)), 2);
+        Assert.Equal(2, r.Segments.Count);
+        Assert.InRange(r.Segments[0].T0, 19, 21.2);
+        Assert.InRange(r.Segments[0].T1, 58.5, 61.5);
+        Assert.Equal(r.Segments[0].T1, r.Segments[1].T0);
+        Assert.True(r.Segments[0].Profile[15] > 3 && r.Segments[0].Profile[24] < 1.5);
+        Assert.True(r.Segments[1].Profile[24] > 3 && r.Segments[1].Profile[15] < 1.5);
+    }
+    [Fact] // a short burst of the same damage (a few seconds) is a glitch, not a damaged recording
+    public void A_few_seconds_of_distortion_is_not_reported()
+    {
+        var left = Voice(60, 8);
+        for (int n = 30 * Sr; n < 34 * Sr; n++) if (Array.IndexOf(Bad, n % 32) >= 0) left[n] += 0.05f;
+        Assert.Empty(AudioHealth.Analyze(Interleave(left, Voice(60, 9)), 2).Segments);
+    }
+
+    [Fact] // the feed of decoded audio arrives in pieces of any size
+    public void The_report_does_not_depend_on_how_the_audio_is_cut_into_pieces()
+    {
+        var left = Voice(45, 10);
+        Corrupt(left, 12, 4);
+        left.AsSpan(20 * Sr, 1024).Clear();
+        var all = Interleave(left, Voice(45, 11));
+        var whole = Json.Serialize(AudioHealth.Analyze(all, 2));
+        var a = new AudioHealthAnalyzer(2, Sr);
+        for (int at = 0, size = 4999; at < all.Length;) { int n = Math.Min(size * 2, all.Length - at); a.Feed(all.AsSpan(at, n)); at += n; size = size * 3 % 20011 + 7; }
+        Assert.Equal(whole, Json.Serialize(a.Finish()));
+    }
+
+    [Fact]
+    public void Gaps_of_digital_silence_are_told_apart_by_speech_around_them_and_by_the_other_channel()
+    {
+        var left = Voice(40, 12, pauses: false);
+        var right = Voice(40, 13, pauses: false);
+        left.AsSpan(5 * Sr, 1024).Clear();                                    // in speech, the other channel plays on
+        left.AsSpan(8 * Sr, 2400).Clear(); right.AsSpan(8 * Sr, 2400).Clear(); // both
+        for (int i = 15 * Sr; i < 26 * Sr; i++) { left[i] *= 1e-5f; right[i] *= 1e-5f; }   // a quiet stretch (−100 dB, not digital silence) ...
+        for (int i = 18 * Sr; i < 20 * Sr; i++) { left[i] = 0; right[i] = 0; }              // ... with a gap in it: nobody hears it
+        var r = AudioHealth.Analyze(Interleave(left, right), 2);
+        var inSpeech = Assert.Single(r.Dropouts, d => d.Channel == 0 && Math.Abs(d.T0 - 5) < 0.01);
+        Assert.True(inSpeech.SpeechContext && inSpeech.OtherChannelAlive);
+        Assert.InRange(inSpeech.DurationMs, 21, 22);
+        var both = Assert.Single(r.Dropouts, d => d.Channel == 0 && Math.Abs(d.T0 - 8) < 0.01);
+        Assert.True(both.SpeechContext && !both.OtherChannelAlive);
+        var silent = r.Dropouts.Single(d => d.Channel == 0 && d.T0 > 17);
+        Assert.InRange(silent.T0, 17.99, 18.01);
+        Assert.False(silent.SpeechContext);
+        Assert.Equal(3, r.SpeechDropouts);   // the gap of the left channel alone, and the shared one once per channel
+    }
+
+    [Fact]
+    public void Runs_at_full_scale_are_clipping()
+    {
+        var right = Voice(40, 14, peak: 0.9, pauses: false);
+        for (int i = 0; i < right.Length; i++) right[i] = Math.Clamp(right[i] * 3, -1f, 1f);
+        var r = AudioHealth.Analyze(Interleave(Voice(40, 15), right), 2);
+        var s = Assert.Single(r.Segments);
+        Assert.Equal((1, AudioDamageKind.Clipping), (s.Channel, s.Kind));
+        Assert.Equal(0, s.T0);
+        Assert.True(s.T1 >= 30);
+    }
+
+    [Fact]
+    public void The_pre_check_warnings_say_what_was_found_what_happens_and_what_has_to_be_set_up()
+    {
+        var left = Voice(70, 16);
+        Corrupt(left, 25, 5);
+        left.AsSpan(5 * Sr, 1024).Clear();
+        var r = AudioHealth.Analyze(Interleave(left, Voice(70, 17)), 2);
+        var w = AudioRepair.Warnings(r, "初回のみ準備します");
+        Assert.Contains(w, x => x.StartsWith("E-AUDIO-DAMAGE: 左チャンネルに音割れ（周期的な歪み）を検出しました（0:2") && x.EndsWith("-1:10）。"));
+        Assert.Contains(w, x => x.StartsWith("E-AUDIO-PLAN: 生成の前に自動で修復します（約"));
+        Assert.Contains(w, x => x == "E-AUDIO-SETUP: 初回のみ準備します。");
+        Assert.Contains(w, x => x == "E-AUDIO-GAPS: 音切れ（無音の欠落）が1か所あり、うち発話の途中が1か所です。");
+        // one audible gap alone is no reason to repair: nothing is said
+        var single = Voice(30, 1, pauses: false);
+        single.AsSpan(5 * Sr, 1024).Clear();
+        var gapOnly = AudioHealth.Analyze(Interleave(single, Voice(30, 2, pauses: false)), 2);
+        Assert.Single(gapOnly.Dropouts);
+        Assert.False(gapOnly.NeedsRepair);
+        Assert.Empty(AudioRepair.Warnings(gapOnly, null));
+    }
+
+    [Fact]
+    public void A_repaired_asset_remembers_its_registered_file_and_keeps_its_own_cache_folder()
+    {
+        var media = new MediaInfo { Duration = 60, Width = 640, Height = 360, AudioChannels = 2 };
+        var report = new AudioHealthReport { Duration = 60, SampleRate = Sr, Channels = 2 };
+        var a = new SourceAsset { Id = "a", ProjectId = "p", Path = "orig.mov", Sha256 = new string('a', 64), Media = media, AudioHealth = report };
+        Assert.Equal("", a.ViewFolder);
+        Assert.Equal(a.Sha256, a.ContentKey);
+        var repaired = a with
+        {
+            Path = "copy.mkv", Media = media with { AudioCodec = "flac" },
+            AudioRepair = new AudioRepairView { OriginalPath = "orig.mov", OriginalMedia = media, Report = report, Version = AudioRepair.Version },
+        };
+        Assert.Equal("orig.mov", repaired.OriginalPath);
+        Assert.Equal($"audio-repair-v{AudioRepair.Version}", repaired.ViewFolder);
+        Assert.NotEqual(a.ContentKey, repaired.ContentKey);
+        Assert.Equal(a, repaired.Registered());
+        var json = Json.Serialize(repaired);
+        Assert.Contains("\"audio_repair\"", json);
+        Assert.Equal(repaired.AudioRepair!.OriginalPath, Json.Deserialize<SourceAsset>(json).AudioRepair!.OriginalPath);
+    }
+
+    [Fact] // the user chooses per gap whether the edit removes it; kept pieces too short to use are dropped, and nothing is cut when nothing would be left
+    public void Chosen_gaps_are_cut_out_of_the_edit_segments()
+    {
+        var media = new MediaInfo { Duration = 100, Width = 640, Height = 360, AudioChannels = 2 };
+        var report = new AudioHealthReport { Duration = 100, SampleRate = Sr, Channels = 2 };
+        var gaps = new List<AudioGap> { new(0, 10, 10.4), new(1, 10.45, 11), new(0, 50, 50.2) };
+        var a = new SourceAsset
+        {
+            Id = "a", ProjectId = "p", Path = "c.mov", Sha256 = new string('a', 64), Media = media,
+            AudioRepair = new AudioRepairView { OriginalPath = "o.mov", OriginalMedia = media, Report = report, Gaps = gaps },
+        };
+        Assert.Empty(AudioGapCuts.Resolve(a, AudioGapCuts.Keep, []));
+        var all = AudioGapCuts.Resolve(a, AudioGapCuts.All, []);
+        Assert.Equal(2, all.Count); // the first two gaps are 50 ms apart plus margins, so they merge
+        Assert.Equal(9.95, all[0].T0, 3); Assert.Equal(11.05, all[0].T1, 3);
+        var one = AudioGapCuts.Resolve(a, AudioGapCuts.Selected, [gaps[2].Id("a")]);
+        Assert.Single(one);
+        Assert.Equal("a:50000", gaps[2].Id("a"));
+
+        var segs = new List<Interval> { new(0, 60) };
+        var left = AudioGapCuts.Subtract(segs, all);
+        Assert.Equal(3, left.Count);
+        Assert.Equal(9.95, left[0].T1, 3); Assert.Equal(11.05, left[1].T0, 3); Assert.Equal(60, left[2].T1, 3);
+        Assert.Equal(2, AudioGapCuts.Applied(segs, all).Count);
+        Assert.Empty(AudioGapCuts.Applied([new Interval(70, 80)], all));
+        Assert.Equal([new Interval(11.1, 11.2)], AudioGapCuts.Subtract([new Interval(11.1, 11.2)], all)); // all that is left is shorter than a piece worth keeping
+        Assert.Equal([new Interval(0, 5)], AudioGapCuts.Subtract([new Interval(0, 5)], all)); // cuts outside the segments change nothing
+    }
+
+    sealed class FakeRepairer : IAudioRepairer
+    {
+        public int Calls;
+        public string? SetupNeeded => "初回のみ準備します";
+        public Task EnsureReadyAsync(IProgress<AudioRepairProgress>? progress, CancellationToken ct) => Task.CompletedTask;
+        // "repairs" by halving the level: the test can then tell whose sound the pipeline analysed
+        public async Task<AudioRepairOutcome> RepairAsync(string source, MediaInfo media, AudioHealthReport report, string workDir, IProgress<AudioRepairProgress>? progress, CancellationToken ct)
+        {
+            Calls++;
+            Directory.CreateDirectory(workDir);
+            var raw = Path.Combine(workDir, "repaired.f32");
+            await Fixtures.Ff!.RunFfmpegCheckedAsync([.. AudioHealth.DecodeArgs(source, 2), "-af", "volume=0.5", "-f", "f32le", "-c:a", "pcm_f32le", raw], ct);
+            progress?.Report(new AudioRepairProgress(0.5, "half way"));
+            return new AudioRepairOutcome(raw, 1, "cpu", true, null, [new AudioRepairReview(0, 13.2, 190, "could-not-fill")]);
+        }
+    }
+
+    sealed class SecondsTranscriber(double duration) : ITranscriber
+    {
+        public string? LastAudio;
+        public string Name => "seconds";
+        public Task<Transcript> TranscribeAsync(string audio, double seconds, IReadOnlyList<string> dictionary, int speakers, CancellationToken ct)
+        {
+            LastAudio = audio;
+            var words = Enumerable.Range(0, (int)duration).Select(i => new Word($"w{i}", i, i + 0.8, "話です。", 1)).ToList();
+            return Task.FromResult(new Transcript { Provider = Name, Duration = duration, Words = words,
+                Sentences = words.Select((w, i) => new Sentence(i, w.T0, w.T1, w.Text, w.Speaker, i, i)).ToList() });
+        }
+    }
+
+    [Fact]
+    public async Task A_recording_with_damaged_sound_is_generated_from_a_repaired_working_copy_once()
+    {
+        const double duration = 32;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        Directory.CreateDirectory(_root);
+        var left = Voice(duration, 20);
+        Corrupt(left, 6, 5);
+        var raw = Path.Combine(_root, "voice.f32");
+        await File.WriteAllBytesAsync(raw, System.Runtime.InteropServices.MemoryMarshal.AsBytes<float>(Interleave(left, Voice(duration, 21))).ToArray(), Ct);
+        var src = Path.Combine(_root, "damaged.mkv");   // lossless sound: the damage survives the container
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", $"testsrc2=s=640x360:r=30:d={duration}", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", raw,
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "flac", "-sample_fmt", "s32", "-shortest", src], Ct);
+        var media = await new MediaProbe(ff).ProbeAsync(src, Ct);
+
+        var data = Path.Combine(_root, "data");
+        using var store = new Store(Path.Combine(data, "db.sqlite"));
+        var project = new Project { Id = "p_audio", Name = "audio", Directory = Path.Combine(_root, "project") };
+        store.Put(Kinds.Project, project.Id, null, project);
+        var asset = new SourceAsset { Id = "a", ProjectId = project.Id, Path = src, Sha256 = new string('d', 64), Media = media };
+        store.Put(Kinds.Asset, asset.Id, project.Id, asset);
+        store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
+        var repairer = new FakeRepairer();
+        var asr = new SecondsTranscriber(duration);
+        var runner = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, Asr = asr, AudioRepairer = repairer });
+        Job Job(string id) => new() { Id = id, ProjectId = project.Id, PresetIds = ["P4"], Options = new JobOptions { Bgm = "none", Sfx = false } };
+
+        var job = await runner.GenerateAsync(Job("job1"), new SyncProgress<JobUpdate>(_ => { }), Ct);
+        Assert.Equal(JobStatus.Ready, job.Status);
+        Assert.Contains(job.Warnings, w => w.StartsWith("E-AUDIO-DAMAGE: 左チャンネルに音割れ"));
+        Assert.Contains(job.Warnings, w => w.StartsWith("E-AUDIO-PLAN:"));
+        Assert.Contains(job.Warnings, w => w == "E-AUDIO-SETUP: 初回のみ準備します。");
+        Assert.Contains(job.Warnings, w => w.Contains("音声を自動修復しました（この話者向けの追加学習あり）"));
+        Assert.Contains(job.Warnings, w => w == "E-AUDIO-REVIEW: 修復しきれていない音切れが1か所あります。聞いて確認してください: L 0:13 (190 ms)");
+
+        var used = store.Get<SourceAsset>(Kinds.Asset, asset.Id)!;
+        Assert.NotNull(used.AudioRepair);
+        Assert.Equal(src, used.OriginalPath);
+        Assert.NotEqual(src, used.Path);
+        Assert.EndsWith(".mkv", used.Path);
+        Assert.Contains($"audio-repair-v{AudioRepair.Version}", used.Path);
+        Assert.Equal((media.Width, media.Height), (used.Media.Width, used.Media.Height));
+        Assert.InRange(used.Media.Duration, duration - 0.25, duration + 0.25);
+        Assert.Equal(2, used.Media.AudioChannels);
+        Assert.NotNull(used.AudioHealth);
+        Assert.Contains($"audio-repair-v{AudioRepair.Version}", asr.LastAudio);       // the transcript is made from the repaired sound
+        // the working copy has the repaired (here: halved) sound, and the picture of the original
+        var volume = await ff.RunFfmpegAsync(["-hide_banner", "-i", used.Path, "-vn", "-af", "volumedetect", "-f", "null", "-"], Ct);
+        var original = await ff.RunFfmpegAsync(["-hide_banner", "-i", src, "-vn", "-af", "volumedetect", "-f", "null", "-"], Ct);
+        double Peak(string log) => double.Parse(System.Text.RegularExpressions.Regex.Match(log, @"max_volume: (-?[\d.]+) dB").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(Peak(original.StdErr) - Peak(volume.StdErr), 4.5, 7.5);
+
+        // the second generation uses the working copy as it is
+        var again = await runner.GenerateAsync(Job("job2"), new SyncProgress<JobUpdate>(_ => { }), Ct);
+        Assert.Equal(JobStatus.Ready, again.Status);
+        Assert.Equal(1, repairer.Calls);
+        Assert.Contains(again.Warnings, w => w.Contains("音声を自動修復しました"));
+        // a removed working copy (it is a cache file) is made again when only a render needs it
+        File.Delete(used.Path);
+        var candidate = store.List<Candidate>(Kinds.Candidate, job.Id).First();
+        var plan = store.Get<EditPlan>(Kinds.EditPlan, candidate.EditPlanId!)!;
+        await runner.RenderAsync(plan, preview: true, Ct);
+        Assert.Equal(2, repairer.Calls);
+        Assert.True(File.Exists(used.Path));
+    }
+
+    [Fact]
+    public async Task Without_a_repairer_damaged_sound_is_reported_and_used_as_it_is()
+    {
+        const double duration = 32;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        Directory.CreateDirectory(_root);
+        var left = Voice(duration, 22);
+        Corrupt(left, 6, 5);
+        var raw = Path.Combine(_root, "voice.f32");
+        await File.WriteAllBytesAsync(raw, System.Runtime.InteropServices.MemoryMarshal.AsBytes<float>(Interleave(left, Voice(duration, 23))).ToArray(), Ct);
+        var src = Path.Combine(_root, "damaged.mkv");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", $"testsrc2=s=640x360:r=30:d={duration}", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", raw,
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "flac", "-sample_fmt", "s32", "-shortest", src], Ct);
+        var media = await new MediaProbe(ff).ProbeAsync(src, Ct);
+        using var store = new Store(Path.Combine(_root, "data", "db.sqlite"));
+        var asset = new SourceAsset { Id = "a", ProjectId = "p", Path = src, Sha256 = new string('e', 64), Media = media };
+        var runner = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = Path.Combine(_root, "data") });
+        var warnings = new List<string>();
+        var used = await runner.AudioRepairAsync(asset, warnings, Ct);
+        Assert.Null(used.AudioRepair);
+        Assert.Equal(src, used.Path);
+        Assert.NotNull(used.AudioHealth);
+        Assert.Contains(warnings, w => w.StartsWith("E-AUDIO-DAMAGE:"));
+        Assert.Contains(warnings, w => w.Contains("自動修復が無効なため"));
+        Assert.True(File.Exists(AudioHealth.CacheFile(Path.Combine(_root, "data", "cache", asset.Sha256[..16]))));
+    }
+}
+
+
+

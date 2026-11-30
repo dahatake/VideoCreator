@@ -84,6 +84,24 @@ Pass counts are not fixed: H-01/H-05 can appear in both plan/final rows; masking
 
 Failed final MP4s may move to project `rejected`; do not treat them as successful publishable files.
 
+## Repairing distorted or dropped audio automatically
+
+When you add a video, a sound check runs in the background (about a minute even for a long recording; the file is never modified). What it finds appears under the video as a warning that starts with "Pre-check: ...".
+
+| Found | What it means | What happens when you generate |
+|---|---|---|
+| Distortion (periodic) | After a wireless microphone loses its link, one channel's sound is damaged in a regular pattern (rough, gritty voice) | The damaged samples are interpolated and the audio goes through the Sidon repair model. Training adapted to this speaker is run on the healthy part and used only when it is shown to help |
+| Distortion (clipping) | The sound was too loud and the waveform is flattened at full scale | Repaired with Sidon |
+| Dropout (missing sound) | Complete silence of 10 ms or more | Short ones are interpolated. Longer ones in the middle of speech are filled from the other microphone, which also picked up the same voice |
+
+Nothing else is needed from you. **Just press Generate**: repair, then captions and loudness are measured again, then automatic editing.
+
+- The first time only, the repair components (about 3 GB: PyTorch and the repair model) are downloaded to this PC. Your audio is never sent outside the PC. If your network or company rules prevent the download, ask your administrator and include the warning.
+- Time: about 20 minutes for a 37-minute two-person recording with a GPU. Much longer without one.
+- Dropouts that could not be repaired for certain (for example silence on both channels) are listed with their times in the generation warnings. Listen to them. In the generation settings, “Gaps the repair could not fill” lets you keep them (default), cut all of them out, or cut only the ones you select. Removed parts are closed up, and captions and telops follow the shortened timeline. The list appears after the first generation has repaired the sound.
+- The original video file is not changed. The repaired audio goes into a working copy (picture unchanged) that the app makes in its own folder.
+- To switch automatic repair off, set `VideoCreator:AudioRepair:Enabled` to `false` in the settings file (the warning still appears, and the audio is used as it is).
+
 ## Storage and backups
 
 | Location | Contents |

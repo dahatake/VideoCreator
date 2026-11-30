@@ -58,6 +58,8 @@ public sealed record ProjectGenerationSettings
     /// <summary>How many short videos to propose (1..<see cref="VideoCreator.Selection.SelectionService.MaxShortCount"/>).</summary>
     public int ShortCount { get; init; } = 3;
     public List<string> MaskWords { get; init; } = [];
+    public string AudioGapCut { get; init; } = "keep";
+    public List<string> AudioGapIds { get; init; } = [];
 }
 
 public enum ProperNounType { Person, Place, Organization, Product, Other }
@@ -145,6 +147,33 @@ public sealed record MeetingView
     public List<Interval> Shares { get; init; } = [];
 }
 
+/// <summary>
+/// A recording whose sound was repaired (<see cref="VideoCreator.Audio.AudioRepair"/>): <see cref="SourceAsset.Path"/>/<see cref="SourceAsset.Media"/> then describe the working copy
+/// (the picture copied as it is, the repaired sound), and this keeps the registered file. Timestamps and duration are the source's, so sync, scenes and
+/// plans stay valid; the sound itself is new, so what depends on it (transcript, loudness, laughs) is made again.
+/// </summary>
+public sealed record AudioRepairView
+{
+    public required string OriginalPath { get; init; }
+    public required MediaInfo OriginalMedia { get; init; }
+    /// <summary>What the check found before the repair.</summary>
+    public required VideoCreator.Audio.AudioHealthReport Report { get; init; }
+    public int Version { get; init; }
+    public DateTimeOffset RepairedAt { get; init; }
+    /// <summary>The speaker adaptation was trained, passed its held-out check and was used (otherwise the released Sidon is used as it is).</summary>
+    public bool AdapterUsed { get; init; }
+    /// <summary>Gaps that could not be filled for certain (listen to them): "m:ss" and length.</summary>
+    public List<string> Review { get; init; } = [];
+    /// <summary>The same gaps as <see cref="Review"/> with their times (recording time, seconds), so the edit can cut them out on request.</summary>
+    public List<AudioGap> Gaps { get; init; } = [];
+}
+
+/// <summary>A gap the repair could not fill for certain (own time of the recording; channel 0 = left / mono).</summary>
+public sealed record AudioGap(int Channel, double T0, double T1)
+{
+    public string Id(string assetId) => $"{assetId}:{(long)Math.Round(T0 * 1000, MidpointRounding.AwayFromZero)}";
+}
+
 public sealed record SourceAsset
 {
     public required string Id { get; init; }
@@ -196,14 +225,19 @@ public sealed record SourceAsset
     public bool KeepParticipants { get; init; }
     /// <summary>Set while <see cref="Path"/>/<see cref="Media"/> are the participant-free working copy of a meeting recording.</summary>
     public MeetingView? MeetingView { get; init; }
-    /// <summary>The registered file (the original, also while a meeting recording is used through its cropped copy).</summary>
-    [JsonIgnore] public string OriginalPath => MeetingView?.OriginalPath ?? Path;
-    /// <summary>Identifies the picture of <see cref="Path"/>: the file hash, plus the crop while the cropped working copy is used.</summary>
-    [JsonIgnore] public string ContentKey => MeetingView == null ? Sha256 : $"{Sha256}|{ViewFolder}";
-    /// <summary>Sub-folder for analysis of the cropped working copy inside the file's cache folder ("" for the registered picture).</summary>
-    [JsonIgnore] public string ViewFolder => MeetingView is { Crop: var c } ? $"meeting-{c.X}_{c.Y}_{c.W}_{c.H}" : "";
-    /// <summary>This asset as registered (the meeting crop undone).</summary>
-    public SourceAsset Registered() => MeetingView is { } v ? this with { Path = v.OriginalPath, Media = v.OriginalMedia, MeetingView = null, PipContent = null } : this;
+    /// <summary>The result of the sound check made when the file was registered (null = not checked yet): damaged samples and gaps, repaired when a video is made.</summary>
+    public VideoCreator.Audio.AudioHealthReport? AudioHealth { get; init; }
+    /// <summary>Set while <see cref="Path"/>/<see cref="Media"/> are the working copy with the repaired sound.</summary>
+    public AudioRepairView? AudioRepair { get; init; }
+    /// <summary>The registered file (the original, also while a meeting recording or a repaired copy is used instead).</summary>
+    [JsonIgnore] public string OriginalPath => AudioRepair?.OriginalPath ?? MeetingView?.OriginalPath ?? Path;
+    /// <summary>Identifies the picture and sound of <see cref="Path"/>: the file hash, plus the crop or the repair while a working copy is used.</summary>
+    [JsonIgnore] public string ContentKey => ViewFolder.Length == 0 ? Sha256 : $"{Sha256}|{ViewFolder}";
+    /// <summary>Sub-folder for analysis of a working copy inside the file's cache folder ("" for the registered file).</summary>
+    [JsonIgnore] public string ViewFolder => MeetingView is { Crop: var c } ? $"meeting-{c.X}_{c.Y}_{c.W}_{c.H}" : AudioRepair is { } r ? $"audio-repair-v{r.Version}" : "";
+    /// <summary>This asset as registered (the meeting crop and the sound repair undone).</summary>
+    public SourceAsset Registered() => MeetingView is { } v ? this with { Path = v.OriginalPath, Media = v.OriginalMedia, MeetingView = null, PipContent = null }
+        : AudioRepair is { } r ? this with { Path = r.OriginalPath, Media = r.OriginalMedia, AudioRepair = null } : this;
 
     /// <summary>This asset's own time for master time <paramref name="masterT"/> (identity for the master itself).</summary>
     public double CameraTime(double masterT, string masterId) => Id == masterId ? masterT : masterT + (SyncMap.Count > 0 ? MapDelay(masterT) : SyncOffset + SyncDriftPpm * 1e-6 * masterT);
@@ -665,6 +699,8 @@ public sealed record EditPlan
     public Provenance Provenance { get; init; } = new();
     public SeriesInfo? Series { get; init; }
     public Interval? BodyRange { get; init; }
+    /// <summary>Seconds of <see cref="BodyRange"/> cut out on request (gaps the sound repair could not fill); the body is that much shorter than its range.</summary>
+    public double BodyCutSeconds { get; init; }
     /// <summary>Opening / closing videos and scene-change cards placed between timeline clips. Telops, SFX and chapters stay on the BODY timeline; see Planning.InsertMap.</summary>
     public List<Insert> Inserts { get; init; } = [];
     /// <summary>Review acknowledgements, excluded from the rendered-content fingerprint.</summary>
@@ -860,6 +896,12 @@ public sealed record JobOptions
     /// <summary>伏せ字: words hidden as ● in every telop/SRT/card, with the dialogue under them replaced by a tone (Planning.Masking).</summary>
     public List<string> MaskWords { get; init; } = [];
     /// <summary>
+    /// Gaps the sound repair could not fill (<see cref="AudioRepairView.Gaps"/>): keep (default, they stay in the video) | all (cut every one out of the edit) |
+    /// selected (cut those in <see cref="AudioGapIds"/>). See <see cref="VideoCreator.Audio.AudioGapCuts"/>.
+    /// </summary>
+    public string AudioGapCut { get; init; } = "keep";
+    public List<string> AudioGapIds { get; init; } = [];
+    /// <summary>
     /// True (default): reuse the analysis made for the same source by an earlier run (proxy, transcript, signals, laughter, faces, screen activity,
     /// topic vectors, automatic sync). False: redo all of it from the source (e.g. after an app update); manual sync offsets and speakers are kept.
     /// </summary>
@@ -970,3 +1012,4 @@ public sealed record RenderReproducibility
 }
 
 public sealed record HashedFile(string Path, string Sha256);
+

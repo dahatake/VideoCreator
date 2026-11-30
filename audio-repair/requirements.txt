@@ -1,0 +1,8 @@
+numpy
+scipy
+soundfile
+soxr
+transformers
+huggingface_hub
+pystoi
+

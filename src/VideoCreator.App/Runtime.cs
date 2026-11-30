@@ -56,6 +56,9 @@ public sealed class Runtime
     public AudioLibrary Audio { get; }
     public FaceService Faces { get; }
     public string UpscaleModel { get; }
+    /// <summary>Repairs damaged sound (null = switched off in the settings).</summary>
+    public VideoCreator.Audio.IAudioRepairer? AudioRepairer { get; }
+    public AudioHealthWorker AudioHealthCheck { get; }
 
     public Runtime(AppOptions o, ILogger<Runtime> log, HttpClient? speechHttp = null)
     {
@@ -74,7 +77,9 @@ public sealed class Runtime
         Audio = new AudioLibrary(Ff, Path.Combine(o.ResolvedDataDir, "audio"));
         Faces = new FaceService(Ff, o.FaceModel ?? Path.Combine(FindUp(Path.Combine("tools", "models")) ?? "", "ultraface.onnx"));
         UpscaleModel = o.UpscaleModel ?? Path.Combine(FindUp(Path.Combine("tools", "models")) ?? "", SuperResolution.ModelFile);
+        AudioRepairer = o.AudioRepair.Enabled ? new VideoCreator.Audio.PythonAudioRepairer(Ff, o.AudioRepair, Path.Combine(o.ResolvedDataDir, "audio-repair"), FindUp("audio-repair"), s => _log.LogInformation("{Msg}", s)) : null;
         Store = new Store(Path.Combine(o.ResolvedDataDir, "videocreator.db"));
+        AudioHealthCheck = new AudioHealthWorker(this, _log);
         var presetsDir = o.PresetsDir ?? FindUp("presets") ?? throw new DirectoryNotFoundException("presets folder not found");
         Presets = PresetStore.LoadDirectory(presetsDir).ToDictionary(p => p.Id);
         AiSettings = new AiSettingsStore(Path.Combine(o.ResolvedDataDir, "ai-settings.json"), AiSettingsStore.DefaultProtector());
@@ -208,7 +213,8 @@ public sealed class Runtime
     public PipelineRunner CreateRunner() => new(new PipelineServices
     {
         Ff = Ff, Store = Store, Presets = Presets, DataDir = _o.ResolvedDataDir, Asr = Asr, AsrForLanguage = AsrForLanguage, Llm = Llm, Embedder = Embedder, Dictionary = _o.Dictionary, SelectionCharBudget = _o.Llm.SingleCallCharBudget,
-        Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, ImageGenerator = ImageGenerator,
+        Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, AudioRepairer = AudioRepairer, ImageGenerator = ImageGenerator,
         ResolveImageDeployment = legacy => !string.IsNullOrWhiteSpace(Foundry?.ImageDeployment) ? Foundry.ImageDeployment.Trim() : legacy,
     });
 }
+

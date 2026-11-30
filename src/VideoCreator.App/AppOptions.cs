@@ -17,6 +17,8 @@ public sealed class AppOptions
     public string? FaceModel { get; set; }
     /// <summary>Real-ESRGAN animevideov3 ONNX used to upscale small opening/closing videos (default tools/models/realesr-animevideov3.onnx).</summary>
     public string? UpscaleModel { get; set; }
+    /// <summary>Damaged sound (periodic distortion, clipping, gaps) is found when a file is registered and repaired when a video is generated.</summary>
+    public VideoCreator.Audio.AudioRepairOptions AudioRepair { get; set; } = new();
     public AsrOptions Asr { get; set; } = new();
     public LlmOptions Llm { get; set; } = new();
     public List<string> Dictionary { get; set; } = [];
@@ -51,3 +53,4 @@ public sealed class LlmOptions
     public string? CopilotModel { get; set; }
     public int SingleCallCharBudget { get; set; } = VideoCreator.Selection.SelectionService.DefaultCharBudget;
 }
+

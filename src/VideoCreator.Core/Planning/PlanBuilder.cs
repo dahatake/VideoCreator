@@ -46,6 +46,19 @@ public static class PlanBuilder
         bool keepBody = window != null && !p.Short && r.Part == null;
         if (window != null && segs.Any(s => s.T0 < window.Range.T0 || s.T1 > window.Range.T1 || s.Length < 0.1))
             throw new PlanException("E-TRIM-RANGE", "編集区間は保存した本編範囲内にしてください。");
+        // gaps the sound repair could not fill, when the user chose to cut them
+        var uncutSegs = segs;
+        var gapCuts = VideoCreator.Audio.AudioGapCuts.Resolve(master, r.Job.Options.AudioGapCut, r.Job.Options.AudioGapIds);
+        if (gapCuts.Count > 0)
+        {
+            var cutSegs = VideoCreator.Audio.AudioGapCuts.Subtract(segs, gapCuts);
+            var applied = VideoCreator.Audio.AudioGapCuts.Applied(segs, gapCuts);
+            if (applied.Count > 0 && cutSegs.Sum(x => x.Length) < segs.Sum(x => x.Length) - 1e-6)
+            {
+                notes.Add($"修復できなかった音切れ {applied.Count} か所を編集から除きました");
+                segs = cutSegs;
+            }
+        }
         var planningTr = window != null && !keepBody ? window.Slice(tr) : tr;
         var planningSig = window != null && !keepBody ? window.Slice(sig) : sig;
         var planningMedia = window != null && !keepBody ? master.Media with { Duration = window.Range.Length } : master.Media;
@@ -275,7 +288,8 @@ public static class PlanBuilder
             SceneDescriptions = r.Job.Options.SceneDescriptions ? scenes : null,
             ProgramName = r.Job.Options.SceneDescriptions ? ProgramNameFor(r.Job.Options.ProgramName, maskWords) : null,
             TodayAgenda = r.Job.Options.TodayAgenda ? scenes : null,
-            BodyRange = keepBody ? new Interval(segs.Min(s => s.T0), segs.Max(s => s.T1)) : null,
+            BodyRange = keepBody ? new Interval(uncutSegs.Min(s => s.T0), uncutSegs.Max(s => s.T1)) : null,
+            BodyCutSeconds = keepBody ? Math.Max(0, uncutSegs.Sum(s => s.Length) - segs.Sum(s => s.Length)) : 0,
             TelopFaces = r.Assets.ToDictionary(a => a.Id, a => new TelopFaceSource(a.Media, r.Faces.GetValueOrDefault(a.Id) ?? [])),
         };
         var layout = Rendering.TelopLayout.Resolve(plan, p);

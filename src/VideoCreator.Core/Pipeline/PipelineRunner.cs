@@ -43,6 +43,8 @@ public sealed class PipelineServices
     public Action<string> Log { get; init; } = _ => { };
     public AudioLibrary? Audio { get; init; }
     public FaceService? Faces { get; init; }
+    /// <summary>Repairs damaged sound found by the pre-check (null = damage is only reported).</summary>
+    public IAudioRepairer? AudioRepairer { get; init; }
     /// <summary>Real-ESRGAN model for final-render super-resolution of magnified screen content (null/missing = lanczos only).</summary>
     public string? UpscaleModel { get; init; }
     public MediaProbe Probe => new(Ff);
@@ -155,6 +157,89 @@ public sealed class PipelineRunner(PipelineServices s)
         finally { gate.Release(); }
     }
 
+    /// <summary>
+    /// The sound check of a recording (cached with the file's other analysis): damaged samples and gaps. Reports of older detectors are made again.
+    /// </summary>
+    public async Task<AudioHealthReport> AudioHealthAsync(SourceAsset a, CancellationToken ct, IProgress<double>? progress = null)
+    {
+        var reg = a.Registered();
+        if (!File.Exists(reg.Path)) throw new PipelineException("E-ING-UNSUPPORTED", $"素材のファイルが見つかりません: {reg.Path}");
+        return await AudioHealth.ScanAsync(s.Ff, reg.Path, reg.Media, AudioHealth.CacheFile(BaseCacheDir(reg)), ct, progress);
+    }
+
+    /// <summary>The sound check never stops a generation: when it cannot run (file missing, undecodable audio) the later steps report that themselves.</summary>
+    async Task<AudioHealthReport?> TryAudioHealthAsync(SourceAsset a, CancellationToken ct)
+    {
+        try { return await AudioHealthAsync(a, ct); }
+        catch (Exception ex) when (ex is IOException or FFmpegException or PipelineException)
+        {
+            s.Log($"sound check of {Path.GetFileName(a.Path)} skipped: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A recording as it is used: when its sound is damaged (periodic distortion, clipping, audible gaps) the sound is repaired and the recording is
+    /// used through a working copy (the picture copied as it is, the repaired sound), unless it already is in that state. Meeting recordings are left alone.
+    /// The pre-check warnings and a summary of the repair go to <paramref name="warnings"/>.
+    /// </summary>
+    public async Task<SourceAsset> AudioRepairAsync(SourceAsset a, List<string> warnings, CancellationToken ct, IProgress<AudioRepairProgress>? progress = null)
+    {
+        if (a.Media.AudioChannels == 0 || a.MeetingRecording || a.MeetingView != null) return a;
+        var reg = a.Registered();
+        string name = Path.GetFileName(reg.Path);
+        var report = await TryAudioHealthAsync(reg, ct);
+        if (report == null) return a;
+        if (a.AudioHealth != report && a.AudioRepair == null) a = a with { AudioHealth = report };
+        if (!report.NeedsRepair) return a.AudioRepair == null ? a : reg with { AudioHealth = report };
+        var repairer = s.AudioRepairer;
+        if (a.AudioRepair is { } cur && cur.Version == AudioRepair.Version && File.Exists(a.Path))
+        {
+            warnings.AddRange(RepairSummary(name, cur));
+            return a;
+        }
+        warnings.AddRange(AudioRepair.Warnings(report, repairer?.SetupNeeded));
+        if (repairer == null)
+        {
+            warnings.Add($"{name}: 自動修復が無効なため、音声をそのまま使います");
+            return reg with { AudioHealth = report };
+        }
+        await repairer.EnsureReadyAsync(progress, ct);
+        var work = AudioRepair.WorkDir(BaseCacheDir(reg));
+        var outcome = await repairer.RepairAsync(reg.Path, reg.Media, report, work, progress, ct);
+        var dest = AudioRepair.WorkingCopyPath(work, reg.Path);
+        MediaInfo media;
+        try
+        {
+            progress?.Report(new AudioRepairProgress(0.99, "修復した音声を映像と合わせています"));
+            media = await AudioRepair.MakeWorkingCopyAsync(s.Ff, s.Probe, reg.Path, outcome.Output, AudioHealth.ChannelsOf(reg.Media), dest, ct, duration: reg.Media.Duration);
+        }
+        finally
+        {
+            foreach (var f in new[] { outcome.Output, Path.Combine(work, "source.f32") }) try { File.Delete(f); } catch (IOException) { }
+        }
+        if (Math.Abs(media.Duration - reg.Media.Duration) > 0.25 || media.AudioChannels == 0 || media.Width != reg.Media.Width || media.Height != reg.Media.Height)
+            throw new PipelineException("E-AUDIO-REPAIR", $"{name}: 音声を直した動画の長さか大きさが元と一致しません（元 {reg.Media.Duration:0.##} 秒、作成 {media.Duration:0.##} 秒）");
+        // the copy keeps the picture's frame timing; only the sound is new
+        media = media with { Vfr = media.Vfr || reg.Media.Vfr, Rotation = reg.Media.Rotation };
+        var view = new AudioRepairView
+        {
+            OriginalPath = reg.Path, OriginalMedia = reg.Media, Report = report, Version = AudioRepair.Version, RepairedAt = DateTimeOffset.UtcNow, AdapterUsed = outcome.AdapterUsed,
+            Review = outcome.Review.Select(r => $"{(report.Channels == 1 ? "M" : r.Channel == 0 ? "L" : "R")} {AudioRepair.Clock(r.T0)} ({r.DurationMs:0} ms)").ToList(),
+            Gaps = outcome.Review.Select(r => new AudioGap(r.Channel, r.T0, r.T0 + r.DurationMs / 1000)).ToList(),
+        };
+        var repaired = reg with { AudioHealth = report, AudioRepair = view, Path = dest, Media = media };
+        warnings.AddRange(RepairSummary(name, view, outcome.AdapterNote));
+        s.Log($"audio repair {name}: {outcome.Seconds:F0}s on {outcome.Device}, adapter {(outcome.AdapterUsed ? "used" : outcome.AdapterNote ?? "off")}, {outcome.Review.Count} gaps to review");
+        return repaired;
+    }
+
+    static IEnumerable<string> RepairSummary(string name, AudioRepairView v, string? adapterNote = null)
+    {
+        yield return $"{name}: 音声を自動修復しました（" + (v.AdapterUsed ? "この話者向けの追加学習あり" : "追加学習なし") + "）。修復の前後で字幕と音量を取り直しています";
+        if (v.Review.Count > 0)
+            yield return $"E-AUDIO-REVIEW: 修復しきれていない音切れが{v.Review.Count}か所あります。聞いて確認してください: " + string.Join(", ", v.Review.Take(5)) + (v.Review.Count > 5 ? $" +{v.Review.Count - 5}" : "");
+    }
     static void MeetingWarnings(string name, SourceAsset a, double coverage, List<Interval> shares, List<string> warnings)
     {
         if (coverage >= 0.9) return;
@@ -313,7 +398,7 @@ public sealed class PipelineRunner(PipelineServices s)
         var provider = s.Asr?.Name ?? "none";
         language ??= LanguageFor(a);
         var localeKey = language == "ja-JP" ? "" : language + "|";
-        var key = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(provider + "|" + localeKey + string.Join("|", phrases))))[..12];
+        var key = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(provider + "|" + localeKey + string.Join("|", phrases) + (a.AudioRepair is { } r ? "|sound-repair-v" + r.Version : ""))))[..12];
         return Path.Combine(BaseCacheDir(a), $"transcript_{key}.json");
     }
 
@@ -461,6 +546,18 @@ public sealed class PipelineRunner(PipelineServices s)
                 assets = assets.Select(x => x.Id == v.Id ? v : x).ToList();
                 if (main.Id == v.Id) main = v;
             }
+        }
+
+        // damaged sound (periodic distortion, clipping, audible gaps) is repaired before anything is analysed: transcript, loudness and the render use the repaired sound
+        for (int i = 0; i < used.Count; i++)
+        {
+            var a = used[i];
+            var v = await AudioRepairAsync(a, warnings, ct, new SyncProgress<AudioRepairProgress>(p => Stage(JobStatus.Ingesting, 0.01 + 0.09 * p.Fraction, "音声を自動修復しています", p.Fraction, p.Message)));
+            if (v == a) continue;
+            s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
+            used[i] = v;
+            assets = assets.Select(x => x.Id == v.Id ? v : x).ToList();
+            if (main.Id == v.Id) main = v;
         }
 
         const string proxyMsg = "解析用のプロキシを作成しています";
@@ -1066,6 +1163,15 @@ public sealed class PipelineRunner(PipelineServices s)
             s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
             assets[v.Id] = v;
         }
+        // the working copy with the repaired sound is a cache file too: made again (the repair itself is cached) when it was removed
+        foreach (var a in assets.Values.Where(a => a.AudioRepair != null && !File.Exists(a.Path)).ToList())
+        {
+            progress?.Report((0, "音声を修復し直しています"));
+            var v = await AudioRepairAsync(a.Registered(), [], ct);
+            if (v.ViewFolder != a.ViewFolder) throw new PipelineException("E-PLAN-STALE", "音声の修復の版が変わったため、この編集計画は使えません。もう一度生成してください");
+            s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
+            assets[v.Id] = v;
+        }
         var preset = s.Presets[plan.Preset.Id];
         var ctx = QaContextFor(plan);
         var persist = renderId == null;
@@ -1389,3 +1495,5 @@ public sealed class QaBlockedException(List<QaResult> failures) : Exception("自
 {
     public List<QaResult> Failures { get; } = failures;
 }
+
+

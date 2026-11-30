@@ -132,5 +132,22 @@ dotnet test --project tests\VideoCreator.Tests
 [global.json](../../global.json) 指定 Microsoft.Testing.Platform runner。测试数量会变化，不将固定数值作为验收标准。修改 UI 包时使用 [ui/package.json](../../ui/package.json) 的 `npm run build`；E2E 对运行中的应用使用 `node e2e.mjs <视频> <URL>`。E2E 涉及外部服务、费用和已有截图更新，请指定隔离保存位置。
 
 本次资料制作中实际执行的验证单独记录于[验证与维护](verification.md)。
+
+## 8. 音频预检查与自动修复
+
+素材的音频可能已损坏（无线麦克风连接中断后出现的周期性失真、削波、静音缺口）。应用会在登记文件时判定，并在生成开始时自动修复。
+
+| 组成部分 | 位置 | 作用 |
+|---|---|---|
+| 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 将音频解码一次并判定。周期性失真通过“32 个采样位置各自二阶差分大小”的偏差发现，削波通过满幅连续段发现，中断通过完全为 0 的连续段发现。结果缓存为 `audio-health.v1.json` |
+| 修复 | `audio-repair/vcrepair`（Python） | 依次进行损坏位置插值、Sidon（东京大学，MIT）处理、时间偏移校正。对周期性失真，会用同一说话人的正常音频制作训练样本对，并追加训练放在 Sidon 两个阶段之间的小型修正网络，仅当保留的音频确认有改善时才使用 |
+| 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v1/` 中生成带有修复后音频（FLAC）的工作副本，将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成 |
+| 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 在 `DataDir/audio-repair/env` 中创建专用的 Python 3.12 和 PyTorch（CUDA 12.4 或 CPU）。PyTorch 的分发文件会按其公开的 SHA-256 校验 |
+
+- 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）。`Enabled=false` 时只显示警告，不修复音频。
+- 判定在内存中进行，不写入文件。对一段 13 GB、37 分钟的真实录音约需 8 秒。
+- 追加训练不会改变 Sidon 的特征提取器（w2v-BERT 2.0），因为发布版的权重是固定的；训练的是其输出与声码器之间的残差网络。
+- 验证范围：32 采样周期的失真仅在一段使用 Shure MoveMic（经 MOTIV Video 录制）的录音上得到验证。除削波和中断外，不检测其他原因造成的失真。未在 Windows（x64）以外的平台上测试。
+- 测试位于 `AudioHealthTests`（对人工损坏音频的判定、工作副本的生成与复用、渲染时重新生成）。
 ---
 

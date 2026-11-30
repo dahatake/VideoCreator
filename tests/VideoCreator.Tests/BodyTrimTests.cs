@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -185,6 +185,26 @@ public sealed class BodyTrimTests
         else Assert.Null(plan.TodayAgenda);
         Assert.Equal((290d, 290d, double.PositiveInfinity), QaEngine.DurationRange(plan, p));
         Assert.Equal((p.Target.Min, p.Target.Max, 180d), QaEngine.DurationRange(plan with { BodyRange = null }, p));
+    }
+
+    [Fact]
+    public async Task Chosen_unrepaired_gaps_are_cut_out_of_the_body_and_the_timeline_closes_up()
+    {
+        var main = Asset();
+        main = main with { AudioRepair = new AudioRepairView { OriginalPath = main.Path, OriginalMedia = main.Media, Report = new() { Duration = main.Media.Duration }, Gaps = [new(0, 8.0, 8.3)] } };
+        var p = Fixtures.Presets["P4"];
+        var candidate = new Candidate { Id = "body", Segments = [new(2, 18)] };
+        async Task<EditPlan> Plan(string mode)
+        {
+            var job = new Job { Id = "j", ProjectId = "p", PresetIds = [p.Id], Options = new() { Bgm = "none", Sfx = false, BodyTrim = new(main.Id, 2, 18), AudioGapCut = mode } };
+            return (await PlanBuilder.BuildAsync(new(candidate, Speech(), Fixtures.Signals(Speech()), p, [main], main, "p", job, new Dictionary<string, List<FaceSample>>(), null, null), TestContext.Current.CancellationToken)).Plan;
+        }
+        Assert.Equal(16, (await Plan("keep")).Duration, 6);
+        var cut = await Plan("all");
+        Assert.Equal(16 - 0.4, cut.Duration, 3);
+        Assert.DoesNotContain(cut.Timeline, c => c.Role == "body" && c.MasterIn < 8.3 && c.MasterOut > 8.0);
+        Assert.Equal(2, cut.Timeline[0].MasterIn);
+        Assert.Equal(18, cut.Timeline[^1].MasterOut, 6);
     }
 
     [Fact]

@@ -36,6 +36,12 @@ Real-ESRGAN realesr-animevideov3: BSD-3-Clause, Xintao Wang and contributors.
   ONNX export: https://huggingface.co/skillsafe-ai/realesr-animevideov3
 
 Other .NET dependencies and their versions are declared in the project files.
+
+Audio repair (downloaded to the user's PC on first use, not bundled): Sidon speech restoration, MIT
+  (code: https://github.com/sarulab-speech/Sidon; model: https://huggingface.co/sarulab-speech/sidon-v0.1, marked MIT),
+  facebook/w2v-bert-2.0 feature extractor settings (MIT), PyTorch / torchaudio (BSD-3-Clause, https://pytorch.org),
+  uv (MIT or Apache-2.0, https://github.com/astral-sh/uv), and the Python packages in audio-repair/requirements.txt under their own licenses.
+  Check the license of every downloaded component before redistributing it with the app.
 Windows builds also include the DirectML redistributable used by ONNX Runtime
 (GPU acceleration). Its license and notices are under licenses/DirectML-*.
 macOS builds use the CPU build of ONNX Runtime and do not include DirectML.

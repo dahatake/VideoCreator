@@ -132,5 +132,22 @@ dotnet test --project tests\VideoCreator.Tests
 [global.json](../../global.json) selects Microsoft.Testing.Platform. Test counts change; do not use a fixed count as acceptance. UI bundle: [ui/package.json](../../ui/package.json) `npm run build`. Against a running app: `node e2e.mjs <video> <URL>`. E2E may use paid external services/update existing screenshots; isolate storage.
 
 Documentation-production checks are recorded separately in [verification](verification.md).
+
+## 8. Sound pre-check and automatic repair
+
+A recording's sound can be damaged (periodic distortion after a wireless microphone loses its link, clipping, dropouts). It is judged when the file is registered and repaired automatically at the start of generation.
+
+| Part | Where | Role |
+|---|---|---|
+| Detection | `VideoCreator.Core/Audio/AudioHealth.cs` | Decodes the sound once and judges it. Periodic distortion shows as an imbalance in the size of the second difference at each of 32 sample positions, clipping as runs at full scale, dropouts as runs of exact zeros. The result is cached as `audio-health.v1.json` |
+| Repair | `audio-repair/vcrepair` (Python) | Interpolates the wrong positions, runs Sidon (University of Tokyo, MIT), then corrects the timing drift. For periodic distortion it builds training pairs from the same speaker's healthy sound and trains a small correction network placed between Sidon's two stages; it is used only if held-out sound improves |
+| Integration | `PipelineRunner.AudioRepairAsync` | Called at the start of generation (before analysis). The picture is copied as it is and a working copy with the repaired sound (FLAC) is made in `cache/<sha>/audio-repair-v1/`; the asset's `Path` points to it while `OriginalPath` keeps the registered file. Transcript, loudness and laughs are made again from the repaired sound |
+| Setup | `PythonAudioRepairer` | On first use, uv creates a private Python 3.12 and PyTorch (CUDA 12.4 or CPU) in `DataDir/audio-repair/env`. PyTorch downloads are verified against their published SHA-256 |
+
+- Settings are under `VideoCreator:AudioRepair` (`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`). With `Enabled=false` only the warning is shown and the sound is not repaired.
+- Detection runs in memory and writes no files. It took about 8 seconds on a real 13 GB, 37-minute recording.
+- The adaptation does not change Sidon's feature extractor (w2v-BERT 2.0) because the released weights are frozen; what is trained is a residual network between its output and the vocoder.
+- Scope of verification: the 32-sample periodic distortion was verified on one recording made with a Shure MoveMic (captured in MOTIV Video). Distortion from other causes is not detected apart from clipping and dropouts. Platforms other than Windows (x64) are untested.
+- Tests are in `AudioHealthTests` (detection on synthetic damaged sound, making and reusing the working copy, making it again at render time).
 ---
 

@@ -317,3 +317,35 @@ export const serverPatterns = [
   [/^(.+) の思考レベルは (.+) から選んでください$/, ["{0} の思考レベルは {1} から選んでください","Choose a reasoning effort for {0} from {1}.","请从 {1} 中选择 {0} 的思考级别。","{0}의 사고 수준은 {1} 중에서 선택하세요."]],
   [/^(.+) は長いコンテキスト（Long context）に対応していません$/, ["{0} は長いコンテキスト（Long context）に対応していません","{0} does not support long context.","{0} 不支持长上下文（Long context）。","{0}은(는) 긴 컨텍스트(Long context)를 지원하지 않습니다."]],
 ];
+
+// Sound check and automatic repair of damaged sound (AudioRepair.Warnings, PipelineRunner.AudioRepairAsync)
+const audioChannels = [
+  ['左チャンネル', 'the left channel', '左声道', '왼쪽 채널'],
+  ['右チャンネル', 'the right channel', '右声道', '오른쪽 채널'],
+  ['音声', 'the audio', '音频', '오디오'],
+];
+const audioDamage = [
+  ['周期的な歪み', 'periodic distortion', '周期性失真', '주기적 왜곡'],
+  ['振幅の頭打ち', 'clipping (the waveform is flattened at full scale)', '削波（波形在满幅处被削平）', '클리핑(파형이 최대 진폭에서 잘림)'],
+];
+const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+for (const c of audioChannels) {
+  for (const k of audioDamage) {
+    const ja = `E-AUDIO-DAMAGE: ${c[0]}に音割れ（${k[0]}）を検出しました（{0}）。`;
+    serverPatterns.push([new RegExp('^' + escapeRe(ja).replace(escapeRe('{0}'), '(.+)') + '$'), [ja,
+      `Pre-check: ${c[1]} has audio distortion — ${k[1]} (${'{0}'}).`,
+      `预检查：${c[2]}出现音频失真——${k[2]}（{0}）。`,
+      `사전 점검: ${c[3]}에 오디오 왜곡이 있습니다 — ${k[3]}({0}).`]]);
+  }
+}
+serverPatterns.push(
+  [/^E-AUDIO-GAPS: 音切れ（無音の欠落）が(\d+)か所あり、うち発話の途中が(\d+)か所です。$/, ['E-AUDIO-GAPS: 音切れ（無音の欠落）が{0}か所あり、うち発話の途中が{1}か所です。', 'Pre-check: {0} dropout(s) (stretches of digital silence), {1} of them in the middle of speech.', '预检查：有 {0} 处音频中断（静音缺口），其中 {1} 处在说话途中。', '사전 점검: 음 끊김(무음 구간)이 {0}곳 있으며 그중 {1}곳은 말하는 도중입니다.']],
+  [/^E-AUDIO-PLAN: 生成の前に自動で修復します（約(\d+)分の追加処理。操作は不要です）。$/, ['E-AUDIO-PLAN: 生成の前に自動で修復します（約{0}分の追加処理。操作は不要です）。', 'The audio is repaired automatically before generation (about {0} extra minutes, nothing for you to do).', '生成前会自动修复音频（约需额外 {0} 分钟，无需任何操作）。', '생성하기 전에 오디오를 자동으로 복구합니다(약 {0}분 추가, 따로 할 일은 없습니다).']],
+  [/^E-AUDIO-REVIEW: 修復しきれていない音切れが(\d+)か所あります。聞いて確認してください: (.+)$/, ['E-AUDIO-REVIEW: 修復しきれていない音切れが{0}か所あります。聞いて確認してください: {1}', '{0} dropout(s) could not be repaired for certain. Please listen to them (L/R = channel, time, length): {1}', '有 {0} 处音频中断未能确定修复，请听一听确认（L/R=声道、时间、长度）：{1}', '확실히 복구하지 못한 음 끊김이 {0}곳 있습니다. 들어서 확인하세요(L/R=채널, 시각, 길이): {1}']],
+  [/^(.+): 音声を自動修復しました（この話者向けの追加学習あり）。修復の前後で字幕と音量を取り直しています$/, ['{0}: 音声を自動修復しました（この話者向けの追加学習あり）。修復の前後で字幕と音量を取り直しています', '{0}: the audio was repaired automatically (with training adapted to this speaker). Captions and loudness are measured again on the repaired audio.', '{0}：已自动修复音频（含针对该说话人的追加训练）。字幕和音量将基于修复后的音频重新处理。', '{0}: 오디오를 자동으로 복구했습니다(이 화자에 맞춘 추가 학습 포함). 복구한 오디오로 자막과 음량을 다시 구합니다.']],
+  [/^(.+): 音声を自動修復しました（追加学習なし）。修復の前後で字幕と音量を取り直しています$/, ['{0}: 音声を自動修復しました（追加学習なし）。修復の前後で字幕と音量を取り直しています', '{0}: the audio was repaired automatically (without speaker-specific training). Captions and loudness are measured again on the repaired audio.', '{0}：已自动修复音频（未进行针对说话人的追加训练）。字幕和音量将基于修复后的音频重新处理。', '{0}: 오디오를 자동으로 복구했습니다(화자별 추가 학습 없음). 복구한 오디오로 자막과 음량을 다시 구합니다.']],
+  [/^(.+): 自動修復が無効なため、音声をそのまま使います$/, ['{0}: 自動修復が無効なため、音声をそのまま使います', '{0}: automatic repair is switched off, so the audio is used as it is.', '{0}：自动修复已关闭，将按原样使用音频。', '{0}: 자동 복구가 꺼져 있어 오디오를 그대로 사용합니다.']],
+);
+serverMessages.push(
+  ['E-AUDIO-SETUP: 初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復モデル）をこの PC に取得します。音声は PC の外へ送りません。', 'First-time setup: the audio repair components (about 3 GB: PyTorch and the repair model) are downloaded to this PC. Your audio is never sent outside the PC.', '首次需要：将音频修复组件（约 3 GB，包含 PyTorch 和修复模型）下载到此电脑。音频不会发送到电脑之外。', '처음 한 번만: 오디오 복구 구성 요소(약 3 GB, PyTorch와 복구 모델)를 이 PC에 내려받습니다. 오디오는 PC 밖으로 보내지 않습니다.'],
+);
