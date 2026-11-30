@@ -77,6 +77,16 @@ public sealed class QaApprovalTests : IAsyncLifetime
     async Task<HttpResponseMessage> Approve(JsonElement view, bool approved, params Api.QaApprovalTarget[] targets) =>
         await _http.PutAsJsonAsync($"/api/editplans/{PlanId}/qa/approval",
             new Api.QaApprovalRequest(view.GetProperty("plan_hash").GetString(), targets.ToList(), approved), Json.Options, Ct);
+    static Api.QaApprovalTarget[] Executed(JsonElement view) =>
+        view.GetProperty("qa").EnumerateArray().Where(q => q.GetProperty("status").GetString() != "not_run").Select(Target).ToArray();
+    async Task<HttpResponseMessage> ApproveAll(JsonElement view, Api.QaApprovalTarget[]? checks = null, bool approved = true, string? planHash = null) =>
+        await _http.PutAsJsonAsync($"/api/editplans/{PlanId}/qa/approval", new
+        {
+            plan_hash = planHash ?? view.GetProperty("plan_hash").GetString(),
+            checks = checks ?? Executed(view),
+            approved,
+            approve_all = true,
+        }, Json.Options, Ct);
 
     [Fact]
     public async Task Individual_and_bulk_approvals_persist_without_waiving_checks_or_invalidating_content()
@@ -111,6 +121,152 @@ public sealed class QaApprovalTests : IAsyncLifetime
         Assert.False(Approved(Check(view, "S-01")));
         Assert.True(Approved(Check(view, "H-08")));
         Assert.DoesNotContain(Plan.QaApprovals!, a => a.CheckId == "S-01");
+    }
+
+    [Fact]
+    public async Task Force_bulk_approval_saves_all_content_and_rechecks_after_plan_and_candidate_changes()
+    {
+        var plan = Plan with
+        {
+            Preset = Fixtures.Presets["P13"].Ref,
+            Telops = [Plan.Telops[0], new Telop { Id = "disabled", Text = "非表示", Start = 2, End = 3, Enabled = false, Approved = false }],
+            Inserts = [
+                new Insert { Id = "card", Kind = "card", Text = "場面転換", At = 10, Duration = 1, Approved = false },
+                new Insert { Id = "disabled-card", Kind = "card", Text = "非表示", Enabled = false, Approved = false },
+                new Insert { Id = "opening", Kind = "opening", Enabled = false, Approved = false },
+            ],
+            Ticker = new NewsTicker { Items = [
+                new NewsTickerItem { Id = "news", Text = "速報", SourceUrl = "https://example.test/news", Approved = false },
+                new NewsTickerItem { Id = "disabled-news", Text = "非表示", SourceUrl = "https://example.test/other", Enabled = false, Approved = false },
+            ] },
+        };
+        Rt.Store.Put(Kinds.EditPlan, PlanId, plan.ProjectId, plan);
+        var hash = EditPlanFingerprint.Of(plan);
+        Rt.Store.Put(Kinds.Render, "preview", PlanId, new Render
+        {
+            Id = "preview", EditplanId = PlanId, Kind = "preview", Path = Path.Combine(_root, "preview.mp4"), PlanHash = hash,
+            Qa = [
+                new QaResult("H-11", QaStatus.Pass, "0", "0", "grounding") { Stage = "plan", PlanHash = hash },
+                new QaResult("H-05", QaStatus.Pass, "inside", "safe", "measured") { Stage = "plan", PlanHash = hash },
+                new QaResult("H-02", QaStatus.NotRun, "pending", "1080x1920", "resolution") { Stage = "final", PlanHash = hash },
+            ],
+        });
+        var before = await View();
+        Assert.Equal("fail", Check(before, "H-08").GetProperty("status").GetString());
+        Assert.Equal(3, Check(before, "H-08").GetProperty("items").GetArrayLength());
+        using (var r = await Approve(before, true, Target(Check(before, "S-01")))) r.EnsureSuccessStatusCode();
+        before = await View();
+        Assert.True(Approved(Check(before, "S-01")));
+        Assert.Equal("pass", Check(before, "H-05").GetProperty("status").GetString());
+
+        JsonElement result;
+        using (var r = await ApproveAll(before))
+        {
+            r.EnsureSuccessStatusCode();
+            result = await r.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        }
+        Assert.True(result.GetProperty("preview_stale").GetBoolean());
+        var after = await View();
+        Assert.NotEqual(hash, after.GetProperty("plan_hash").GetString());
+        Assert.All(Plan.Telops, t => Assert.True(t.Approved));
+        Assert.All(Plan.Inserts.Where(i => i.Kind == "card"), i => Assert.True(i.Approved));
+        Assert.False(Plan.Inserts.Single(i => i.Kind == "opening").Approved);
+        Assert.All(Plan.Ticker!.Items, i => Assert.True(i.Approved));
+        Assert.Contains(Plan.Provenance.Edits, e => e.Op == "approve_all_review_items");
+        Assert.Equal("pass", Check(after, "H-08").GetProperty("status").GetString());
+        Assert.Equal("warn", Check(after, "S-01").GetProperty("status").GetString());
+        Assert.Equal("fail", Check(after, "H-09").GetProperty("status").GetString());
+        Assert.DoesNotContain(after.GetProperty("qa").EnumerateArray(), q => q.GetProperty("check_id").GetString() == "H-05");
+        Assert.All(after.GetProperty("qa").EnumerateArray().Where(q => q.GetProperty("status").GetString() != "not_run"), q => Assert.True(Approved(q)));
+        var candidate = Rt.Store.Get<Candidate>(Kinds.Candidate, "candidate")!;
+        Assert.Equal(EditPlanFingerprint.Of(Plan), candidate.Approval!.PlanHash);
+        Assert.False(after.GetProperty("approval").GetProperty("stale").GetBoolean());
+        using (var r = await _http.PostAsync($"/api/editplans/{PlanId}/render", null, Ct))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, r.StatusCode);
+
+        var savedPlan = Json.Serialize(Plan);
+        var savedCandidate = Json.Serialize(candidate);
+        using (var r = await ApproveAll(after)) r.EnsureSuccessStatusCode();
+        Assert.Equal(savedPlan, Json.Serialize(Plan));
+        Assert.Equal(savedCandidate, Json.Serialize(Rt.Store.Get<Candidate>(Kinds.Candidate, "candidate")!));
+
+        using (var r = await _http.PatchAsJsonAsync($"/api/editplans/{PlanId}", new { ops = new[] { new { op = "set_sfx", enabled = false } } }, Ct))
+            r.EnsureSuccessStatusCode();
+        var edited = await View();
+        Assert.True(edited.GetProperty("approval").GetProperty("stale").GetBoolean());
+        Assert.Equal("fail", Check(edited, "H-08").GetProperty("status").GetString());
+        Assert.All(edited.GetProperty("qa").EnumerateArray(), q => Assert.False(Approved(q)));
+        using (var r = await ApproveAll(edited)) r.EnsureSuccessStatusCode();
+        var reapproved = await View();
+        Assert.Equal("pass", Check(reapproved, "H-08").GetProperty("status").GetString());
+        Assert.All(reapproved.GetProperty("qa").EnumerateArray().Where(q => q.GetProperty("status").GetString() != "not_run"), q => Assert.True(Approved(q)));
+        Assert.False(reapproved.GetProperty("approval").GetProperty("stale").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Force_bulk_approval_does_not_approve_a_previously_unapproved_candidate()
+    {
+        var candidate = Rt.Store.Get<Candidate>(Kinds.Candidate, "candidate")! with { Approval = null };
+        Rt.Store.Put(Kinds.Candidate, candidate.Id, "job", candidate);
+        var before = await View();
+        using (var r = await ApproveAll(before)) r.EnsureSuccessStatusCode();
+        var after = await View();
+        Assert.True(Plan.Telops[0].Approved);
+        Assert.Equal("pass", Check(after, "H-08").GetProperty("status").GetString());
+        Assert.All(after.GetProperty("qa").EnumerateArray().Where(q => q.GetProperty("status").GetString() != "not_run"), q => Assert.True(Approved(q)));
+        Assert.Null(Rt.Store.Get<Candidate>(Kinds.Candidate, "candidate")!.Approval);
+    }
+
+    [Fact]
+    public async Task Force_bulk_approval_also_fixes_content_when_all_checks_were_already_reviewed()
+    {
+        var view = await View();
+        using (var r = await Approve(view, true, Executed(view))) r.EnsureSuccessStatusCode();
+        view = await View();
+        Assert.All(view.GetProperty("qa").EnumerateArray().Where(q => q.GetProperty("status").GetString() != "not_run"), q => Assert.True(Approved(q)));
+        Assert.False(Plan.Telops[0].Approved);
+        using (var r = await ApproveAll(view)) r.EnsureSuccessStatusCode();
+        var after = await View();
+        Assert.True(Plan.Telops[0].Approved);
+        Assert.Equal("pass", Check(after, "H-08").GetProperty("status").GetString());
+        Assert.All(after.GetProperty("qa").EnumerateArray().Where(q => q.GetProperty("status").GetString() != "not_run"), q => Assert.True(Approved(q)));
+    }
+
+    [Fact]
+    public async Task Force_bulk_approval_rejects_incomplete_stale_or_busy_requests_without_partial_changes()
+    {
+        var view = await View();
+        var checks = Executed(view);
+        var savedPlan = Json.Serialize(Plan);
+        var savedCandidate = Json.Serialize(Rt.Store.Get<Candidate>(Kinds.Candidate, "candidate")!);
+        using (var r = await ApproveAll(view, checks.SkipLast(1).ToArray()))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, r.StatusCode);
+        using (var r = await ApproveAll(view, approved: false))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, r.StatusCode);
+        using (var r = await ApproveAll(view, planHash: "old-plan"))
+            Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        var stale = checks.Select((c, i) => i == 0 ? c with { ResultHash = "old-result" } : c).ToArray();
+        using (var r = await ApproveAll(view, stale))
+            Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        var queue = _app.Services.GetRequiredService<JobQueue>();
+        queue.Exports["busy"] = new ExportStatus("busy", PlanId, "rendering");
+        using (var r = await ApproveAll(view))
+            Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        queue.Exports.TryRemove("busy", out _);
+        Assert.Equal(savedPlan, Json.Serialize(Plan));
+        Assert.Equal(savedCandidate, Json.Serialize(Rt.Store.Get<Candidate>(Kinds.Candidate, "candidate")!));
+    }
+
+    [Fact]
+    public void Multi_document_update_rolls_back_if_a_document_is_missing()
+    {
+        var plan = Plan;
+        var before = Json.Serialize(plan);
+        var changed = plan with { Telops = plan.Telops.Select(t => t with { Approved = true }).ToList() };
+        Assert.Throws<KeyNotFoundException>(() => Rt.Store.UpdateJson(
+            (Kinds.EditPlan, PlanId, Json.Serialize(changed)),
+            (Kinds.Candidate, "missing", "{}")));
+        Assert.Equal(before, Json.Serialize(Plan));
     }
 
     [Fact]

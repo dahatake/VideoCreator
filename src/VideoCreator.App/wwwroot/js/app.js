@@ -2636,6 +2636,17 @@ async function review(epId) {
   const repairName = { rule: trUi('m561'), ai: trUi('m562'), manual: trUi('m563'), none: trUi('m564') };
   // findings 「Copilotで自動修復」 will fix (advice.fixable from the server; every item when not assessed)
   const fixableOf = (q) => !q.advice || q.advice.repair === 'manual' || q.advice.repair === 'none' ? 0 : q.advice.fixable ?? (q.items ?? []).length;
+  // approval is a person's act: these ops are sent only from a button the reviewer presses after reading the listed text
+  const approvalOps = (items) => [...new Map(items.map(it => {
+    const find = (list) => (list ?? []).find(x => x.id === it.target && x.enabled && !x.approved);
+    if (it.kind === 'telop' && find(plan.telops)) return [`t:${it.target}`, { op: 'approve', target: it.target }];
+    if (it.kind === 'insert' && find(plan.inserts)) return [`i:${it.target}`, { op: 'approve_card', target: it.target }];
+    if (it.kind === 'ticker' && find(plan.ticker?.items)) return [`k:${it.target}`, { op: 'approve_ticker', target: it.target }];
+    return null;
+  }).filter(Boolean)).values()];
+  // after a repair, what it reported as left over is not offered as fixable again (only findings it stopped at the per-run bound are)
+  const leftByRepair = (q) => new Map((lastRepair?.skipped ?? []).filter(s => s.check_id === q.check_id && !s.retry).map(s => [s.target, serverText(s.reason)]));
+  const shownFixable = (q) => { const left = leftByRepair(q); return fixableOf(q) && q.advice?.fixable != null && left.size ? (q.items ?? []).filter(it => it.repair && !left.has(it.target)).length : fixableOf(q); };
   const targetText = (it) => {
     if (it.kind === 'telop') { const t = plan.telops.find(x => x.id === it.target); return t ? `${typeLabel[t.type] ?? t.type}「${t.text}」` : it.target; }
     if (it.kind === 'insert') { const i = (plan.inserts ?? []).find(x => x.id === it.target); return i ? `${isTsukkomiCard(i) ? trUi('m512') : insertName[i.kind] ?? i.kind}${i.text ? `「${i.text}」` : ''}` : it.target; }
@@ -2657,6 +2668,7 @@ async function review(epId) {
       ${r.changes.length ? `<ul class="qa-changes">${r.changes.map(c => `<li>${seekBtn(c, c.check_id)}<span><b>${esc(c.check_id)}</b> <span class="repair-tag ${esc(c.method)}">${c.method === 'ai' ? 'AI' : trUi('m571')}</span>${c.needs_approval ? ` <span class="repair-tag manual">${trUi('m572')}</span>` : ''}
         <span class="qa-diff"><del>${esc(c.method === 'rule' && ['S-01', 'H-11'].includes(c.check_id) ? serverText(c.before) : c.before ?? '')}</del> → <ins>${esc(c.method === 'rule' && ['S-01', 'H-11'].includes(c.check_id) ? serverText(c.after) : c.after ?? '')}</ins></span></span></li>`).join('')}</ul>` : ''}
       ${r.changes.some(c => c.needs_approval) ? `<p class="caption">${trUi('m573')}</p>` : ''}
+      ${(() => { const ops = approvalOps(r.changes.filter(c => c.needs_approval)); return ops.length ? `<div class="row"><fluent-button size="small" id="qaApproveRepair" ${approvingQa ? 'disabled' : ''}>${trUi('qaFix.approveAi', [ops.length])}</fluent-button></div><p class="caption">${trUi('qaFix.approveAiHelp')}</p>` : ''; })()}
       ${reasons.length ? `<p class="caption"><b>${trUi('m575')}</b></p><ul class="qa-reasons">${reasons.slice(0, 4).map(([why, n]) => `<li><b>${trUi('m574', [n])}</b> ${esc(why)}</li>`).join('')}</ul>
         <details><summary class="caption">${trUi('m576', [r.skipped.length])}</summary><ul class="qa-changes">${r.skipped.map(s => `<li>${seekBtn(s, s.check_id)}<span><b>${esc(s.check_id)}</b> ${esc(s.target)} <span class="caption">${esc(serverText(s.reason))}</span></span></li>`).join('')}</ul></details>` : ''}
       <p class="caption">${trUi('m577')}</p></div>`;
@@ -2665,32 +2677,37 @@ async function review(epId) {
     const displayQa = qa.map(localizeQa);
     const reviewed = qa.filter(q => q.status !== 'not_run' && q.review_hash);
     const pending = reviewed.filter(q => !q.review_approval);
+    const pendingContent = plan.telops.some(t => !t.approved) || (plan.inserts ?? []).some(i => i.kind === 'card' && !i.approved)
+      || (plan.ticker?.items ?? []).some(i => !i.approved) || approval?.stale;
     const approvalControl = (q) => q.status === 'not_run' || !q.review_hash ? '' : `<div class="row qa-approval">
       <span class="caption">${q.review_approval ? trUi('m578', [esc(formatDate(q.review_approval.at))]) : trUi('m473')}</span>
       <fluent-button size="small" data-qa-approve="${esc(q.check_id)}" aria-label="${esc(q.check_id)} ${q.review_approval ? trUi('m484') : trUi('m524')}" ${approvingQa || repairing ? 'disabled' : ''}>${q.review_approval ? trUi('m484') : trUi('m524')}</fluent-button></div>`;
     const issues = displayQa.filter(q => q.status === 'fail' || q.status === 'warn').sort((a, b) => (a.status === 'fail' ? 0 : 1) - (b.status === 'fail' ? 0 : 1));
     const passed = displayQa.filter(q => q.status === 'pass' || q.status === 'not_run');
     const fails = issues.filter(q => q.status === 'fail').length, warns = issues.length - fails;
-    const repairable = issues.filter(q => fixableOf(q) > 0), fixTotal = repairable.reduce((s, q) => s + fixableOf(q), 0);
+    const repairable = issues.filter(q => shownFixable(q) > 0), fixTotal = repairable.reduce((s, q) => s + shownFixable(q), 0);
     const total = Math.max(0.1, totalDur());
     const markers = issues.flatMap(q => (q.items ?? []).filter(it => Number.isFinite(it.start)).map(it => {
       const left = Math.min(100, it.start / total * 100), w = Math.max(0.8, Math.min(100 - left, ((it.end ?? it.start) - it.start) / total * 100));
       return `<button type="button" class="qa-mark ${q.status}" style="left:${left.toFixed(2)}%;width:${w.toFixed(2)}%" data-time="${it.start.toFixed(3)}" data-target="${esc(it.target)}" data-kind="${esc(it.kind)}" aria-label="${esc(q.check_id)} ${tc(it.start)}: ${esc(it.detail)}" title="${esc(q.check_id)} ${tc(it.start)} ${esc(it.detail)}"></button>`;
     })).join('');
     const issueCard = (q) => {
-      const all = q.items ?? [], n = fixableOf(q);
+      const all = q.items ?? [], n = shownFixable(q), left = leftByRepair(q);
       // when the server assessed each item, fixable ones come first and the rest are grouped with their reason
       const assessed = q.advice?.fixable != null;
-      const items = assessed ? all.filter(it => it.repair) : all, stays = assessed ? all.filter(it => !it.repair) : [];
-      const row = (it) => `<li class="qa-item" data-start="${it.start ?? ''}" data-end="${it.end ?? it.start ?? ''}">${seekBtn(it, q.check_id)}<span><span class="qa-target">${esc(targetText(it))}</span> <span class="caption">${esc(it.detail)}</span>${it.note ? `<span class="caption qa-note">${esc(it.note)}</span>` : ''}</span></li>`;
+      const items = assessed ? all.filter(it => it.repair && !left.has(it.target)) : all, stays = assessed ? all.filter(it => !it.repair || left.has(it.target)) : [];
+      const tag = assessed && n === 0 && left.size && q.advice.repair !== 'manual' ? 'none' : q.advice?.repair;
+      const listed = q.check_id === 'H-08' ? approvalOps(all) : [];
+      const row = (it) => { const note = left.has(it.target) ? trUi('qaFix.notFixed', [left.get(it.target)]) : it.note; return `<li class="qa-item" data-start="${it.start ?? ''}" data-end="${it.end ?? it.start ?? ''}">${seekBtn(it, q.check_id)}<span><span class="qa-target">${esc(targetText(it))}</span> <span class="caption">${esc(it.detail)}</span>${note ? `<span class="caption qa-note">${esc(note)}</span>` : ''}</span></li>`; };
       return `<li class="qa-issue ${q.status}" data-check="${esc(q.check_id)}">
         <div class="qa-issue-head"><span class="qa-status ${q.status}">${statusName[q.status]}</span><b>${esc(q.check_id)}</b><span>${esc(q.message)}</span></div>
         <p class="caption qa-measure">${trUi('m586', [esc(q.measured), esc(q.threshold), q.stage ? trUi('m031', [esc(q.stage)]) : ''])}</p>
         ${approvalControl(q)}
-        ${q.advice ? `<div class="qa-advice">${BULB}<div><b>${trUi('m583')}</b> <span class="repair-tag ${esc(q.advice.repair)}">${repairName[q.advice.repair] ?? ''}</span><p>${esc(q.advice.recommendation)}</p>
+        ${q.advice ? `<div class="qa-advice">${BULB}<div><b>${trUi('m583')}</b> <span class="repair-tag ${esc(tag)}">${repairName[tag] ?? ''}</span><p>${esc(q.advice.recommendation)}</p>
           ${n > 0 ? `<fluent-button size="small" appearance="subtle" data-repair-one="${esc(q.check_id)}" ${repairing ? 'disabled' : ''}>${SPARKLE}${repairing === q.check_id ? trUi('m579') : assessed && all.length > 1 ? trUi('m580', [n]) : trUi('m581')}</fluent-button>
             ${repairing === q.check_id ? `<fluent-progress-bar aria-label="${trUi('m582')}"></fluent-progress-bar>` : ''}` : ''}
-          ${q.advice.remaining ? `<p class="caption">${esc(q.advice.remaining)}</p>` : ''}</div></div>` : ''}
+          ${listed.length ? `<fluent-button size="small" data-approve-listed="${esc(q.check_id)}" ${repairing || approvingQa ? 'disabled' : ''}>${trUi('qaFix.approveListed', [listed.length])}</fluent-button>` : ''}
+          ${q.advice.remaining && !left.size ? `<p class="caption">${esc(q.advice.remaining)}</p>` : ''}</div></div>` : ''}
         ${lastRepair && lastRepair.scope === q.check_id ? resultBlock(lastRepair) : ''}
         ${items.length ? `<ul class="qa-items">${items.slice(0, 12).map(row).join('')}</ul>${items.length > 12 ? `<details><summary class="caption">${trUi('m097', [items.length - 12])}</summary><ul class="qa-items">${items.slice(12).map(row).join('')}</ul></details>` : ''}` : ''}
         ${stays.length ? `<details class="qa-stays"><summary class="caption">${trUi('m585', [stays.length, /^S-0[128]$/.test(q.check_id) ? trUi('m584') : ''])}</summary><ul class="qa-items">${stays.map(row).join('')}</ul></details>` : ''}
@@ -2702,7 +2719,7 @@ async function review(epId) {
       <div class="row" style="justify-content:space-between"><h2 id="qa-title">${trUi('m596')}</h2>
         <div class="row"><span class="qa-count fail">${trUi('m033', [fails])}</span><span class="qa-count warnc">${trUi('m036', [warns])}</span><span class="qa-count pass">${trUi('m597', [passed.filter(q => q.status === 'pass').length])}</span></div></div>
       <div class="qa-review">
-        <div class="row"><fluent-button id="qaApproveAll" ${pending.length && !approvingQa && !repairing ? '' : 'disabled'}>${trUi('m598', [pending.length ? trUi('m587', [pending.length]) : ''])}</fluent-button>
+        <div class="row"><fluent-button id="qaApproveAll" ${reviewed.length && (pending.length || pendingContent) && !approvingQa && !repairing ? '' : 'disabled'}>${trUi('m598', [pending.length ? trUi('m587', [pending.length]) : ''])}</fluent-button>
           <span class="caption" id="qaApprovalCount">${trUi('m599', [reviewed.length - pending.length, reviewed.length])}</span></div>
         <p class="caption">${trUi('m600')}</p>
         <div id="qaApprovalMsg" role="status"></div>
@@ -2738,20 +2755,24 @@ async function review(epId) {
     if (res) { res.scrollIntoView({ block: 'nearest' }); res.focus({ preventScroll: true }); }
   };
   const wireQaPanel = () => {
-    const approveChecks = async (checks, approved) => {
-      if (approvingQa || repairing || !checks.length) return;
+    const approveChecks = (checks, approved, approveAll = false) => writeReview(async () => {
+      if (approvingQa || repairing || optimizing || !checks.length) return false;
       approvingQa = true;
       $$('[data-qa-approve], #qaApproveAll, #qaRepair, [data-repair-one], #qaUndo').forEach(b => b.setAttribute('disabled', ''));
       try {
         const v = await api(`/api/editplans/${epId}/qa/approval`, { method: 'PUT', body: {
-          plan_hash: planHash, checks: checks.map(q => ({ check_id: q.check_id, result_hash: q.review_hash })), approved,
+          plan_hash: planHash, checks: checks.map(q => ({ check_id: q.check_id, result_hash: q.review_hash })), approved, approve_all: approveAll,
         } });
+        if (gone()) return false;
         plan = v.plan; qa = v.qa; planHash = v.plan_hash; approval = v.approval; finalStale = v.final_render_stale;
+        stale = stale || v.preview_stale;
+        if (v.preview_stale) lastRepair = null;
         approvingQa = false; draw();
-        $('#qaApprovalMsg').textContent = trUi('m604', [checks.length, approved ? trUi('m602') : trUi('m603')]);
-      } catch (e) { approvingQa = false; draw(); $('#qaApprovalMsg').innerHTML = errorBar(e); }
-    };
-    $('#qaApproveAll')?.addEventListener('click', () => approveChecks(qa.filter(q => q.status !== 'not_run' && q.review_hash && !q.review_approval), true));
+        const count = approveAll ? qa.filter(q => q.status !== 'not_run' && q.review_hash && q.review_approval).length : checks.length;
+        $('#qaApprovalMsg').textContent = trUi('m604', [count, approved ? trUi('m602') : trUi('m603')]);
+      } catch (e) { if (gone()) return false; approvingQa = false; draw(); $('#qaApprovalMsg').innerHTML = errorBar(e); return false; }
+    });
+    $('#qaApproveAll')?.addEventListener('click', () => approveChecks(qa.filter(q => q.status !== 'not_run' && q.review_hash), true, true));
     $$('[data-qa-approve]').forEach(b => b.addEventListener('click', () => {
       const q = qa.find(q => q.check_id === b.dataset.qaApprove);
       approveChecks([q], !q.review_approval);
@@ -2965,6 +2986,8 @@ async function review(epId) {
     $$('fluent-switch.en').forEach(sw => sw.addEventListener('change', () => patch([{ op: 'set_enabled', target: sw.dataset.id, enabled: sw.checked }])));
     $$('fluent-switch[data-type]').forEach(sw => sw.addEventListener('change', () => patch([{ op: 'set_type_enabled', type: sw.dataset.type, enabled: sw.checked }])));
     $$('[data-approve]').forEach(b => b.addEventListener('click', () => patch([{ op: 'approve', target: b.dataset.approve }])));
+    $('#qaApproveRepair')?.addEventListener('click', () => { const ops = approvalOps((lastRepair?.changes ?? []).filter(c => c.needs_approval)); if (ops.length) patch(ops); });
+    $$('[data-approve-listed]').forEach(b => b.addEventListener('click', () => { const ops = approvalOps(qa.find(q => q.check_id === b.dataset.approveListed)?.items ?? []); if (ops.length) patch(ops); }));
     $('#approveAll')?.addEventListener('click', () => patch([{ op: 'approve_all_tsukkomi' }]));
     $$('input.card-text').forEach(inp => inp.addEventListener('change', () => { stale = true; patch([{ op: 'replace_card_text', target: inp.dataset.id, text: inp.value }]); }));
     $$('fluent-switch.ins-en').forEach(sw => sw.addEventListener('change', () => { stale = true; patch([{ op: 'set_insert_enabled', target: sw.dataset.id, enabled: sw.checked }]); }));

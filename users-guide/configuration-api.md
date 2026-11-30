@@ -112,7 +112,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | 一括 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` は任意。画面の表示名で書き出し先のパターンフォルダーを名付け、省略・不正な名前ならプリセット名）。全件事前検証後202。不可が1件でもあれば何も始めず、単独の書き出しと同じコード（`E-NOT-APPROVED`・`E-PLAN-STALE`・422 `E-QA-HARDFAIL`・`E-EXPORT-BUSY` のうち最も先に当たったもの）と、候補ごとの `code`・`reason` を返す |
 | 再生成 | POST `/jobs/{id}/regenerate` | instruction、exclude_candidate_ids。前候補を除外して再選定 |
 | 編集 | GET / PATCH `/editplans/{id}` | 計画と計画QA／opsで編集 |
-| QA承認 | PUT `/editplans/{id}/qa/approval` | `plan_hash`、`checks:[{check_id,result_hash}]`、`approved`。結果の確認記録。falseで取り消し |
+| QA承認 | PUT `/editplans/{id}/qa/approval` | `plan_hash`、`checks:[{check_id,result_hash}]`、`approved`、任意の `approve_all`。個別確認の取り消し、または内容を含む一括承認 |
 | Preview | POST `/editplans/{id}/preview` | その計画のプレビュー再作成 |
 | Preview | GET `/editplans/{id}/preview/progress` | running、progress、step |
 | 直接出力 | POST `/editplans/{id}/render` | 本文は省略可。`{"pattern_name":"..."}` で書き出し先のパターンフォルダー名（画面の表示名）を指定。候補承認→承認PlanHash一致→計画ハードQA→処理中の順に検証し、単独書き出し受付 |
@@ -139,7 +139,7 @@ P11の `pip_scenes` は使用を許可する範囲であり、全区間を表示
 
 BGM multipartの権利確認等は[Api.csの実装](../src/VideoCreator.App/Api.cs)を参照してください。パスを渡すAPIやOSダイアログは単一ローカルユーザー向けで、リモート操作の汎用契約ではありません。
 
-QA承認のハッシュは編集計画のGET応答の `plan_hash` と各QA項目の `review_hash` を使います。個別は1項目、一括は実施済み・未承認の全項目を送ります。承認状態は `review_approval` に返ります。空・重複・未知・未実施の項目は422、計画や結果が変わっていれば409で、部分保存はしません。判定やテロップ・カード・候補の承認状態は変更しません。
+QA承認のハッシュは編集計画GET応答の `plan_hash` と各QA項目の `review_hash` を使います。個別操作は従来どおりチェック結果の確認だけを記録し、`approved: false` で取り消します。一括は `approved: true`、`approve_all: true` と実施済みの全項目（承認済みを含む）を送ります。全テロップ・カード・速報を承認し、既存の候補承認を更新して再判定した実施済み結果を承認します。未承認の候補は新規承認しません。変更された計画の古いプレビューは失効し、ほかの不合格や書き出し制約は残ります。空・重複・未知・未実施・不足した一括対象は422、計画や結果の変更・書き出し中は409で、部分保存しません。
 
 ## Job.Options
 

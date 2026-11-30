@@ -29,8 +29,10 @@ public static class Api
     public sealed record QaRepairRequest(List<string>? CheckIds);
     /// <summary>「Copilotで最適化」: one section of the review screen (telops, scenes, chapters, names, sfx, demo) or "all".</summary>
     public sealed record OptimizeRequest(string? Section);
+    /// <summary>A check and the result hash observed by the reviewer.</summary>
     public sealed record QaApprovalTarget(string CheckId, string ResultHash);
-    public sealed record QaApprovalRequest(string? PlanHash, List<QaApprovalTarget>? Checks, bool Approved);
+    /// <summary>Review selected checks; ApproveAll also approves content and refreshes an existing candidate approval.</summary>
+    public sealed record QaApprovalRequest(string? PlanHash, List<QaApprovalTarget>? Checks, bool Approved, bool ApproveAll = false);
     /// <summary>Plan as it was before an auto-repair; undo restores it only while the plan is still exactly the repaired one.</summary>
     public sealed record QaRepairSnapshot(string Id, string EditplanId, EditPlan Before, string AfterHash, DateTimeOffset At);
     public sealed record Settings(string LlmProvider);
@@ -1096,9 +1098,9 @@ public static class Api
             catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException) { return Error(422, "E-VALIDATION", ex.Message); }
         });
         // plan checks as shown in 自動チェック: each finding marked with whether 「Copilotで自動修復」 will fix it
-        static List<QaResult> ShownQa(Runtime rt, PipelineRunner runner, EditPlan plan)
+        static List<QaResult> ShownQa(Runtime rt, PipelineRunner runner, EditPlan plan, QaContext? context = null)
         {
-            var ctx = runner.QaContextFor(plan);
+            var ctx = context ?? runner.QaContextFor(plan);
             var checks = QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), rt.Llm != null);
             var hash = EditPlanFingerprint.Of(plan);
             var preview = rt.Store.List<Render>(Kinds.Render, plan.EditplanId)
@@ -1115,10 +1117,13 @@ public static class Api
                 preview_stale = EditPlanFingerprint.Of(updated) != EditPlanFingerprint.Of(before),
                 approval = c == null ? null : ApprovalView(c, updated), qa_stale = finalStale, final_render_stale = finalStale };
         }
-        api.MapPut("/editplans/{id}/qa/approval", (Runtime rt, string id, QaApprovalRequest req) => rt.Store.Atomic<IResult>(() =>
+        api.MapPut("/editplans/{id}/qa/approval", (Runtime rt, JobQueue q, string id, QaApprovalRequest req) => rt.Store.Atomic<IResult>(() =>
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            if (req.ApproveAll && !req.Approved)
+                return Error(422, "E-VALIDATION", "一括承認を取り消すことはできません");
+            if (req.ApproveAll && q.ActiveExport(id) != null) return StaleError();
             if (req.Checks == null || req.Checks.Count == 0 || req.Checks.Any(c => c == null || string.IsNullOrWhiteSpace(c.CheckId) || string.IsNullOrWhiteSpace(c.ResultHash))
                 || req.Checks.Select(c => c.CheckId).Distinct().Count() != req.Checks.Count)
                 return Error(422, "E-VALIDATION", "承認するチェック項目を重複なく指定してください");
@@ -1134,6 +1139,33 @@ public static class Api
                 if (check.ReviewHash != target.ResultHash)
                     return Error(409, "E-QA-STALE", "チェック結果が変更されています。画面を再読み込みして内容を確認してください");
             }
+            if (req.ApproveAll)
+            {
+                if (req.Checks.Count != checks.Count(c => c.Status != QaStatus.NotRun))
+                    return Error(422, "E-VALIDATION", "一括承認には実施済みのチェック項目をすべて指定してください");
+                var candidate = plan.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
+                if (plan.Provenance.CandidateId != null && candidate == null)
+                    return Error(404, "E-NOT-FOUND", "候補がありません");
+                if (candidate != null && candidate.EditPlanId != id)
+                    return Error(422, "E-VALIDATION", "編集計画と候補の関連が正しくありません");
+
+                var updatedPlan = PlanEditor.Apply(plan, [new PlanOp("approve_all_review_items")]);
+                var updatedHash = EditPlanFingerprint.Of(updatedPlan);
+                var updatedCandidate = candidate;
+                var approvedAt = DateTimeOffset.Now;
+                if (candidate?.Approval is { } existing && existing.PlanHash != updatedHash)
+                    updatedCandidate = candidate with { Approval = new CandidateApproval(approvedAt, Environment.UserName, updatedHash) };
+                var context = runner.QaContextFor(updatedPlan) with { Approval = updatedCandidate?.Approval };
+                var updatedChecks = ShownQa(rt, runner, updatedPlan, context);
+                var allApprovals = updatedChecks.Where(c => c.Status != QaStatus.NotRun)
+                    .Select(c => c.ReviewApproval ?? new QaCheckApproval(c.CheckId, updatedHash, QaApproval.ResultHash(c), approvedAt, Environment.UserName)).ToList();
+                updatedPlan = updatedPlan with { QaApprovals = allApprovals.Count == 0 ? null : allApprovals };
+                var documents = new List<(string Kind, string Id, string Json)> { (Kinds.EditPlan, id, Json.Serialize(updatedPlan)) };
+                if (updatedCandidate != candidate && updatedCandidate != null)
+                    documents.Add((Kinds.Candidate, updatedCandidate.Id, Json.Serialize(updatedCandidate)));
+                rt.Store.UpdateJson([.. documents]);
+                return Results.Json(PlanView(rt, runner, plan, updatedPlan), Json.Options);
+            }
             var ids = req.Checks.Select(c => c.CheckId).ToHashSet();
             var approvals = (plan.QaApprovals ?? []).Where(a => !ids.Contains(a.CheckId)).ToList();
             var now = DateTimeOffset.Now;
@@ -1144,7 +1176,7 @@ public static class Api
             var updated = plan with { QaApprovals = approvals.Count == 0 ? null : approvals };
             rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, updated);
             return Results.Json(PlanView(rt, runner, plan, updated), Json.Options);
-        })).WithSummary("Acknowledge or withdraw reviewed QA results without changing verdicts or export constraints");
+        })).WithSummary("Review QA results, or approve all review items and refresh an existing candidate approval");
         api.MapPost("/editplans/{id}/qa/repair", async (Runtime rt, JobQueue q, string id, QaRepairRequest? req, CancellationToken ct) =>
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);

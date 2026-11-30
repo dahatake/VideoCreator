@@ -737,22 +737,22 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
 
 检查修改页中的“自动检查”已成为独立面板，放在界面最右侧。宽度不超过 1240px 时，面板排列在预览与字幕下方；不超过 900px 时采用单列布局。每条指摘都使用最终导出视频的时刻，说明“哪里有问题、为什么、如何修正”。
 
-- 逐检查批准／撤销与批量批准，记录用户看过已执行结果，包括通过，不含未执行。批量只批未批已执行；保留判定建议问题，不豁免硬失败，也不批准文字卡或候选；显示时间数量。
-  - PUT /api/editplans/{id}/qa/approval传plan_hash、checks[{check_id,result_hash}]、approved，仅当前计划和看过结果hash匹配才全目标一次存。空、重复、未知、未执行422，旧计划结果409，失败零部分保存。
-  - EditPlan.qa_approvals存时人计划结果hash。取／编辑／修／撤／预览更新重判，匹配才QaResult.review_approval。编辑后全重批，外部条件变则该项重批。批准记录排EditPlanFingerprint，不令既有候选批准预览正式失效；修复方法等显示建议不入结果hash。
-  - 若存在与当前计划一致的有效预览，面板还显示安全区域实测 H-05 和需要在正式输出时检查的未执行项。H-05 可单独或批量确认；重新测量导致结果变化时，需要再次确认。不混入编辑前预览的旧测量结果。
+- 逐项批准／撤销记录对已执行结果的确认。批量批准还会批准所有字幕、卡片和快讯（包括隐藏项），将已有候选批准更新至新计划，再重判并批准已执行检查。不会新批准未批准的候选；未执行项除外，其他失败、警告和导出约束仍保留。
+  - `PUT /api/editplans/{id}/qa/approval` 传 `plan_hash`、`checks: [{check_id, result_hash}]`、`approved`。批量时还需 `approve_all: true` 和全部已执行检查（包括已批准项）；仅在所见计划和结果哈希匹配时一并保存计划与候选。空、重复、未知、未执行或缺少批量目标返回 422；旧计划、旧结果或正在导出返回 409；不部分保存。
+  - `EditPlan.qa_approvals` 保存时间、批准人及计划／结果哈希。获取、编辑、修复、撤销、更新预览后重判，仅返回匹配的 `QaResult.review_approval`。编辑后全部重批，外部结果变化则相关项重批。确认记录本身不计入 `EditPlanFingerprint`，但批量批准改变内容状态时会使预览与导出失效；显示建议不计入结果哈希。
+  - 当前计划的有效预览显示安全区域实测 H-05 和正式输出才检查的未执行项。H-05 可单独或批量确认；重新测量结果变化时需重批。批量批准改变计划后，不再使用旧预览测量值。
 - 位置QaResult.items：QaItem含目标ID、telop/insert/clip/asset/audio类型、内容、成品start/end。文字原正文时间经InsertMap.ToFinal含片头卡尾，[QaEngine.cs](../../../src/VideoCreator.Core/Qa/QaEngine.cs)。上带列问题，点定位并强调相应字幕场景行；播放中带位置当前问题行跟视频。
 - 建议QaResult.advice/QaAdvice含建议及rule规则／ai／manual／none不可自动，逐检查表[QaAdvisor.cs](../../../src/VideoCreator.Core/Qa/QaAdvisor.cs)。
 - 事前QaRepair.Assess在取存修撤响应逐指摘不执行而判断，给QaItem.repair及不能原因note。S01/02/08字幕走与实际同词级LocalOk，任一候选过才rule；H10/11规则重跑全QA确认；仅LLM配置才ai。advice.fixable及remaining含按因余数，零则repair none。S01从词时算发言X字秒、用尽空隙仍Y、标准Z，说明不改词最长仍超。
   - UI只≥1可修项有“修此项，N件目标”，可修先、不可折叠含原因N；零显不能自动无按钮。顶部显项目数件数，零禁。
   - 真实12条各520～570字幕P3/P4无LLM，事前实际一致S02 66/66、S08 3/3、H11 9/9、S01 346/359=96%；前修占空隙会使后不修。未预判但修一件。GET最大0.52秒。旧S02两计划46/23均0，新66/76。
 - POST /api/editplans/{id}/qa/repair可check_ids筛，面板修此项。[QaRepair.cs](../../../src/VideoCreator.Core/Qa/QaRepair.cs)顺：
-  1. 规则候选由轻至重，重QA取首过：H10屏蔽；H11重关联，即句含别人词亦以区间最短连续词按人专名数字、近显示时优先；S01延至下字幕前两帧、末词后0.5秒、首词前0.25，前条余韵可在仍可读内让；S08首助移前；S01/02/08邻并、边词移、词界分二，优先间文节再均长，后半新ID从其首词发时；合移分后亦延。  不跨说话人剪或>0.6间，原间标点以全角空格分。**规则下字幕的词与顺序不变**（AI 校对见下一步）。
-    2. 配置LLM Foundry/Copilot修规则未能修的字幕（S01/02/08）、装饰卡H07/11/S09及长强调S02。字幕可纠正识别错误并整理迟疑、重复后缩短。先硬再时间，每次200、每批25、并四，某请求失败其他仍用，余再按续；送文字前后转写，按钮下显目标。
+  1. 规则候选由轻至重，重QA取首过：H10屏蔽；H11重关联，即句含别人词亦以区间最短连续词按人专名数字、近显示时优先；S01延至下字幕前两帧、末词后0.5秒、首词前0.25，前条余韵可在仍可读内让；S08首助移前；S01/02/08邻并、边词移、词界分二，优先间文节再均长，后半新ID从其首词发时；合移分后亦延。  不跨说话人剪或>0.6间，原间标点以全角空格分。**规则下字幕的词与顺序不变**（AI 校对见下一步）。例外：即使显示最长时间仍无法读完的仅附和、迟疑字幕（はい、うん、えっと等，仅日语）按字幕制作惯例不显示（`Enabled=false`，保留文字与词ID，不删除）。
+    2. 配置LLM Foundry/Copilot修规则未能修的字幕（S01/02/08）、装饰卡H07/11/S09及长强调S02。字幕可纠正识别错误并整理迟疑、重复后缩短。先硬再时间，每次1000、每批25、并四，某请求失败其他仍用，超上限的余再按续；过快字幕也可与同一说话人的相邻字幕合为一条缩短（夹在中间的他人附和不显示）；被拒的方案附原因再请求一次，AI修改后再跑规则；修好的字幕会改变前后空隙，故一次执行最多重复两遍（`Passes`）；送文字前后转写，按钮下显目标。
   3. 全重QaEngine.PlanChecks，仅目标消失、其他不恶化、无新问题留；唯一例外AI改文目标H08未批准。字幕S01/02/08按SourceWordIds不按ID，分合后目标词脱离且无新增问题词才留。全重前先以LocalOk同标准查变更及前后条。不留附因，UI常显各因数量。
 - 字幕和演出政策：
   - 字幕以转写为基础，但语音识别并不完美，可修改措辞（手动修改、专有名词修正、自动修复中的AI校对）：仅限纠正识别错误及整理迟疑、重复后缩短。
-  - AI改过的字幕（`TextProposal`）若含未说出的数字、专有名词（`JapaneseText.UngroundedClaims`，已登记专有名词除外）或丢失原话否定则不采纳，采纳的为未批准（`Approved=false`）。规则修复仍机械验全显示词顺和SourceWordIds序前后同；规则和AI都不能解的S01/02/08留警告及因，无LLM时在规则原因后加“未设置LLM，AI也无法修改字幕”。S01/02/08建议为`ai`（逐项标记：规则能修为`rule`，已设LLM且规则不能修为`ai`）。
+  - AI改过的字幕（`TextProposal`）若含未说出的数字、专有名词（`JapaneseText.UngroundedClaims`，已登记专有名词除外）或丢失原话否定、或在词级转写中从词中间截断（はい→は，`CutsWord`）则不采纳，采纳的为未批准（`Approved=false`）。规则修复仍机械验全显示词顺和SourceWordIds序前后同；规则和AI都不能解的S01/02/08留警告及因，无LLM时在规则原因后加“未设置LLM，AI也无法修改字幕”。S01/02/08建议为`ai`（逐项标记：规则能修为`rule`，已设LLM且规则不能修为`ai`）。
   - 强调同字幕重时省强调不省字幕，字幕和SRT全文保、免双显。
   - 装饰卡优先外观可读；强调标题按依据验证后未批，吐槽卡经TsukkomiService.ValidateText旧标准后未批。
 - 专有名词网络搜索修正（FR-ASR-07）：转写后立即通过 AI 连接的网络搜索（`IWebSearch`：Foundry `web_search` 或 Copilot CLI）确认字幕中名称的官方拼写（`TermSearch.cs`、`PipelineRunner.ResolveTermsAsync`）。
@@ -762,9 +762,9 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
   - 保存：以`Terms`写入转写缓存（空表示已搜索但无需修正），同一转写不再搜索。搜索失败则不改动，下次运行重试。修正连同来源显示在`warnings`。无AI连接（仅本地）时不运行。修正后的拼写也加入不可从中间切断的词（`PlanRequest.ProperNouns`）。
 - **S-08 的误检修正**：开头助词检查以实际显示在画面上的字幕为准。若先前去除迟疑或手动修正已让原首词不再显示，例如“でも｜Copilotはね”中的“でも”，则不再指摘。转写中紧接句号的句首接续词，例如“。で、えっと”中的“で”，由 `JapaneseText.CanStartSentence` 允许。前一字幕属于另一说话人时，也不将其作为违规指出。识别器把一个词拆开的开头（は｜い→はい、な｜り｜たて→なりたて，`JapaneseText.StartsWord` 词首列表）以及与前一词间隔 0.6 秒以上后开始的字幕（`CaptionChecks.NewUtteranceGap`）同样不指摘。
 - 修前计划存qarepair，POST /api/editplans/{id}/qa/repair/{repairId}/undo精确回含hash，所以旧批准导出有效性亦回。修后又编409 E-PLAN-STALE，第二撤404；删模式项目一起删。
-- 结果在点击项卡内，若全部问题消失则面板顶，并滚入；常显已修未修及最多四种最多原因，全部折叠未修项。
+- 结果在点击项卡内，若全部问题消失则面板顶，并滚入；常显已修未修及最多四种最多原因，全部折叠未修项。修复后，上次修复未能修好的问题不再计为“可用AI修复”，并附原因移到不可修一侧。AI改过的字幕不自动批准（H-08），因此结果中显示“批准已确认的N项AI修改”，H-08卡片显示“确认并批准列表中的N项”，确认后一键批准。
 - 验证：
-  - [QaRepairTests.cs](../../../tests/VideoCreator.Tests/QaRepairTests.cs)：成品时、延合移二分、全文词ID保、迟疑尾语短重复在AI拒绝时不删、AI字幕校对及批准、未说出数字/名称或丢失否定的拒绝、仅装饰AI短未批、S08误检（はい、なりたて、停顿后发言）、不跨人剪、拒恶化、限额分批、无LLM、事前none快语因及事前实际同、无LLM H11 rule。
+  - [QaRepairTests.cs](../../../tests/VideoCreator.Tests/QaRepairTests.cs)：成品时、延合移二分、全文词ID保、短重复在AI拒绝时不删、无法读完的附和不删除而不显示（`Unreadable_backchannels_are_switched_off_not_deleted`）、拒绝从词中间截断的AI方案（`Ai_shortening_that_cuts_inside_a_word_is_rejected`）、AI字幕校对及批准、未说出数字/名称或丢失否定的拒绝、仅装饰AI短未批、S08误检（はい、なりたて、停顿后发言）、不跨人剪、拒恶化、限额分批、无LLM、事前none快语因及事前实际同、无LLM H11 rule。
   - [TermSearchTests.cs](../../../tests/VideoCreator.Tests/TermSearchTests.cs)：跨词名称替换（おーぱす→Opus、エムエーアイ→MAI）保ID与时间；词内、重复替换；拒绝搜索未返回的来源、转写中没有的写法、已登记词、无法读取的回答。
   - [V12Tests.cs](../../../tests/VideoCreator.Tests/V12Tests.cs)有无LLM都逐字依据全文、未解S01留。
   - AT16 [AcceptanceQaRepairTests.cs](../../../tests/VideoCreator.Tests/AcceptanceQaRepairTests.cs) Repair_promise_matches_result_and_can_be_undone通过GET→repair→undo真实UI所用API：S02 rule1/S01 none0且15.0字秒因同实际；S01无改hash无撤对象；S02二分字词ID同；撤hash回。

@@ -15,7 +15,7 @@ public static class QaAdvisor
         ["H-05"] = ("はみ出したテロップの文字を短くするか、無効にしてください。", "manual"),
         ["H-06"] = ("「区間の調整」でカットの端を単語の切れ目まで動かしてください。", "manual"),
         ["H-07"] = ("発話に出てこない数字・固有名詞をテロップから外し、発話どおりの表現にします。", "ai"),
-        ["H-08"] = ("テロップ・カードの内容を確認して承認してください（自動では承認しません）。", "manual"),
+        ["H-08"] = ("内容を確認してテロップ・カード・速報を個別または「一括承認」で承認してください。", "manual"),
         ["H-09"] = ("素材・挿入ファイルの権利を確認し、「権利確認済み」にしてください。", "manual"),
         ["H-10"] = ("テロップ・カードに残った伏せ語を「●」で伏せます。音声が残っている場合は伏せ字を設定し直して作り直してください。", "rule"),
         ["H-11"] = ("区間内の連続した根拠単語を自動で結び直します。文言を AI が変更した場合は未承認の修正案となるため、書き出し前に内容を確認して承認してください。", "ai"),
@@ -44,7 +44,7 @@ public static class QaAdvisor
         // only some H-10 findings (telop text) are rule-fixable; spoken leaks need a re-plan
         if (q.CheckId == "H-10" && q.Items is { Count: > 0 } items && items.All(i => i.Kind == "audio")) repair = "manual";
         // H-08 only fails for a stale approval when nothing is unapproved
-        var rec = q.CheckId == "H-08" && q.Items is { Count: 0 } ? "編集後に候補の承認が失効しています。内容を確認して承認し直してください。" : a.Recommendation;
+        var rec = q.CheckId == "H-08" && q.Items is { Count: 0 } ? "編集後に候補の承認が失効しています。内容を確認して再承認するか、一括承認してください。" : a.Recommendation;
         return q with { Advice = new QaAdvice(rec, repair) };
     }
 }

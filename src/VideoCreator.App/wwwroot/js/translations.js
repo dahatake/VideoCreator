@@ -599,7 +599,7 @@ export const translated = `
 597|Passed {0}|通过 {0}|통과 {0}
 598|Approve all{0}|批量批准{0}|일괄 승인{0}
 599|Approved {0} / {1} checks|已批准 {0} / {1} 项|승인 {0} / {1}개
-600|Approval records that results were reviewed. Failures/warnings remain; export requirements and text/card approvals do not change. Edits or changed results require reapproval. Checks not run are excluded.|批准仅记录已检查结果，失败及警告仍保留，不改变导出条件或字幕、卡片批准。编辑或结果改变后需重新批准。未执行检查不在此范围。|승인은 결과를 확인했다는 기록입니다. 실패·경고는 남으며 내보내기 조건과 자막·카드 승인은 바뀌지 않습니다. 편집·결과 변경 후 재승인이 필요하고 미실시는 제외합니다.
+600|Individual approval records review of a check. Approve all also approves captions, cards and ticker items and refreshes existing candidate approval. Failures, warnings and export requirements remain. Edits or changed results require reapproval; unrun checks are excluded.|单项批准记录检查结果已确认。批量批准还会批准字幕、卡片和快讯，并更新已有候选批准。失败、警告及导出条件仍保留。编辑或结果改变后需重新批准，未执行检查不在范围内。|개별 승인은 검사 결과 확인 기록입니다. 일괄 승인은 자막·카드·속보도 승인하고 기존 후보 승인을 갱신합니다. 실패·경고와 내보내기 조건은 유지됩니다. 편집·결과 변경 후 재승인이 필요하며 미실시 검사는 제외합니다.
 601|Finding positions (video time)|问题位置（视频时间）|문제 위치(영상 시간)
 602|approval saved|批准已保存|승인을 저장했습니다
 603|approval revoked|批准已撤销|승인을 취소했습니다

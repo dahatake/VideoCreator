@@ -411,4 +411,8 @@ export const additional = {
     'opt.demo.stepAria': ['STEP {0} の名前', 'Name of STEP {0}', 'STEP {0} 的名称', 'STEP {0} 이름'],
     'opt.tStart': ['テロップ {0} の開始（本編の秒）', 'Start of telop {0} (body seconds)', '文字 {0} 的开始（正文秒数）', '텔롭 {0} 시작(본편 초)'],
     'opt.tEnd': ['テロップ {0} の終了（本編の秒）', 'End of telop {0} (body seconds)', '文字 {0} 的结束（正文秒数）', '텔롭 {0} 종료(본편 초)'],
+    'qaFix.approveAi': ['確認した AI の修正 {0} 件を承認', 'Approve the {0} checked AI edits', '批准已确认的 {0} 处 AI 修改', '확인한 AI 수정 {0}건 승인'],
+    'qaFix.approveAiHelp': ['上の変更一覧で修正後の文言を確かめてから押してください。承認すると H-08（未承認テロップ）の指摘が消えます。自動では承認しません。', 'Check the new wording in the list of changes above before you press it. Approving clears the H-08 (unapproved telops) finding. Nothing is approved automatically.', '请先在上面的修改列表中确认修改后的文字再点击。批准后 H-08（未批准文字）的提示会消失。不会自动批准。', '위의 변경 목록에서 수정된 문구를 확인한 뒤 누르세요. 승인하면 H-08(미승인 텔롭) 지적이 사라집니다. 자동으로는 승인하지 않습니다.'],
+    'qaFix.approveListed': ['一覧の {0} 件を確認して承認', 'Approve the {0} listed items after checking them', '确认后批准列表中的 {0} 项', '목록의 {0}건을 확인하고 승인'],
+    'qaFix.notFixed': ['前回の自動修復でも直せませんでした: {0}', 'The last auto-repair could not fix this: {0}', '上次自动修复也未能修正：{0}', '지난 자동 수복으로도 고치지 못했습니다: {0}'],
 };

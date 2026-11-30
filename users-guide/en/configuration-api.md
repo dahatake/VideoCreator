@@ -109,7 +109,7 @@ Variables apply to that PowerShell process and its children; reset in a new term
 | Batch | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}` (`pattern_names` is optional: names the destination pattern folder with the on-screen display name; omitted or invalid names fall back to the preset name); 202 after all validated. Any invalid candidate starts nothing; returns first applicable single-export code (`E-NOT-APPROVED`, `E-PLAN-STALE`, 422 `E-QA-HARDFAIL`, `E-EXPORT-BUSY`) plus per-candidate `code` / `reason` |
 | Regeneration | POST `/jobs/{id}/regenerate` | instruction, exclude_candidate_ids; reselect excluding prior candidates |
 | Edit | GET / PATCH `/editplans/{id}` | Plan/plan QA; edit with ops |
-| QA review | PUT `/editplans/{id}/qa/approval` | `plan_hash`, `checks:[{check_id,result_hash}]`, `approved`; records result review, false revokes |
+| QA review | PUT `/editplans/{id}/qa/approval` | `plan_hash`, `checks:[{check_id,result_hash}]`, `approved`, optional `approve_all`; individual review/revocation or bulk content approval |
 | Preview | POST `/editplans/{id}/preview` | Rebuild plan preview |
 | Preview | GET `/editplans/{id}/preview/progress` | running, progress, step |
 | Direct output | POST `/editplans/{id}/render` | Body optional; `{"pattern_name":"..."}` sets the destination pattern folder name (on-screen display name). Validate candidate approval → approval PlanHash match → hard plan QA → export busy; accept individual export |
@@ -141,7 +141,7 @@ Slide matching samples at 2 fps, accepting correlation ≥0.85 and ≥0.2 above 
 
 See [Api.cs](../../src/VideoCreator.App/Api.cs) for BGM multipart rights fields. Path APIs/OS dialogs serve a single local user, not general remote automation.
 
-QA review hashes come from plan GET `plan_hash` and each QA `review_hash`. Individual review sends one; bulk sends all performed/unapproved checks. `review_approval` returns status. Empty/duplicate/unknown/not-run checks return 422; changed plans/results 409; no partial saves. This changes neither judgments nor caption/card/candidate approvals.
+QA review uses the plan GET `plan_hash` and each check's `review_hash`. Individual review only records check review; `approved: false` revokes it. Bulk sends `approved: true`, `approve_all: true` and every performed check, including already approved ones. It approves all captions, cards and ticker items, refreshes existing candidate approval, then reevaluates and approves the performed results. It does not newly approve an unapproved candidate. A changed plan invalidates old previews; other failures and export constraints remain. Empty, duplicate, unknown, unrun or incomplete bulk targets return 422; changed plans/results or an active export return 409, without partial saves.
 
 ## Job.Options
 

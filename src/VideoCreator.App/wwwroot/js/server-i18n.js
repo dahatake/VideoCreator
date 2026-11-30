@@ -16,9 +16,10 @@ export function serverText(value, fallback) {
   if (exact) return pick(exact);
   const key = japaneseKeys.get(text);
   if (key) return trUi(key);
-  for (const [pattern, values] of serverPatterns) {
+  for (const [pattern, values, nested] of serverPatterns) {
     const match = text.match(pattern);
-    if (match) return interpolate(pick(values), match.slice(1));
+    // a reason built from other reasons translates each part
+    if (match) return interpolate(pick(values), nested ? match.slice(1).map(m => serverText(m)) : match.slice(1));
   }
   const prices = text.match(/^(Azure Retail Prices API \([^)]+\)): Fast Transcription ¥([\d,.]+)\/時間, (.+) 入力 ¥([\d,.]+)\/1M・出力 ¥([\d,.]+)\/1M トークン$/);
   if (prices) return trUi('server.priceBasis', prices.slice(1));

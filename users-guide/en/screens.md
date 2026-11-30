@@ -241,7 +241,7 @@ Workflow Review/edit links first unreviewed; Export links export list.
 | Start/end one sentence earlier/later | Short boundaries; source/duration limits may prevent |
 | Automatic checks | Left of the captions and transitions panel, or above it on narrower screens. Immediate plan QA, not final loudness/resolution |
 | Approve/revoke check review | Save/revoke review record/time |
-| Bulk check approval | All performed/unapproved, including pass; excludes not-run |
+| Bulk check approval | Approve performed checks and all captions, cards and ticker items, including disabled items; refresh existing candidate approval. Excludes unrun checks |
 | Approve and export this content | Single video; approve current then export (size follows the output orientation) |
 | Approve only and return | Single video; save approval, candidates |
 
@@ -255,9 +255,9 @@ With ≥2 same-pattern videos, heading controls change:
 | Approve/return to candidates | Save, inspect progress |
 | Export only this video now | Approve/export without list |
 
-Already-current approvals are not duplicated. Hard failures disable all approval buttons.
+Already-current approvals are not duplicated. Hard failures disable the buttons for approving a candidate and proceeding or exporting.
 
-Check-review approval records “I reviewed this”; it neither turns fail/warn into pass nor releases export gates. Separate from text/card approval; persisted across reload, invalidated by edits/result changes.
+Individual check approval records review. Bulk approval actually approves captions, cards and ticker items, so inspect their content and sources first; it does not newly approve an unapproved candidate. Other failures, warnings and export constraints remain. Content approval can invalidate the preview. Records persist across reload, but edits or changed results require reapproval.
 
 Series boundaries cannot change here. Transcript UI currently replans, potentially producing a series restriction error. Correct series subtitles in caption rows; for underlying transcript correction, use a short workflow and inspect [API restrictions](configuration-api.md#editing-operations).
 

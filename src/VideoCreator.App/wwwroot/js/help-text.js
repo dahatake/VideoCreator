@@ -87,7 +87,7 @@ export const helpText = {
   'tip.batchExport': ['選んだ動画をまとめて書き出します。', 'Export all the selected videos.', '一并导出所选视频。', '고른 영상을 한꺼번에 내보냅니다.'],
   'tip.expCancel': ['順番待ちの書き出しを取り消します。始まったものは止められません。', 'Withdraw an export that is still waiting. One already running cannot be stopped.', '取消仍在排队的导出；已开始的无法中止。', '대기 중인 내보내기를 취소합니다. 이미 시작된 것은 멈출 수 없습니다.'],
   'tip.qaApprove': ['この自動チェック項目の指摘を確認したうえで、問題ないとして承認します。', 'Confirm you have reviewed this automatic check finding and accept it.', '确认已查看此自动检查项的提示并接受。', '이 자동 검사 항목의 지적을 확인하고 문제없다고 승인합니다.'],
-  'tip.qaApproveAll': ['確認待ちの自動チェック項目をまとめて承認します。', 'Approve all automatic check findings that are waiting for review.', '一并批准所有待确认的自动检查项。', '확인 대기 중인 자동 검사 항목을 한꺼번에 승인합니다.'],
+  'tip.qaApproveAll': ['実施済みチェックとテロップ・カード・速報を承認し、既存の候補承認を更新します。', 'Approve performed checks, captions, cards and ticker items, and refresh existing candidate approval.', '批准已执行检查、字幕、卡片和快讯，并更新已有候选批准。', '실시한 검사와 자막·카드·속보를 승인하고 기존 후보 승인을 갱신합니다.'],
   'tip.qaRepairOne': ['AI がこの項目だけを自動で直します。字幕の言葉は変えません。', 'The AI fixes only this item automatically. Spoken caption wording is not changed.', 'AI 仅自动修复此项，不会改动字幕用词。', 'AI가 이 항목만 자동으로 고칩니다. 자막의 말은 바꾸지 않습니다.'],
   'tip.qaRepair': ['自動チェックで見つかった問題を、AI がまとめて自動で直します。字幕の言葉は変えません。', 'The AI fixes the problems found by the automatic check in one go. Spoken caption wording is not changed.', 'AI 一次性自动修复自动检查发现的问题，不会改动字幕用词。', '자동 검사에서 발견된 문제를 AI가 한꺼번에 고칩니다. 자막의 말은 바꾸지 않습니다.'],
   'tip.qaUndo': ['直前の自動修復を取り消して元に戻します。', 'Undo the last automatic repair.', '撤销上一次自动修复，恢复原状。', '직전 자동 수정을 취소하고 되돌립니다.'],

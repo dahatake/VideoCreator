@@ -109,7 +109,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | 批量 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` 可选。用界面显示名称命名导出目标的模式文件夹；省略或名称无效时使用预设名称）。全部预验证后返回 202。任一项不可导出则不启动任何操作，返回与单独导出相同的代码（`E-NOT-APPROVED`、`E-PLAN-STALE`、422 `E-QA-HARDFAIL`、`E-EXPORT-BUSY` 中最先遇到的），以及每个候选的 `code`、`reason` |
 | 重新生成 | POST `/jobs/{id}/regenerate` | instruction、exclude_candidate_ids，排除前次候选后重新筛选 |
 | 编辑 | GET / PATCH `/editplans/{id}` | 计划及计划 QA／通过 ops 编辑 |
-| QA 批准 | PUT `/editplans/{id}/qa/approval` | `plan_hash`、`checks:[{check_id,result_hash}]`、`approved`，记录结果确认，false 撤销 |
+| QA 批准 | PUT `/editplans/{id}/qa/approval` | `plan_hash`、`checks:[{check_id,result_hash}]`、`approved`、可选 `approve_all`；单项确认／撤销或包含内容的批量批准 |
 | Preview | POST `/editplans/{id}/preview` | 重新生成该计划的预览 |
 | Preview | GET `/editplans/{id}/preview/progress` | running、progress、step |
 | 直接输出 | POST `/editplans/{id}/render` | 正文可省略。用 `{"pattern_name":"..."}` 指定导出目标的模式文件夹名称（界面显示名称）。依次检查候选批准→批准 PlanHash 一致→计划硬 QA→导出忙，然后受理单独导出 |
@@ -141,7 +141,7 @@ dotnet run --project src\VideoCreator.App -c Release
 
 BGM multipart 的权利确认等见 [Api.cs 实现](../../src/VideoCreator.App/Api.cs)。传入路径的 API 和 OS 对话框面向单个本地用户，不是通用远程操作契约。
 
-QA 批准的哈希使用编辑计划 GET 响应的 `plan_hash` 和各 QA 项的 `review_hash`。单项批准发送一项，批量批准发送所有已执行、未批准项。批准状态通过 `review_approval` 返回。空项、重复、未知或未执行项返回 422；计划或结果已变化返回 409，不会部分保存。不会改变判定以及屏幕文字、卡片、候选的批准状态。
+QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_hash`。单项操作仅记录检查确认，`approved: false` 可撤销。批量操作发送 `approved: true`、`approve_all: true` 及全部已执行检查（包括已批准项）。它批准所有字幕、卡片和快讯，更新已有候选批准，再重判并批准已执行结果；不会新批准未批准的候选。计划变化时旧预览失效，其他失败和导出约束仍保留。空、重复、未知、未执行或缺少批量目标返回 422；计划／结果变化或正在导出返回 409，不部分保存。
 
 ## Job.Options
 

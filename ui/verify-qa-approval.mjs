@@ -5,9 +5,11 @@ import { chromium } from 'playwright';
 const base = process.argv[2] ?? 'http://127.0.0.1:18767';
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1440, height: 1100 } });
+await page.addInitScript(() => localStorage.setItem('vc.help.tourSeen', '1'));
 const errors = [], calls = [];
 page.on('pageerror', e => errors.push(e.message));
 let count = 0, rejectNext = false, revision = 1;
+let candidateApproval = { at: '2026-11-10T00:00:00Z', by: 'UI fixture', stale: true };
 const check = (ok, name) => { assert.ok(ok, name); count++; console.log(`PASS ${name}`); };
 const plan = {
   editplan_id: 'ep-qa', project_id: 'p-qa', preset: { id: 'P4', version: '1.0' },
@@ -22,14 +24,35 @@ plan.telops.push(...Array.from({ length: 28 }, (_, n) => ({
   ...plan.telops[0], id: `row-${n}`, type: n === 0 ? 'tsukkomi' : 'caption', start: n + 3, end: n + 3.9, approved: n !== 0,
 })));
 plan.inserts.push({ id: 'card', kind: 'card', at: 2, duration: 2, text: '場面転換', path: `${'longfilename'.repeat(16)}.png`, enabled: true, approved: false });
+plan.ticker = { items: [{ id: 'news', text: '速報', source_url: 'https://example.test/news', enabled: true, approved: false }] };
 const results = [
   { check_id: 'H-08', status: 'fail', message: '未承認テロップ', measured: '1', threshold: '0',
     items: [{ target: 't', kind: 'telop', detail: '未承認', start: 1, end: 1.1 }], advice: { repair: 'manual', recommendation: '内容を確認してください' } },
+  { check_id: 'H-09', status: 'fail', message: '権利確認', measured: '未確認', threshold: '確認済み' },
   { check_id: 'S-01', status: 'warn', message: '字幕速度', measured: '100cps', threshold: '6cps' },
   { check_id: 'H-01', status: 'pass', message: '尺', measured: '30', threshold: 'range' },
   { check_id: 'H-02', status: 'not_run', message: '解像度', measured: '未実施', threshold: '1080x1920' },
 ].map(q => ({ ...q, review_hash: `${q.check_id}-result` }));
-const view = () => ({ plan, plan_hash: `plan-${revision}`, qa: results, final_render_stale: false, preview_stale: false });
+const refreshH08 = () => {
+  const q = results.find(q => q.check_id === 'H-08');
+  q.items = [
+    ...plan.telops.filter(t => t.enabled && !t.approved).map(t => ({ target: t.id, kind: 'telop', detail: '未承認', start: t.start, end: t.end })),
+    ...plan.inserts.filter(i => i.enabled && i.kind === 'card' && i.text && !i.approved).map(i => ({ target: i.id, kind: 'insert', detail: '未承認' })),
+    ...plan.ticker.items.filter(i => i.enabled && !i.approved).map(i => ({ target: i.id, kind: 'ticker', detail: '未承認' })),
+  ];
+  q.status = q.items.length || candidateApproval?.stale ? 'fail' : 'pass';
+  q.measured = candidateApproval?.stale ? '候補の承認は編集後に失効しています' : String(q.items.length);
+  q.review_hash = `H-08-${revision}-${q.status}-${q.items.map(i => i.target).join('-')}`;
+};
+const changed = () => {
+  revision++;
+  results.forEach(q => delete q.review_approval);
+  if (candidateApproval) candidateApproval = { ...candidateApproval, stale: true };
+  refreshH08();
+};
+refreshH08();
+const view = (previewStale = false) => ({ plan, plan_hash: `plan-${revision}`, qa: results,
+  approval: candidateApproval, final_render_stale: false, preview_stale: previewStale });
 try {
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
@@ -60,18 +83,35 @@ try {
         const q = results.find(q => q.check_id === target.check_id);
         assert.ok(q && q.status !== 'not_run');
         assert.equal(q.review_hash, target.result_hash);
-        if (body.approved) q.review_approval = { at: '2026-11-10T00:00:00Z', by: 'UI fixture' };
-        else delete q.review_approval;
       }
-      return route.fulfill({ json: view() });
+      let previewStale = false;
+      if (body.approve_all) {
+        assert.equal(body.approved, true);
+        assert.equal(body.checks.length, results.filter(q => q.status !== 'not_run').length);
+        previewStale = plan.telops.some(t => !t.approved) || plan.inserts.some(i => i.kind === 'card' && !i.approved)
+          || plan.ticker.items.some(i => !i.approved);
+        plan.telops.forEach(t => { t.approved = true; });
+        plan.inserts.filter(i => i.kind === 'card').forEach(i => { i.approved = true; });
+        plan.ticker.items.forEach(i => { i.approved = true; });
+        if (previewStale) changed();
+        if (candidateApproval) candidateApproval = { ...candidateApproval, stale: false };
+        refreshH08();
+        results.filter(q => q.status !== 'not_run').forEach(q => { q.review_approval = { at: '2026-11-10T00:00:00Z', by: 'UI fixture' }; });
+      } else {
+        for (const target of body.checks) {
+          const q = results.find(q => q.check_id === target.check_id);
+          if (body.approved) q.review_approval = { at: '2026-11-10T00:00:00Z', by: 'UI fixture' };
+          else delete q.review_approval;
+        }
+      }
+      return route.fulfill({ json: view(previewStale) });
     }
     if (path === '/api/editplans/ep-qa') {
       if (request.method() === 'PATCH') {
         const [op] = request.postDataJSON().ops;
         if (op.op === 'replace_text' && op.target === 't') {
           plan.telops[0].text = op.text;
-          revision++;
-          results.forEach(q => delete q.review_approval);
+          plan.telops[0].approved = true;
         } else if (op.op === 'approve' && op.target === 't') {
           plan.telops[0].approved = true;
         } else if (op.op === 'approve_card' && op.target === 'card') {
@@ -81,6 +121,7 @@ try {
         } else {
           assert.fail(`Unexpected edit: ${JSON.stringify(op)}`);
         }
+        changed();
       }
       return route.fulfill({ json: view() });
     }
@@ -88,38 +129,60 @@ try {
   });
   await page.goto(`${base}/#/ep/ep-qa`);
   await page.waitForSelector('#qaApproveAll');
-  check((await page.locator('#qaApprovalCount').textContent()).includes('0 / 3'), 'Only executed checks count toward approvals');
-  check((await page.locator('.qa-review').textContent()).includes('書き出し条件やテロップ・カードの承認は変わりません'), 'Acknowledgement semantics are explicit');
+  check((await page.locator('#qaApprovalCount').textContent()).includes('0 / 4'), 'Only executed checks count toward approvals');
+  check((await page.locator('.qa-review').textContent()).includes('テロップ・カード・速報も承認'), 'Bulk content approval is explicit');
   await page.locator('[data-qa-approve="S-01"]').click();
-  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('1 / 3'));
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('1 / 4'));
   check(calls[0].checks.length === 1 && calls[0].checks[0].check_id === 'S-01', 'Individual approval submits only the selected check');
+  check(!calls[0].approve_all && await page.locator('[data-approve="t"]').count() === 1, 'Individual approval leaves content unapproved');
   check((await page.locator('[data-check="S-01"]').textContent()).includes('承認済み'), 'Approved warning stays visible with approval state');
   check((await page.locator('[data-check="S-01"] .qa-status').textContent()) === '警告', 'Approval does not turn a warning into a pass');
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('1 / 3'));
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('1 / 4'));
   check((await page.locator('[data-qa-approve="S-01"]').textContent()).includes('取り消す'), 'Reload restores the saved approval control');
   await page.locator('[data-qa-approve="S-01"]').click();
-  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('0 / 3'));
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('0 / 4'));
   check(calls.at(-1).approved === false, 'Approval can be withdrawn');
   await page.locator('#qaApproveAll').click();
-  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('3 / 3'));
-  check(calls.at(-1).checks.length === 3 && !calls.at(-1).checks.some(q => q.check_id === 'H-02'), 'Bulk approval includes passed checks and excludes unrun checks');
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('4 / 4'));
+  check(calls.at(-1).approve_all && calls.at(-1).checks.length === 4 && !calls.at(-1).checks.some(q => q.check_id === 'H-02'), 'Bulk approval includes all performed checks and excludes unrun checks');
   check(await page.locator('#qaApproveAll').getAttribute('disabled') !== null, 'Bulk approval is disabled when no checks remain');
-  check(await page.locator('#export').getAttribute('disabled') !== null, 'Acknowledged hard failures still block export');
-  check(await page.locator('[data-approve="t"]').count() === 1, 'QA approval does not approve the telop');
+  check(await page.locator('#export').getAttribute('disabled') !== null && (await page.locator('[data-check="H-09"] .qa-status').textContent()) === '不合格', 'Unrelated hard failures still block export');
+  check(await page.locator('[data-approve="t"], [data-approve-card="card"], [data-approve-ticker="news"]').count() === 0, 'Bulk approval updates captions, cards and ticker items');
+  check(results.find(q => q.check_id === 'H-08').status === 'pass' && !candidateApproval.stale, 'Bulk approval clears H-08 and refreshes the candidate');
+  check((await page.locator('main').textContent()).includes('プレビューが古くなっています'), 'Content approval marks the preview stale');
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('4 / 4'));
+  check(await page.locator('[data-approve="t"], [data-approve-card="card"], [data-approve-ticker="news"]').count() === 0, 'Bulk approval persists across reload');
   await page.locator('.qa-passed summary').click();
   check(await page.locator('[data-qa-approve="H-01"]').isVisible(), 'Passed checks have individual approval controls');
   check(await page.locator('[data-qa-approve="H-02"]').count() === 0, 'Unrun checks cannot be approved');
   rejectNext = true;
   await page.locator('[data-qa-approve="S-01"]').click();
   await page.waitForFunction(() => document.querySelector('#qaApprovalMsg')?.textContent.includes('チェック結果が変更'));
-  check((await page.locator('#qaApprovalCount').textContent()).includes('3 / 3'), 'Failed requests show errors without fake success');
+  check((await page.locator('#qaApprovalCount').textContent()).includes('4 / 4'), 'Failed requests show errors without fake success');
   await page.locator('input.telop[data-id="t"]').fill('変更された字幕です');
   await page.locator('input.telop[data-id="t"]').press('Tab');
-  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('0 / 3'));
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('0 / 4'));
+  const editedRevision = revision;
   await page.locator('#qaApproveAll').click();
-  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('3 / 3'));
-  check(calls.at(-1).plan_hash === 'plan-2', 'Approval after editing uses the new content hash');
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('4 / 4'));
+  check(calls.at(-1).plan_hash === `plan-${editedRevision}` && !candidateApproval.stale, 'Approval after editing uses the new content hash');
+  plan.telops[0].approved = false;
+  changed();
+  results.filter(q => q.status !== 'not_run').forEach(q => { q.review_approval = { at: '2026-11-10T00:00:00Z', by: 'UI fixture' }; });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('4 / 4'));
+  check(await page.locator('#qaApproveAll').getAttribute('disabled') === null, 'Bulk approval remains available when checks are reviewed but content is unapproved');
+  await page.locator('#qaApproveAll').click();
+  await page.waitForFunction(() => document.querySelector('[data-approve="t"]') === null);
+  check(calls.at(-1).checks.length === 4 && plan.telops[0].approved, 'Bulk approval rechecks every performed result after content changes');
+  plan.telops[0].approved = false;
+  plan.telops.find(t => t.id === 'row-0').approved = false;
+  plan.inserts[0].approved = false;
+  changed();
+  await page.reload();
+  await page.waitForSelector('[data-approve="t"]');
   const list = page.locator('.cols-review .scroll:has(input.telop)');
   const panel = list.locator('..');
   for (const width of [1440, 991, 800, 360]) {
@@ -136,7 +199,7 @@ try {
     const bulkBox = await panel.locator('#approveAll').boundingBox();
     const tableBox = await list.boundingBox();
     check(Math.abs(bulkBox.x - tableBox.x) < 2, `Bulk actions start at the left edge at ${width}px`);
-    for (const [action, input] of [['[data-approve="t"]', 'input[data-id="t"]'], ['[data-approve-card="card"]', 'input[data-id="card"]']]) {
+    for (const [action, input] of [['[data-approve="t"]', 'input.telop[data-id="t"]'], ['[data-approve-card="card"]', 'input.card-text[data-id="card"]']]) {
       const button = list.locator(action);
       check((await button.boundingBox()).x < (await list.locator(input).boundingBox()).x, `Row action ${action} is left of the editor at ${width}px`);
       await button.click({ trial: true });

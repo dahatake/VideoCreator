@@ -25,6 +25,7 @@ public static partial class PlanEditor
                 "set_enabled" => Update(plan, op.Target!, t => t with { Enabled = op.Enabled ?? true }, "set_enabled", null, (op.Enabled ?? true).ToString()),
                 "approve" => Update(plan, op.Target!, t => t with { Approved = true }, "approve", null, "true"),
                 "set_type_enabled" => SetType(plan, op.Type ?? throw new ArgumentException("type required"), op.Enabled ?? true),
+                "approve_all_review_items" => ApproveAllReviewItems(plan),
                 "approve_all_tsukkomi" => plan with
                 {
                     Telops = plan.Telops.Select(t => t.Type == TelopType.Tsukkomi ? t with { Approved = true } : t).ToList(),
@@ -76,6 +77,19 @@ public static partial class PlanEditor
             };
         }
         return plan;
+    }
+
+    static EditPlan ApproveAllReviewItems(EditPlan plan)
+    {
+        if (plan.Telops.All(t => t.Approved) && plan.Inserts.All(i => i.Kind != "card" || i.Approved)
+            && (plan.Ticker?.Items.All(i => i.Approved) ?? true)) return plan;
+        return plan with
+        {
+            Telops = plan.Telops.Select(t => t.Approved ? t : t with { Approved = true }).ToList(),
+            Inserts = plan.Inserts.Select(i => i.Kind == "card" && !i.Approved ? i with { Approved = true } : i).ToList(),
+            Ticker = plan.Ticker is { } ticker ? ticker with { Items = ticker.Items.Select(i => i.Approved ? i : i with { Approved = true }).ToList() } : null,
+            Provenance = plan.Provenance with { Edits = [.. plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "approve_all_review_items", "review", null, "true")] },
+        };
     }
 
     public const int MaxTickerLength = 60;

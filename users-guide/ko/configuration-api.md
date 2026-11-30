@@ -109,7 +109,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | 일괄 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`(`pattern_names`는 선택. 화면 표시 이름으로 내보내기 대상 패턴 폴더 이름을 정하며, 생략하거나 이름이 잘못되면 프리셋 이름). 전체 사전 검증 후 202. 불가 항목이 하나라도 있으면 아무것도 시작하지 않고 개별 내보내기와 같은 코드(`E-NOT-APPROVED`·`E-PLAN-STALE`·422 `E-QA-HARDFAIL`·`E-EXPORT-BUSY` 중 가장 먼저 해당한 것)와 후보별 `code`·`reason` 반환 |
 | 재생성 | POST `/jobs/{id}/regenerate` | instruction, exclude_candidate_ids. 이전 후보 제외 후 다시 선정 |
 | 편집 | GET / PATCH `/editplans/{id}` | 계획과 계획 QA/ops로 편집 |
-| QA 승인 | PUT `/editplans/{id}/qa/approval` | `plan_hash`, `checks:[{check_id,result_hash}]`, `approved`. 결과 확인 기록. false로 취소 |
+| QA 승인 | PUT `/editplans/{id}/qa/approval` | `plan_hash`, `checks:[{check_id,result_hash}]`, `approved`, 선택적 `approve_all`. 개별 확인/취소 또는 내용을 포함한 일괄 승인 |
 | Preview | POST `/editplans/{id}/preview` | 해당 계획 미리 보기 재생성 |
 | Preview | GET `/editplans/{id}/preview/progress` | running, progress, step |
 | 직접 출력 | POST `/editplans/{id}/render` | 본문은 생략 가능. `{"pattern_name":"..."}`로 내보내기 대상 패턴 폴더 이름(화면 표시 이름) 지정. 후보 승인→승인 PlanHash 일치→하드 계획 QA→출력 중 순으로 확인 후 개별 내보내기 접수 |
@@ -141,7 +141,7 @@ dotnet run --project src\VideoCreator.App -c Release
 
 BGM multipart의 권리 확인 등은 [Api.cs 구현](../../src/VideoCreator.App/Api.cs)을 참조하세요. 경로를 전달하는 API와 OS 대화 상자는 로컬 단일 사용자용이며 원격 조작용 범용 계약이 아닙니다.
 
-QA 승인 해시는 편집 계획 GET 응답의 `plan_hash`와 각 QA 항목의 `review_hash`를 사용합니다. 개별은 1항목, 일괄은 실행됨·미승인 전체 항목을 보냅니다. 승인 상태는 `review_approval`에 반환됩니다. 빈 항목·중복·알 수 없음·미실행 항목은 422, 계획이나 결과가 바뀌었으면 409이며 부분 저장하지 않습니다. 판정이나 텔롭·카드·후보의 승인 상태는 바꾸지 않습니다.
+QA 승인은 편집 계획 GET의 `plan_hash`와 각 검사의 `review_hash`를 사용합니다. 개별 작업은 검사 확인만 기록하며 `approved: false`로 취소합니다. 일괄은 `approved: true`, `approve_all: true`와 이미 승인한 항목을 포함한 실시 검사 전체를 보냅니다. 모든 자막·카드·속보를 승인하고 기존 후보 승인을 갱신한 뒤 실시 결과를 재평가·승인합니다. 미승인 후보를 새로 승인하지 않습니다. 계획 변경 시 이전 미리 보기는 무효이며 다른 실패·내보내기 제약은 유지됩니다. 빈·중복·미지·미실시·누락된 일괄 대상은 422, 계획/결과 변경 또는 출력 중은 409이며 부분 저장하지 않습니다.
 
 ## Job.Options
 

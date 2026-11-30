@@ -230,23 +230,55 @@ public sealed class QaRepairTests
         Assert.Contains("id: c1", string.Concat(llm.Prompts));
     }
 
-    [Theory]
-    [InlineData("こんにちは", "こんにちは")]
+    [Fact] // the LLM declining deletes nothing: a short caption with content stays as it was
+    public async Task Short_repetitions_are_not_deleted()
+    {
+        var tr = Words(1, "こんにちは", "こんにちは", "始めましょう");
+        var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 1.1, "こんにちは", "w0"),
+            T("c2", TelopType.Caption, 1.1, 1.2, "こんにちは", "w1") with { Speaker = 2 },
+            T("c3", TelopType.Caption, 1.2, 3.2, "始めましょう", "w2")), tr);
+        var r = await QaRepair.RunAsync(ctx, ["S-01"], new RepairLlm(_ => ""), Ct);
+        Assert.All(r.Changes, c => Assert.Equal("rule", c.Method));
+        Assert.All(r.Plan.Telops, t => Assert.True(t.Enabled));
+        Assert.Equal(["こんにちは", "こんにちは", "始めましょう"], r.Plan.Telops.Select(t => t.Text));
+        Assert.Equal(["w0", "w1", "w2"], r.Plan.Telops.SelectMany(t => t.SourceWordIds));
+    }
+
+    [Theory] // a backchannel/filler gone before it can be read is left out as subtitlers do: switched off (not deleted), text and words kept
     [InlineData("はい", "うん")]
     [InlineData("えっと", "あの")]
-    public async Task Short_repetitions_and_fillers_are_not_deleted(string first, string second)
+    public async Task Unreadable_backchannels_are_switched_off_not_deleted(string first, string second)
     {
         var tr = Words(1, first, second, "始めましょう");
         var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 1.1, first, "w0"),
             T("c2", TelopType.Caption, 1.1, 1.2, second, "w1") with { Speaker = 2 },
             T("c3", TelopType.Caption, 1.2, 3.2, "始めましょう", "w2")), tr);
-        var llm = new RepairLlm(_ => "");
-        var r = await QaRepair.RunAsync(ctx, ["S-01"], llm, Ct);
-        Assert.All(r.Changes, c => Assert.Equal("rule", c.Method));
-        Assert.All(r.Plan.Telops, t => Assert.True(t.Enabled));
+        var r = await QaRepair.RunAsync(ctx, ["S-01"], new RepairLlm(_ => ""), Ct);
         Assert.Equal([first, second, "始めましょう"], r.Plan.Telops.Select(t => t.Text));
         Assert.Equal(["w0", "w1", "w2"], r.Plan.Telops.SelectMany(t => t.SourceWordIds));
-        Assert.DoesNotContain(r.Changes, c => c.Method == "ai");   // the LLM declined: nothing is deleted on its own
+        Assert.True(r.Plan.Telops.Single(t => t.Id == "c3").Enabled);
+        Assert.Contains(r.Changes, c => c.Method == "rule" && c.After!.Contains("字幕にしない") && !c.NeedsApproval);
+        Assert.All(r.Plan.Telops.Where(t => !t.Enabled), t => Assert.Contains(t.Id, new[] { "c1", "c2" }));
+        Assert.Empty(r.After.Single(q => q.CheckId == "S-01").Items ?? []);
+    }
+
+    [Fact] // with word-level recognition, an AI shortening that cuts a spoken word in half (「はい」→「は」) is rejected
+    public async Task Ai_shortening_that_cuts_inside_a_word_is_rejected()
+    {
+        const string text = "はいそれでは今日の方法";
+        var tr = Words(1, "はい", "それでは", "今日の", "方法", "次です") with
+        {
+            Words = [new Word("w0", 1, 1.25, "はい", 1), new Word("w1", 1.25, 1.5, "それでは", 1), new Word("w2", 1.5, 1.75, "今日の", 1),
+                new Word("w3", 1.75, 2, "方法", 1), new Word("w4", 2, 2.5, "次です", 2)],
+        };
+        var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 2, text, "w0", "w1", "w2", "w3"),
+            T("c2", TelopType.Caption, 2, 4, "次です", "w4") with { Speaker = 2 }), tr);
+        var llm = new RepairLlm(_ => "は今日の方法");
+        var r = await QaRepair.RunAsync(ctx, ["S-01"], llm, Ct);
+        Assert.NotEmpty(llm.Prompts);
+        Assert.DoesNotContain(r.Changes, c => c.Method == "ai");
+        Assert.Contains(r.Skipped, s => s.Target == "c1" && s.Reason.Contains("語の途中"));
+        Assert.Equal(text, r.Plan.Telops.Single(t => t.Id == "c1").Text);
     }
 
     [Fact] // regression: a boundary between captions spanning under 0.4s made Math.Clamp throw (E-INTERNAL)

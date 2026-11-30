@@ -42,6 +42,26 @@ public sealed class Store : IDisposable
         RaiseChanged();
     }
 
+    /// <summary>Updates existing documents together, with new timestamps; a missing document rolls back the transaction.</summary>
+    public void UpdateJson(params (string Kind, string Id, string Json)[] docs)
+    {
+        lock (_gate)
+        {
+            using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE docs SET json=$j, updated=$u WHERE kind=$k AND id=$i";
+            var k = cmd.Parameters.Add("$k", SqliteType.Text); var i = cmd.Parameters.Add("$i", SqliteType.Text);
+            var j = cmd.Parameters.Add("$j", SqliteType.Text); cmd.Parameters.AddWithValue("$u", DateTimeOffset.UtcNow.ToString("O"));
+            foreach (var doc in docs)
+            {
+                k.Value = doc.Kind; i.Value = doc.Id; j.Value = doc.Json;
+                if (cmd.ExecuteNonQuery() != 1) throw new KeyNotFoundException($"Document {doc.Kind}/{doc.Id} not found");
+            }
+            tx.Commit();
+        }
+        RaiseChanged();
+    }
+
     /// <summary>Every document with its parent and update time (the whole store; snapshots filter it per project).</summary>
     public List<DocRow> Rows()
     {

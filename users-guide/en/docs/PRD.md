@@ -499,7 +499,7 @@ Types: ①verbatim speech,②emphasis,③reaction/inner voice,④context heading
 | FR-REV-05 | Disable export while any reaction remains unapproved. | S | R§5.7 |
 | FR-REV-06 | For names/numbers in②④⑥,display linked original speech,speaker,and source times side by side for human review. | M | G-5/US-09 |
 | FR-REV-07 | **Version consistency:** changing EditPlan changes `plan_hash`. Treat earlier approval/QA/rendering as stale; block export until reapproval, reevaluation, and rerendering. If the plan changes during final rendering, do not export that result. | M | H-08/AP-1 |
-| FR-REV-08 | **Automatic-check panel:** display independent results on the right of “5. Review/edit.” For each failure/warning show final-video timecode, target caption/telop/card, reason, and recommended fix. Selecting a finding seeks preview and highlights the corresponding telop. | M | US-02/03 |
+| FR-REV-08 | **Automatic-check panel:** display independent results on the right of “5. Review/edit.” For each failure/warning show final-video timecode, target caption/telop/card, reason, and recommended fix. Selecting a finding seeks preview and highlights the corresponding telop. Bulk approval approves all captions, cards and ticker items, refreshes existing candidate approval, then reevaluates and approves performed checks. Unrun checks, other failures and export constraints remain; an unapproved candidate is not newly approved. | M | US-02/03 |
 | FR-REV-09 | **Automatic repair:** offer panel-wide “Automatically repair with Copilot” and per-check “Repair this check.” Try rules first; use Microsoft Foundry or GitHub Copilot LLM for decorative wording/cards. Run every plan QA check after each proposal; accept only if the targeted issue disappears without worsened/new findings. Record provenance and allow undo. Keep skipped findings with counts/reasons. For ① S-01/S-02/S-08, splitting/merging changes caption IDs, so compare `source_word_ids`: targeted words must leave findings without newly implicated words. Methods follow §13.3. | M | US-03/AP-3/REV-07 |
 | FR-REV-10 | **Repair scope:** rules first (display timing, splits, merges with neighbors; words/order unchanged), then only unresolved findings go to the LLM. For ① speech captions the LLM may fix recognition errors and shorten by tidying hesitations/repetition (FR-TEL-02). Mechanically reject proposals containing numbers/proper nouns that were not spoken or dropping a spoken negation; adopted captions become unapproved for human review. For rule repairs, mechanically compare full wording and source-word sequence before/after and reject mismatches. Decorative text/cards may be AI-revised for appearance, preserving facts/evidence/negation and resetting approval for human review. | M | TEL-02/G-5/H-08 |
 | FR-REV-11 | **Repairability preflight:** whenever displaying checks after retrieval/edit/repair/undo, assess each finding without executing repair, using the same proposals/criteria. Classify `rule`, `ai` only if configured, or none. Show per-check repair button and “rule/AI repair available” only for ≥1 fixable finding; indicate target count. Zero shows “Cannot automatically repair,” without a button. Global repair shows target check/finding counts and disables at zero. Say “N targeted,” not guaranteed: earlier repairs may consume slack needed by later findings. | M | US-03/REV-09 |
@@ -813,7 +813,7 @@ Store each QAResult with its `plan_hash` and stage.
 | H-05 |H|Safe text|No bottom580/right160/top250/left60 intrusion,headings exempt|ASS/libass layout|plan,final|
 | H-06 |H|Mid-speech cut|No word spanning edge±150ms|ASR|plan|
 | H-07 |H|Unsupported tokens|②③④⑥names/numbers in transcript/dictionary,not meaning|Normalized string|plan|
-| H-08 |H|Unapproved/stale|Zero unapproved text,current candidate hash|Plan/approval|plan|
+| H-08 |H|Unapproved/stale|Zero enabled unapproved captions, text cards and applicable ticker items; any existing candidate approval matches the current plan hash|Plan/approval|plan|
 | H-09 |H|Rights|Every asset confirmation|DB|plan|
 | H-10 |H|Masking if configured|No target in text/cards,all transcript occurrences beeped|Plan/transcript|plan|
 | H-11 |H|Grounding|②④⑥names/numbers linked in-range word IDs,TEL12a–c|Normalized plan/transcript|plan|
@@ -846,7 +846,7 @@ Repair classes are deterministic `rule`, LLM plus QA `ai`, or `manual`. Even rul
 | H-05 |Shorten/disable overflowing decoration|manual|
 | H-06 |Move edge to word boundary|manual|
 | H-07 |Remove unsupported numbers/names,use speech wording,approval|ai|
-| H-08 |Read/approve,never autoapprove|manual|
+| H-08 |Review and approve individually or in bulk; automatic repair does not approve|manual|
 | H-09 |Confirm rights|manual|
 | H-10 |Mask text/cards;audio requires remask/regenerate|rule;audio-only manual|
 | H-11 |Relink in-range evidence by rules;otherwise speech-faithful LLM rewrite/approval|ai;rule withoutLLM where feasible|
