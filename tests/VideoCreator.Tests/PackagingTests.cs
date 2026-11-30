@@ -59,6 +59,107 @@ public class PackagingTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Scene_descriptions_follow_master_time_speed_cuts_and_series_chapters()
+    {
+        var tr = new Transcript
+        {
+            Provider = "test", Duration = 180,
+            Sentences = [new(0, 0, 55, "まず、最初の話題です", 1, 0, 0),
+                new(1, 60, 115, "次に、次の話題です", 1, 1, 1), new(2, 120, 175, "最後に、結論です", 1, 2, 2)],
+        };
+        var clips = new List<Clip> { C("a", 10, 60) with { Speed = 2, AudioIn = 10, SrcIn = 110, SrcOut = 170 },
+            C("b", 120, 10), C("replay", 10, 10) };
+        var chapters = SceneDescriptionPlanner.Build(clips, tr, Fixtures.Signals(tr), null, "", ["結論"], []);
+        Assert.Equal([0d, 25d, 30d, 40d], chapters.Select(c => c.Start));
+        Assert.Equal(["最初の話題", "次の話題", "●●", "最初の話題"], chapters.Select(c => c.Title));
+        var series = new SeriesInfo { Label = "前編", Body = new(0, 180), Chapters = [new(0, "見どころ"), new(8, "章の説明")] };
+        Assert.Equal(series.Chapters, SceneDescriptionPlanner.Build(clips, tr, Fixtures.Signals(tr), series, "", [], []));
+    }
+
+    [Fact]
+    public void Scene_description_ass_is_continuous_across_inserts_and_escapes_and_fits_text()
+    {
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "scenes", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
+            Timeline = [C("a", 0, 10), C("b", 60, 10)], Audio = new() { Master = "a1" },
+            SceneDescriptions = [new(0, @"説明{\pos(0,0)}"), new(10, new string('長', 500))],
+            Inserts = [new() { Id = "opening", Kind = "opening", At = 0, Duration = 1 },
+                new() { Id = "card", Kind = "card", At = 10, Duration = 2 },
+                new() { Id = "closing", Kind = "closing", At = 20, Duration = 1 }],
+        };
+        var ass = AssWriter.Write(plan, p);
+        var lines = ass.Split('\n');
+        var text = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an4")).ToList();
+        Assert.Equal(5, text.Count);
+        var badges = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an5")).Select(l => l[(l.LastIndexOf('}') + 1)..].TrimEnd('\r')).ToList();
+        Assert.Equal(["01", "02", "02"], badges);   // a card at a chapter start carries that chapter's number; opening / closing have none
+        Assert.Contains("0:00:01.00,0:00:11.00", text[0]);
+        Assert.Contains("0:00:13.00,0:00:23.00", text[1]);
+        Assert.Contains("0:00:00.00,0:00:01.00", text[2]);
+        Assert.Contains("0:00:11.00,0:00:13.00", text[3]);
+        Assert.Contains("0:00:23.00,0:00:24.00", text[4]);
+        Assert.Contains("説明｛＼pos(0,0)｝", text[0]);
+        Assert.Contains("…", text[1]);
+        Assert.DoesNotContain(new string('長', 500), ass);
+        Assert.DoesNotContain("SceneDescription", AssWriter.Write(plan with { SceneDescriptions = null }, p));
+        Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { SceneDescriptions = null }));
+        Assert.DoesNotContain("scene_descriptions", VideoCreator.Json.Serialize(plan with { SceneDescriptions = null }));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Scene_description_strip_and_text_render_on_every_frame_without_other_telops(bool portrait, bool preview)
+    {
+        var canvas = portrait ? new Canvas(720, 1280) : new Canvas(1280, 720);
+        var source = Path.Combine(_dir, "scene-source.mp4");
+        await Ff.RunFfmpegCheckedAsync(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+            "color=c=blue:s=640x360:r=30:d=1", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", source], Ct);
+        var asset = new SourceAsset { Id = "a1", ProjectId = "p", Path = source, Sha256 = "test",
+            Media = Fixtures.Landscape(1) with { Width = 640, Height = 360, AudioChannels = 1 } };
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "pixels", ProjectId = "p", Preset = p.Ref, Canvas = canvas,
+            Timeline = [C("a", 0, 0.5), C("b", 0.5, 0.5)], Audio = new() { Master = "a1", SfxEnabled = false },
+            SceneDescriptions = [new(0, "FIRST TOPIC"), new(0.5, "SECOND TOPIC")],
+            Inserts = [new() { Id = "opening", Kind = "opening", At = 0, Duration = 0.5, Path = source },
+                new() { Id = "card", Kind = "card", At = 0.5, Duration = 0.5 },
+                new() { Id = "closing", Kind = "closing", At = 1, Duration = 0.5, Path = source }],
+        };
+        var result = await new Renderer(Ff).RenderAsync(plan, p, new Dictionary<string, SourceAsset> { [asset.Id] = asset },
+            Path.Combine(_dir, "scenes.mp4"), preview, Ct);
+        int width = preview ? canvas.Width / 2 : canvas.Width;
+        int bar = (int)Math.Round(AssWriter.SceneDescriptionHeight(canvas) * (preview ? 0.5 : 1)) & ~1;
+        using var buffer = new MemoryStream();
+        await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vf", $"crop=iw:{bar}:0:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: buffer);
+        var bytes = buffer.ToArray();
+        int frameSize = width * bar * 3;
+        Assert.Equal(75 * frameSize, bytes.Length);
+        for (int frame = 0; frame < 75; frame++)
+        {
+            int offset = frame * frameSize, white = 0;
+            Assert.InRange(bytes[offset + (width - 2) * 3 + 2], 0, 65);
+            for (int i = 0; i < width * bar * 3; i += 3)
+                if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 160 && bytes[offset + i + 2] > 160) white++;
+            Assert.True(white > 5, $"frame {frame} has no readable header text");
+        }
+        Assert.False(bytes.AsSpan(20 * frameSize, width * bar * 3).SequenceEqual(bytes.AsSpan(50 * frameSize, width * bar * 3)));
+        // the body is shrunk under the strip (navy pillars), so nothing of the picture is hidden behind it
+        using var row = new MemoryStream();
+        await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vf", $"select=eq(n\\,20),crop=iw:2:0:{bar + 6}", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: row);
+        var px = row.ToArray();
+        Assert.True(px[0] < 40 && px[1] < 50 && px[2] is > 35 and < 90, $"left edge under the strip is not the navy pillar: {px[0]},{px[1]},{px[2]}");
+        int c = width / 2 * 3;
+        Assert.True(px[c + 2] > 150 && px[c] < 60, $"content does not start right under the strip: {px[c]},{px[c + 1]},{px[c + 2]}");
+    }
+
+    [Fact]
     public void Body_times_map_past_inserts_and_spans_split_around_them()
     {
         var ins = Inserts(30).OrderBy(i => i.At).ToList();
@@ -69,6 +170,143 @@ public class PackagingTests : IAsyncLifetime
         Assert.Equal([(20.1, 22.1), (23.1, 25.1)], InsertMap.Span(ins, 8, 12).Select(x => (Math.Round(x.Start, 3), Math.Round(x.End, 3))).ToList());
         var spans = InsertMap.InsertSpans(ins);
         Assert.Equal([0, 22.1, 43.1], spans.Select(s => Math.Round(s.Start, 3)).ToList());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Agenda_starts_after_enabled_opening_skips_cards_and_preserves_captions_and_duration(bool opening)
+    {
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "agenda", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
+            Timeline = [C("teaser", 0, 2, "teaser"), C("body", 2, 18)], Audio = new() { Master = "a1" },
+            TodayAgenda = [new(10, "SECOND"), new(0, @"FIRST{\pos(0,0)}")],
+            Telops = [new() { Id = "caption", Start = 0, End = 18, Text = "字幕" },
+                new() { Id = "headline", Type = TelopType.Headline, Style = "Headline", Start = 0, End = 18, Text = "見出し" }],
+            Inserts = [new() { Id = "opening", Kind = "opening", At = 2, Duration = 1, Enabled = opening },
+                new() { Id = "card", Kind = "card", At = 4, Duration = 1 }],
+        };
+        var ass = AssWriter.Write(plan, p);
+        var panels = ass.Split('\n').Where(l => l.StartsWith("Dialogue: 6,")).ToList();
+        Assert.Equal(2, panels.Count);
+        Assert.Contains(opening ? "0:00:03.00,0:00:05.00" : "0:00:00.00,0:00:04.00", panels[0]);
+        Assert.Contains(opening ? "0:00:06.00,0:00:12.00" : "0:00:05.00,0:00:09.00", panels[1]);
+        Assert.Contains("今日のテーマ", ass);
+        Assert.Contains("FIRST｛＼pos(0,0)｝", ass);
+        Assert.True(ass.IndexOf("FIRST", StringComparison.Ordinal) < ass.IndexOf("SECOND", StringComparison.Ordinal));
+        var without = plan with { TodayAgenda = null };
+        Assert.Equal(AssWriter.Srt(without), AssWriter.Srt(plan));
+        Assert.Equal(without.TotalDuration, plan.TotalDuration);
+        var captions = ass.Split('\n').Where(l => l.Contains(",Caption,")).ToList();
+        Assert.Equal(AssWriter.Write(without, p).Split('\n').Where(l => l.Contains(",Caption,")), captions);
+        Assert.DoesNotContain("TodayAgenda", AssWriter.Write(without, p));
+        Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(without));
+        Assert.DoesNotContain("today_agenda", VideoCreator.Json.Serialize(without));
+    }
+
+    [Theory]
+    [InlineData(false, "ja-JP", "今日のテーマ")]
+    [InlineData(true, "en-US", "Today's topics")]
+    [InlineData(false, "zh-CN", "今日主题")]
+    [InlineData(true, "ko-KR", "오늘의 주제")]
+    public void Agenda_paginates_all_topics_and_long_titles_without_truncation(bool portrait, string language, string heading)
+    {
+        var p = Fixtures.Presets["P4"];
+        var chapters = Enumerable.Range(0, 9).Select(i => new SeriesChapter(i * 10, $"Topic {i + 1}")).ToList();
+        chapters.Add(new(90, new string('長', 300)));
+        var plan = new EditPlan
+        {
+            EditplanId = "pages", ProjectId = "p", Preset = p.Ref, Canvas = portrait ? new Canvas() : Canvas.Landscape(),
+            Timeline = [C("body", 0, 300)], Audio = new() { Master = "a1" }, Language = language, TodayAgenda = chapters,
+        };
+        var ass = AssWriter.Write(plan, p);
+        Assert.Contains(heading, ass);
+        Assert.Contains("Topic 9", ass);
+        Assert.DoesNotContain("…", ass);
+        Assert.Equal(300, ass.Count(c => c == '長'));
+        Assert.True(ass.Split('\n').Count(l => l.StartsWith("Dialogue: 6,")) > 2);
+        Assert.Contains($",{AssWriter.FontFor(language)},", ass);
+    }
+
+    [Fact]
+    public void Agenda_respects_moved_caption_bounds_and_rejects_unrenderable_page_timing()
+    {
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "caption-bounds", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
+            Timeline = [C("body", 0, 30)], Audio = new() { Master = "a1" },
+            TodayAgenda = [new(0, "テーマ")],
+            Telops = [new() { Id = "caption", Start = 0, End = 10, Text = "移動した字幕" }],
+        };
+        var layout = new Dictionary<string, TelopLayout.Placement>
+        {
+            ["caption"] = new(new(100, 700, 1800, 820), 78, true),
+        };
+        var panel = AssWriter.Write(plan, p, layout).Split('\n').Single(l => l.StartsWith("Dialogue: 6,"));
+        var match = System.Text.RegularExpressions.Regex.Match(panel, @"\\pos\(\d+,(\d+)\).*l \d+ 0 \d+ (\d+)");
+        Assert.True(match.Success);
+        Assert.True(int.Parse(match.Groups[1].Value, IC) + int.Parse(match.Groups[2].Value, IC) < 700);
+        Assert.Throws<InvalidOperationException>(() => AssWriter.Write(plan with { Timeline = [C("brief", 0, 0.01)] }, p, layout));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Agenda_panel_renders_after_opening_not_during_cards_or_closing(bool portrait, bool preview)
+    {
+        var canvas = portrait ? new Canvas(360, 640) : new Canvas(640, 360);
+        var source = Path.Combine(_dir, "agenda-source.mp4");
+        await Ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=30:d=3",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", source], Ct);
+        var asset = new SourceAsset { Id = "a1", ProjectId = "p", Path = source, Sha256 = "test",
+            Media = Fixtures.Landscape(3) with { Width = 640, Height = 360 } };
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "agenda-pixels", ProjectId = "p", Preset = p.Ref, Canvas = canvas,
+            Timeline = [C("a", 0, 3)], Audio = new() { Master = "a1", SfxEnabled = false },
+            TodayAgenda = [new(0, "FIRST TOPIC"), new(1, "SECOND TOPIC"), new(2, "THIRD TOPIC"), new(2.5, "FOURTH TOPIC")],
+            Inserts = [new() { Id = "opening", Kind = "opening", At = 0, Duration = 0.5, Path = source },
+                new() { Id = "card", Kind = "card", At = 1.5, Duration = 0.5 },
+                new() { Id = "closing", Kind = "closing", At = 3, Duration = 0.5, Path = source }],
+        };
+        var result = await new Renderer(Ff).RenderAsync(plan, p, new Dictionary<string, SourceAsset> { [asset.Id] = asset },
+            Path.Combine(_dir, "agenda.mp4"), preview, Ct);
+        var media = await new MediaProbe(Ff).ProbeAsync(result.Path, Ct);
+        Assert.InRange(media.Duration, 4.45, 4.55);
+        Assert.True(media.AudioChannels > 0);
+        int width = preview ? canvas.Width / 2 : canvas.Width, height = preview ? canvas.Height / 2 : canvas.Height;
+        async Task<byte[]> Frame(double at)
+        {
+            using var buffer = new MemoryStream();
+            var decoded = await Ff.RunFfmpegAsync(["-v", "error", "-ss", at.ToString(IC), "-i", result.Path,
+                "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: buffer);
+            Assert.True(decoded.ExitCode == 0, decoded.StdErr);
+            return buffer.ToArray();
+        }
+        var before = await Frame(0.25);
+        var shown = await Frame(0.75);
+        var card = await Frame(2.25);
+        var closing = await Frame(4.25);
+        int offset = ((int)(height * 0.7) * width + (int)(width * 0.88)) * 3;
+        Assert.True(shown[offset + 2] < before[offset + 2] - 40, "navy panel must overlay the blue body");
+        Assert.InRange(closing[offset + 2], before[offset + 2] - 10, before[offset + 2] + 10);
+        Assert.False(shown.AsSpan().SequenceEqual(card));
+        int white = 0, cyan = 0;
+        for (int y = (int)(height * 0.4); y < height * 0.78; y++)
+        for (int x = (int)(width * 0.08); x < width * 0.92; x++)
+        {
+            int i = (y * width + x) * 3;
+            if (shown[i] > 150 && shown[i + 1] > 150 && shown[i + 2] > 150) white++;
+            if (shown[i] < 140 && shown[i + 1] > 130 && shown[i + 2] > 130) cyan++;
+        }
+        Assert.True(white > 10, "agenda titles must be visibly rendered");
+        Assert.True(cyan > 5, "cyan numbered badges must be visibly rendered");
     }
 
     [Fact]

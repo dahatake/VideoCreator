@@ -85,7 +85,7 @@ public static partial class AssWriter
         Planning.CaptionText.WrapLines(text, CaptionLineChars(p, canvasWidth), p.Telop.Caption.MaxLines, language, keep);
 
     /// <summary>Font size that keeps the telop inside the horizontal safe zone (C-4): shrink instead of overflowing. <paramref name="scaleX"/> is the style's ScaleX (%).</summary>
-    public static int FitFontSize(string text, int fontPx, int outline, int canvasWidth, int marginR, int scaleX = 100, string language = "ja-JP", int marginL = MarginL)
+    public static int FitFontSize(string text, int fontPx, int outline, int canvasWidth, int marginR, int scaleX = 100, string language = "ja-JP", int marginL = MarginL, int minFontPx = 24)
     {
         double available = canvasWidth - marginL - marginR - 2 * outline;
         double width = Planning.JapaneseText.DisplayWidth(text);
@@ -94,7 +94,7 @@ public static partial class AssWriter
                 if (ch is >= '!' and <= '~')
                     width += "MWmw@%#&".Contains(ch) ? 0.65 : 0.15;
         double est = width * fontPx * GlyphRatio * scaleX / 100.0;
-        return est <= available ? fontPx : Math.Max(24, (int)Math.Floor(fontPx * available / est));
+        return est <= available ? fontPx : Math.Max(minFontPx, (int)Math.Floor(fontPx * available / est));
     }
 
     /// <summary>
@@ -245,8 +245,13 @@ public static partial class AssWriter
             Telops = plan.Telops.Select(t => t with { Text = Planning.JapaneseText.KinsokuSafe(t.Text) }).ToList(),
             Inserts = plan.Inserts.Select(i => i with { Text = i.Text.Length == 0 ? i.Text : Planning.JapaneseText.KinsokuSafe(i.Text) }).ToList(),
         };
+        var agenda = BuildAgenda(plan, p, layout);
+        if (agenda is not null)
+            plan = plan with { Telops = plan.Telops.SelectMany(t => AgendaTelops(t, agenda.Start, agenda.End)).ToList() };
         var ass = p.Telop.IsShort ? WriteShort(plan, p, layout) : p.Telop.IsVariety ? WriteVariety(plan, p, layout) : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout) : WriteStandard(plan, p, layout);
         ass = AddTicker(ass, plan, p);
+        ass = AddSceneDescriptions(ass, plan);
+        ass = AddAgenda(ass, plan, agenda);
         var font = FontFor(plan.Language);
         return string.Join("\n", ass.Split('\n').Select(line => line.StartsWith("Style:", StringComparison.Ordinal)
             ? line.Replace("," + FontName + ",", "," + font + ",", StringComparison.Ordinal) : line));
@@ -616,9 +621,9 @@ public static partial class AssWriter
     }
 
     /// <summary>The item at the ticker size, shrunk down to 70 % if needed; beyond that it is shortened with an ellipsis (never wrapped).</summary>
-    static string TickerFit(string text, int px, int width, string language, out int size)
+    static string TickerFit(string text, int px, int width, string language, out int size, int minFontPx = 24)
     {
-        size = FitFontSize(text, px, 0, Math.Max(1, width), 0, 100, language, 0);
+        size = FitFontSize(text, px, 0, Math.Max(1, width), 0, 100, language, 0, minFontPx);
         int min = (int)Math.Round(px * 0.7);
         if (size >= min) return text;
         size = min;
@@ -626,7 +631,7 @@ public static partial class AssWriter
         for (int n = chars.Length - 1; n > 0; n--)
         {
             var cut = text[..chars[n]].TrimEnd() + "…";
-            if (FitFontSize(cut, min, 0, Math.Max(1, width), 0, 100, language, 0) >= min) return cut;
+            if (FitFontSize(cut, min, 0, Math.Max(1, width), 0, 100, language, 0, minFontPx) >= min) return cut;
         }
         return "…";
     }

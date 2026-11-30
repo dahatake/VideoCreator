@@ -49,6 +49,8 @@ public sealed record ProjectGenerationSettings
     public bool Opening { get; init; } = true;
     public bool Closing { get; init; } = true;
     public bool SceneCards { get; init; }
+    public bool SceneDescriptions { get; init; }
+    public bool TodayAgenda { get; init; }
     public string Orientation { get; init; } = "auto";
     /// <summary>The Shorts template (Preset.Short): off | with (also made, next to <see cref="PresetId"/>) | only (instead of it).</summary>
     public string Short { get; init; } = "off";
@@ -669,6 +671,12 @@ public sealed record EditPlan
     /// <summary>News pattern: the fixed lower ticker with related items found by web search (each with its source and retrieval time). Null = no ticker.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NewsTicker? Ticker { get; init; }
+    /// <summary>Continuous scene descriptions, with chapter starts on the body timeline. Null = feature off (including legacy plans).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SeriesChapter>? SceneDescriptions { get; init; }
+    /// <summary>All scene topics in playback order, shown after the opening. Null = feature off.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SeriesChapter>? TodayAgenda { get; init; }
     /// <summary>Registered proper nouns of the project (display text and variants): captions, line wraps and staged reveals never cut inside one. Null = none.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? ProperNouns { get; init; }
@@ -836,6 +844,10 @@ public sealed record JobOptions
     public bool Closing { get; init; }
     /// <summary>2–3 s tsukkomi cards at scene changes.</summary>
     public bool SceneCards { get; init; }
+    /// <summary>Keep the current topic visible in a fixed strip at the top of the video.</summary>
+    public bool SceneDescriptions { get; init; }
+    /// <summary>Show the scene agenda over the body immediately after the opening (or at the body start).</summary>
+    public bool TodayAgenda { get; init; }
     /// <summary>Output shape: auto (follow the master: landscape → 1920×1080, else 1080×1920) | portrait | landscape. See <see cref="Canvas.For"/>.</summary>
     public string Orientation { get; init; } = "auto";
     /// <summary>伏せ字: words hidden as ● in every telop/SRT/card, with the dialogue under them replaced by a tone (Planning.Masking).</summary>

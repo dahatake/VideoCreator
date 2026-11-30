@@ -66,6 +66,8 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
             opening = false,
             closing = true,
             scene_cards = true,
+            scene_descriptions = true,
+            today_agenda = true,
             make_engage_image = true,
             engage_image_deployment = "engage-gpt-image",
             mask_words = new[] { "秘密の語" },
@@ -88,6 +90,8 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         Assert.False(saved.Opening);
         Assert.True(saved.Closing);
         Assert.True(saved.SceneCards);
+        Assert.True(saved.SceneDescriptions);
+        Assert.True(saved.TodayAgenda);
         Assert.True(saved.MakeEngageImage);
         Assert.Equal("engage-gpt-image", saved.EngageImageDeployment);
         Assert.Equal(["秘密の語"], saved.MaskWords);
@@ -121,6 +125,8 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         var project = _app.Services.GetRequiredService<Runtime>().Store.Get<Project>(Kinds.Project, _id);
         Assert.Equal("P4", project!.GenerationSettings.PresetId);
         Assert.Equal("balanced", project.GenerationSettings.Scope);
+        Assert.False(project.GenerationSettings.SceneDescriptions);
+        Assert.False(VideoCreator.Json.Deserialize<JobOptions>("{}").SceneDescriptions);
         Assert.False(project.GenerationSettings.MakeEngageImage);
         Assert.False(VideoCreator.Json.Deserialize<JobOptions>("{}").MakeEngageImage);
     }

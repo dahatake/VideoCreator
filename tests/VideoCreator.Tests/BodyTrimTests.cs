@@ -160,13 +160,17 @@ public sealed class BodyTrimTests
         Assert.Equal(new Sentence(0, 1, 2, "inside", 1, 0, 0), Assert.Single(sliced.Sentences));
     }
 
-    [Fact]
-    public async Task Body_plan_keeps_the_whole_interval_not_the_presets_short_highlight_or_internal_silence_cuts()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Body_plan_keeps_the_whole_interval_not_the_presets_short_highlight_or_internal_silence_cuts(bool sceneDescriptions, bool agenda)
     {
         var main = Asset(duration: 300);
         var p = Fixtures.Presets["P4"];
         var candidate = new Candidate { Id = "body", Segments = [new(5, 295)] };
-        var job = new Job { Id = "j", ProjectId = "p", PresetIds = [p.Id], Options = new() { Bgm = "none", Sfx = false, BodyTrim = new(main.Id, 5, 295) } };
+        var job = new Job { Id = "j", ProjectId = "p", PresetIds = [p.Id], Options = new() { Bgm = "none", Sfx = false, SceneDescriptions = sceneDescriptions, TodayAgenda = agenda, BodyTrim = new(main.Id, 5, 295) } };
         var (plan, _) = await PlanBuilder.BuildAsync(new(candidate, new() { Provider = "none", Duration = 300 },
             new() { Silences = [new(10, 290)] }, p, [main], main, "p", job, new Dictionary<string, List<FaceSample>>(), null, null),
             TestContext.Current.CancellationToken);
@@ -175,6 +179,10 @@ public sealed class BodyTrimTests
         Assert.Equal(5, plan.Timeline[0].MasterIn);
         Assert.Equal(295, plan.Timeline[^1].MasterOut);
         Assert.All(plan.Timeline, c => Assert.Equal(1, c.Speed));
+        if (sceneDescriptions) Assert.Equal(new SeriesChapter(0, "本編"), Assert.Single(plan.SceneDescriptions!));
+        else Assert.Null(plan.SceneDescriptions);
+        if (agenda) Assert.Equal(new SeriesChapter(0, "本編"), Assert.Single(plan.TodayAgenda!));
+        else Assert.Null(plan.TodayAgenda);
         Assert.Equal((290d, 290d, double.PositiveInfinity), QaEngine.DurationRange(plan, p));
         Assert.Equal((p.Target.Min, p.Target.Max, 180d), QaEngine.DurationRange(plan with { BodyRange = null }, p));
     }

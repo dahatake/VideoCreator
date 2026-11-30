@@ -88,6 +88,26 @@ try {
   assert.ok(stepBox.x >= barBox.x && stepBox.x + stepBox.width <= barBox.x + barBox.width, 'third step is fully visible when scrolled into view');
   await page.setViewportSize({ width: 1540, height: 1100 });
 
+  const packGroup = page.locator('[data-group="pack"]');
+  await packGroup.locator('summary').first().click();
+  const sceneDescriptions = page.locator('#sceneDescriptionsSw');
+  assert.equal(await sceneDescriptions.evaluate(el => el.checked), false);
+  await sceneDescriptions.focus();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(project.generation_settings.scene_descriptions, true);
+  const agenda = page.locator('#todayAgendaSw');
+  assert.equal(await agenda.evaluate(el => el.checked), false);
+  await agenda.focus();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(project.generation_settings.today_agenda, true);
+  await page.reload();
+  await sceneDescriptions.waitFor();
+  assert.equal(await sceneDescriptions.evaluate(el => el.checked), true);
+  assert.equal(await agenda.evaluate(el => el.checked), true);
+  await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('上部のシーン説明'));
+
   const trimGroup = page.locator('[data-group="trim"]');
   const firstPattern = page.locator('#presets [role=checkbox][data-id="P4"]');
   const secondPattern = page.locator('#presets [role=checkbox][data-id="P6"]');
@@ -103,6 +123,8 @@ try {
   await page.locator('#shortMode fluent-radio[value="with"]').click();
   await page.locator('#gen').click();
   await page.waitForURL('**/#/job/j-scope');
+  assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.scene_descriptions, true);
+  assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.today_agenda, true);
   assert.deepEqual(writes.filter(w => w.path.endsWith('/jobs')).at(-1).body.preset_ids, ['P4', 'P6', 'P12']);
   await page.goto(`${base}/#/p/p-trim`);
   await secondPattern.waitFor();
@@ -334,7 +356,14 @@ try {
   await page.goto(`${base}/#/p/p-trim`);
   await page.locator('#seriesSw').waitFor();
   assert.equal(await page.locator('#seriesSw').evaluate(el => el.checked), true, 'saved trim does not reset series on reload');
-  await page.waitForFunction(() => document.querySelector('#shortMode fluent-radio[value="with"]')?.checked);
+  await page.waitForFunction(async () => {
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise(requestAnimationFrame);
+      if (document.querySelector('#shortMode')?.value !== 'with' ||
+        !document.querySelector('#shortMode fluent-radio[value="with"]')?.checked) return false;
+    }
+    return true;
+  });
   assert.equal(await page.locator('#shortMode fluent-radio[value="with"]').evaluate(el => el.checked), true, 'saved trim does not reset shorts on reload');
   await setSeries(false);
   await page.locator('#trim-reset').click();

@@ -256,11 +256,15 @@ public static class PlanBuilder
             audio = BgmPlanner.Build(audio, packed, inserts, series, tr, sig, bursts, bgmMode, bgmPool, audio.BgmPhase, p.Audio.BgmGapLu, p.Audio.BgmSpeechLd, notes);
             audio = BgmPlanner.Recompute(audio, inserts, packed.Sum(c => c.Length), id => bgmPool.FirstOrDefault(t => t.Id == id));
         }
+        var scenes = r.Job.Options.SceneDescriptions || r.Job.Options.TodayAgenda
+            ? SceneDescriptionPlanner.Build(packed, telopTr, sig, series, r.Candidate.Headline, maskWords, notes) : null;
         var plan = new EditPlan
         {
             EditplanId = $"ep_{r.Candidate.Id}", ProjectId = r.ProjectId, Preset = p.Ref, Canvas = canvas, Timeline = packed, Telops = telops, Audio = audio,
             Provenance = new Provenance { JobId = r.Job.Id, CandidateId = r.Candidate.Id, LlmModel = r.Job.LlmModel ?? r.Llm?.Model, PromptVersion = SelectionPrompt.Version },
             Series = series, Inserts = inserts, Language = tr.Language, ProperNouns = keep,
+            SceneDescriptions = r.Job.Options.SceneDescriptions ? scenes : null,
+            TodayAgenda = r.Job.Options.TodayAgenda ? scenes : null,
             BodyRange = keepBody ? new Interval(segs.Min(s => s.T0), segs.Max(s => s.T1)) : null,
             TelopFaces = r.Assets.ToDictionary(a => a.Id, a => new TelopFaceSource(a.Media, r.Faces.GetValueOrDefault(a.Id) ?? [])),
         };
