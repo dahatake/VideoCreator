@@ -2530,7 +2530,7 @@ async function review(epId) {
   const insertName = { opening: trUi('m255'), closing: trUi('m256'), card: trUi('m384') };
   const llmDest = (await api('/api/settings').catch(() => null))?.transmission?.llm_destination ?? null;
   if (gone()) return;
-  let lastRepair = null, repairing = false, approvingQa = false;
+  let lastRepair = null, repairing = false, approvingQa = false, optimizing = null, lastOpt = null;
   Object.assign(typeLabel, insertName);
   // one list for telops and inserts; the type switches turn a whole type on/off (tsukkomi = overlay telops + pause cards)
   const isTsukkomiCard = (i) => i.kind === 'card' && i.id.startsWith('tsukkomi');
@@ -2726,7 +2726,7 @@ async function review(epId) {
     row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   const runRepair = async (checkIds) => {
-    if (repairing || approvingQa) return;
+    if (optimizing || repairing || approvingQa) return;
     repairing = checkIds ? checkIds[0] : 'all'; draw();
     try {
       const r = await api(`/api/editplans/${epId}/qa/repair`, { method: 'POST', body: { check_ids: checkIds } });
@@ -2788,6 +2788,83 @@ async function review(epId) {
     sync();
   };
 
+  // ---- AI analysis results beyond the telop list (scene changes, chapters, names, sound effects, demo steps), each with its own 「Copilotで最適化」 ----
+  const optName = { telops: trUi('opt.s.telops'), scenes: trUi('opt.s.scenes'), chapters: trUi('opt.s.chapters'), names: trUi('opt.s.names'), sfx: trUi('opt.s.sfx'), demo: trUi('opt.s.demo') };
+  const reframeName = { blur_bg: trUi('opt.rf.blur_bg'), fit: trUi('opt.rf.fit'), face: trUi('opt.rf.face'), screen: trUi('opt.rf.screen') };
+  const optBtn = (section, primary) => `<fluent-button size="small" appearance="${primary ? 'primary' : 'subtle'}" data-optimize="${section}" ${optimizing || repairing || approvingQa ? 'disabled' : ''}>${SPARKLE}${optimizing === section ? trUi('opt.running') : section === 'all' ? trUi('opt.all') : trUi('opt.button')}</fluent-button>`;
+  const optSection = (id, title, help, body, section) => `<section class="stack opt-section" aria-labelledby="opt-${id}">
+      <div class="row" style="justify-content:space-between"><h3 id="opt-${id}">${title}</h3>${section ? optBtn(section) : ''}</div>
+      <p class="caption">${help}</p>${body}${optimizing === section ? `<fluent-progress-bar aria-label="${trUi('opt.running')}"></fluent-progress-bar>` : ''}</section>`;
+  const seekAt = (final) => `<button class="timestamp-seek" type="button" data-time="${final.toFixed(3)}" aria-label="${trUi('m566', ['', tc(final)])}">${tc(final)}</button>`;
+  const scenesSection = () => {
+    let at = 0;
+    const rows = plan.timeline.map((c, i) => {
+      const start = at; at += (c.src_out - c.src_in) / (c.speed || 1);
+      const cur = Number(c.transition_sec ?? 0);
+      const opts = [...new Set([0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1, cur])].sort((a, b) => a - b)
+        .map(v => `<option value="${v}" ${Math.abs(v - cur) < 0.01 ? 'selected' : ''}>${v === 0 ? trUi('opt.cut') : trUi('opt.sec', [v])}</option>`).join('');
+      return `<tr><td>${seekAt(finalT(start))}</td><td>${esc(assetName(c.asset_id))}</td><td>${esc(c.role === 'body' ? trUi('opt.role.body') : roleName[c.role] ?? c.role)}</td>
+        <td>${((c.src_out - c.src_in) / (c.speed || 1)).toFixed(1)}${c.speed && c.speed !== 1 ? ` ×${c.speed}` : ''}</td><td>${esc(reframeName[c.reframe?.mode] ?? c.reframe?.mode ?? '')}${c.pip ? ` + ${trUi('opt.pip')}` : ''}</td>
+        <td>${i === 0 ? '—' : `<select class="native clip-tr" data-id="${esc(c.clip_id)}" aria-label="${trUi('opt.trAria', [esc(c.clip_id)])}">${opts}</select>`}</td></tr>`;
+    }).join('');
+    return optSection('scenes', trUi('opt.s.scenes'), trUi('opt.scenes.help'),
+      `<div class="scroll"><table class="list"><thead><tr><th>${trUi('m655')}</th><th>${trUi('opt.col.source')}</th><th>${trUi('m304')}</th><th>${trUi('opt.col.len')}</th><th>${trUi('opt.col.frame')}</th><th>${trUi('opt.col.transition')}</th></tr></thead><tbody>${rows}</tbody></table></div>`, 'scenes');
+  };
+  const chaptersSection = () => {
+    const group = (kind, label, list, onBody) => !list?.length ? '' : `<h4>${label}</h4>${list.map((c, i) => `<div class="row">${seekAt(onBody ? finalT(c.start) : c.start)}
+      <input class="chapter-title" data-target="${kind}:${i}" value="${esc(c.title)}" maxlength="40" aria-label="${trUi('opt.chAria', [label, i + 1])}"></div>`).join('')}`;
+    const body = group('agenda', trUi('opt.ch.agenda'), plan.today_agenda, true) + group('scene', trUi('opt.ch.scene'), plan.scene_descriptions, true) + group('series', trUi('opt.ch.series'), plan.series?.chapters, false);
+    return body ? optSection('chapters', trUi('opt.s.chapters'), trUi('opt.chapters.help'), body, 'chapters') : '';
+  };
+  const namesSection = () => optSection('names', trUi('opt.s.names'), trUi('opt.names.help'),
+    `${plan.program_name != null ? `<label class="caption">${trUi('opt.program')} <input class="native" id="programName" value="${esc(plan.program_name)}" maxlength="30"></label>` : ''}
+     <label class="caption">${trUi('opt.nouns')}<textarea class="native" id="properNouns" rows="4" aria-label="${trUi('opt.nouns')}">${esc((plan.proper_nouns ?? []).join('\n'))}</textarea></label>`, 'names');
+  const sfxSection = () => {
+    const list = plan.audio.sfx ?? [];
+    if (!list.length) return '';
+    const rows = list.map((e, i) => `<tr><td>${seekAt(finalT(e.t))}</td><td>${esc(e.kind)}</td>
+      <td><input type="number" class="native sfx-gain" data-id="${i}" value="${Number(e.gain_db ?? 0)}" min="-30" max="6" step="0.5" aria-label="${trUi('opt.sfxAria', [i + 1])}"> dB</td>
+      <td><fluent-button size="small" appearance="subtle" data-sfx-del="${i}">${trUi('opt.delete')}</fluent-button></td></tr>`).join('');
+    return optSection('sfx', trUi('opt.s.sfx'), trUi('opt.sfx.help', [list.length]),
+      `<details ${list.length <= 12 ? 'open' : ''}><summary class="caption">${trUi('opt.sfx.count', [list.length])}</summary><div class="scroll"><table class="list"><thead><tr><th>${trUi('m655')}</th><th>${trUi('m304')}</th><th>${trUi('opt.col.gain')}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></details>`, 'sfx');
+  };
+  const demoSection = () => {
+    const d = plan.demo;
+    if (!d) return '';
+    return optSection('demo', trUi('opt.s.demo'), trUi('opt.demo.help', [d.fast?.length ?? 0, d.frames?.length ?? 0]),
+      `<label class="caption">${trUi('opt.demo.title')} <input class="native demo-title" value="${esc(d.title)}" maxlength="30"></label>
+       ${(d.steps ?? []).map(s => `<div class="row">${seekAt(finalT(s.start))}<span class="caption">STEP ${s.number}</span><input class="demo-step" data-id="${s.number}" value="${esc(s.title)}" maxlength="30" aria-label="${trUi('opt.demo.stepAria', [s.number])}"></div>`).join('')}`, 'demo');
+  };
+  const optResult = () => {
+    const r = lastOpt;
+    if (!r) return '';
+    const reasons = [...r.skipped.reduce((m, s) => { const reason = serverText(s.reason); return m.set(reason, (m.get(reason) ?? 0) + 1); }, new Map())].sort((a, b) => b[1] - a[1]);
+    return `<div class="qa-result" role="status" tabindex="-1">
+      <div class="row" style="justify-content:space-between"><b>${esc(optName[r.section] ?? trUi('opt.all.name'))}: ${r.fixed_count ? trUi('opt.done', [r.fixed_count]) : trUi('opt.none')}${r.skipped.length ? trUi('opt.skipped', [r.skipped.length]) : ''}</b>
+        ${r.repair_id ? `<fluent-button size="small" id="optUndo">${trUi('m570')}</fluent-button>` : ''}</div>
+      ${r.changes.length ? `<ul class="qa-changes">${r.changes.map(c => `<li><span><b>${esc(optName[c.check_id] ?? c.check_id)}</b> <span class="caption">${esc(c.target)}</span> <span class="repair-tag ai">AI</span>${c.needs_approval ? ` <span class="repair-tag manual">${trUi('m572')}</span>` : ''}
+        <span class="qa-diff"><del>${esc(c.before ?? '')}</del> → <ins>${esc(c.after ?? '')}</ins></span></span></li>`).join('')}</ul>` : ''}
+      ${reasons.length ? `<details><summary class="caption">${trUi('m576', [r.skipped.length])}</summary><ul class="qa-reasons">${reasons.map(([why, n]) => `<li><b>${trUi('m574', [n])}</b> ${esc(why)}</li>`).join('')}</ul></details>` : ''}
+      <p class="caption">${trUi('opt.after')}</p></div>`;
+  };
+  const analysisPanel = () => `<section class="stack opt-panel" aria-labelledby="opt-title">
+      <div class="row" style="justify-content:space-between"><h2 id="opt-title">${trUi('opt.title')}</h2>${optBtn('all', true)}</div>
+      <p class="caption">${trUi('opt.help')}${llmDest ? trUi('m592', [esc(llmDest)]) : trUi('m593')}</p>
+      <div id="optMsg">${optResult()}</div>
+      ${scenesSection()}${chaptersSection()}${namesSection()}${sfxSection()}${demoSection()}</section>`;
+  const runOptimize = async (section) => {
+    if (optimizing || repairing || approvingQa) return;
+    optimizing = section; draw();
+    try {
+      const r = await api(`/api/editplans/${epId}/optimize`, { method: 'POST', body: { section } });
+      const v = r.result; plan = v.plan; qa = v.qa; planHash = v.plan_hash; approval = v.approval; finalStale = v.final_render_stale; stale = stale || v.preview_stale;
+      lastOpt = { ...r.repair, section }; lastRepair = null;
+    } catch (e) { lastOpt = null; optimizing = null; draw(); $('#optMsg').innerHTML = errorBar(e); return; }
+    optimizing = null; draw();
+    const res = $('#optMsg .qa-result');
+    if (res) { res.scrollIntoView({ block: 'nearest' }); res.focus({ preventScroll: true }); }
+  };
+
   const draw = () => {
     const unapprovedText = plan.telops.some(t => t.enabled && !t.approved) || active().some(i => i.kind === 'card' && i.text && !i.approved);
     const hardFail = qa.some(q => q.check_id.startsWith('H-') && q.status === 'fail'
@@ -2834,7 +2911,7 @@ async function review(epId) {
         ${qaPanel()}
         <section class="card telop-panel" aria-labelledby="telop-title">
           <h2 id="telop-title">${trUi('m653')}</h2>
-          <div class="row telop-bulk">${plan.telops.some(t => t.type === 'tsukkomi' && !t.approved) || (plan.inserts ?? []).some(i => isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveAll">${trUi('m635')}</fluent-button>` : ''}${(plan.inserts ?? []).some(i => i.kind === 'card' && !isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveCards">${trUi('m636')}</fluent-button>` : ''}</div>
+          <div class="row telop-bulk">${plan.telops.some(t => t.type === 'tsukkomi' && !t.approved) || (plan.inserts ?? []).some(i => isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveAll">${trUi('m635')}</fluent-button>` : ''}${(plan.inserts ?? []).some(i => i.kind === 'card' && !isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveCards">${trUi('m636')}</fluent-button>` : ''}${optBtn('telops')}</div>
           <div class="row">${filterTypes.filter(t => itemsOf(t).length || ['caption', 'emphasis', 'headline'].includes(t)).map(t => field(typeLabel[t], `<fluent-switch slot="input" data-type="${t}" ${itemsOf(t).some(x => x.enabled) || !itemsOf(t).length ? 'checked' : ''}></fluent-switch>`)).join('')}</div>
           <p class="caption">${trUi('m654', [maxW, maxLines > 1 ? trUi('m637', [maxLines]) : '', maxCps])}</p>
           <div class="scroll"><table class="list"><thead><tr><th class="telop-action-col">${trUi('m524')} / ${trUi('m646')}</th><th class="telop-type-col">${trUi('m304')}</th><th class="telop-time-col">${trUi('m655')}</th><th>${trUi('m656')}</th><th class="telop-stat-col">${trUi('m657')}</th><th class="telop-stat-col">${trUi('m658')}</th></tr></thead><tbody>
@@ -2845,7 +2922,9 @@ async function review(epId) {
               return `<tr class="${t.enabled ? '' : 'off'}" data-telop="${esc(t.id)}">
                 <td><div class="row telop-actions">${t.approved ? '' : `<fluent-button size="small" data-approve="${esc(t.id)}">${trUi('m524')}</fluent-button>`}<fluent-switch data-id="${esc(t.id)}" class="en" ${t.enabled ? 'checked' : ''} aria-label="${trUi('m646')}"></fluent-switch></div></td>
                 <td><span class="tag ${esc(t.type)}">${esc(typeLabel[t.type] ?? t.type)}</span></td>
-                <td><button class="timestamp-seek" type="button" data-time="${start.toFixed(3)}" aria-label="${trUi('m644', [start.toFixed(1), end.toFixed(1)])}">${start.toFixed(1)}–${end.toFixed(1)}</button></td>
+                <td><button class="timestamp-seek" type="button" data-time="${start.toFixed(3)}" aria-label="${trUi('m644', [start.toFixed(1), end.toFixed(1)])}">${start.toFixed(1)}–${end.toFixed(1)}</button>
+                  <div class="row telop-times"><input type="number" class="native telop-time" data-id="${esc(t.id)}" data-edge="start" value="${t.start.toFixed(2)}" min="0" step="0.1" aria-label="${trUi('opt.tStart', [esc(t.id)])}">
+                  <input type="number" class="native telop-time" data-id="${esc(t.id)}" data-edge="end" value="${t.end.toFixed(2)}" min="0" step="0.1" aria-label="${trUi('opt.tEnd', [esc(t.id)])}"></div></td>
                 <td><input class="telop" data-id="${esc(t.id)}" value="${esc(t.text)}" maxlength="40" aria-label="${trUi('m645', [esc(t.id)])}">
                   ${['emphasis', 'headline', 'hook', 'counter'].includes(t.type) ? (() => {
                     const words = t.source_word_ids.map(id => tr.words.find(w => w.id === id)).filter(Boolean);
@@ -2862,6 +2941,7 @@ async function review(epId) {
             })()).join('')}
           </tbody></table></div>
           ${tickerPanel()}
+          ${analysisPanel()}
         </section>
       </div>`;
     wireSafeToggle();
@@ -2890,6 +2970,25 @@ async function review(epId) {
     $$('fluent-switch.ins-en').forEach(sw => sw.addEventListener('change', () => { stale = true; patch([{ op: 'set_insert_enabled', target: sw.dataset.id, enabled: sw.checked }]); }));
     $$('[data-approve-card]').forEach(b => b.addEventListener('click', () => patch([{ op: 'approve_card', target: b.dataset.approveCard }])));
     $('#approveCards')?.addEventListener('click', () => patch([{ op: 'approve_all_cards' }]));
+    $$('[data-optimize]').forEach(b => b.addEventListener('click', () => runOptimize(b.dataset.optimize)));
+    $('#optUndo')?.addEventListener('click', async () => {
+      try {
+        const v = await api(`/api/editplans/${epId}/qa/repair/${encodeURIComponent(lastOpt.repair_id)}/undo`, { method: 'POST' });
+        plan = v.plan; qa = v.qa; planHash = v.plan_hash; approval = v.approval; finalStale = v.final_render_stale; stale = stale || v.preview_stale; lastOpt = null; draw();
+      } catch (e) { $('#optMsg').innerHTML = errorBar(e); }
+    });
+    $$('input.telop-time').forEach(inp => inp.addEventListener('change', () => {
+      const pair = $$(`input.telop-time[data-id="${CSS.escape(inp.dataset.id)}"]`), v = (edge) => Number(pair.find(x => x.dataset.edge === edge).value);
+      patch([{ op: 'set_telop_time', target: inp.dataset.id, value: v('start'), value2: v('end') }]);
+    }));
+    $$('select.clip-tr').forEach(s => s.addEventListener('change', () => patch([{ op: 'set_clip_transition', target: s.dataset.id, value: Number(s.value) }])));
+    $$('input.chapter-title').forEach(inp => inp.addEventListener('change', () => patch([{ op: 'set_chapter_title', target: inp.dataset.target, text: inp.value }])));
+    $('#programName')?.addEventListener('change', (e) => patch([{ op: 'set_program_name', text: e.target.value }]));
+    $('#properNouns')?.addEventListener('change', (e) => patch([{ op: 'set_proper_nouns', text: e.target.value }]));
+    $$('input.sfx-gain').forEach(inp => inp.addEventListener('change', () => patch([{ op: 'set_sfx_event', target: inp.dataset.id, value: Number(inp.value) }])));
+    $$('[data-sfx-del]').forEach(b => b.addEventListener('click', () => patch([{ op: 'delete_sfx_event', target: b.dataset.sfxDel }])));
+    $('input.demo-title')?.addEventListener('change', (e) => patch([{ op: 'set_demo_title', text: e.target.value }]));
+    $$('input.demo-step').forEach(inp => inp.addEventListener('change', () => patch([{ op: 'set_demo_step', target: inp.dataset.id, text: inp.value }])));
     $('#approveTicker')?.addEventListener('click', () => patch([{ op: 'approve_all_ticker' }]));
     $$('[data-approve-ticker]').forEach(b => b.addEventListener('click', () => patch([{ op: 'approve_ticker', target: b.dataset.approveTicker }])));
     $$('fluent-switch.tk-en').forEach(sw => sw.addEventListener('change', () => { stale = true; patch([{ op: 'set_ticker_enabled', target: sw.dataset.id, enabled: sw.checked }]); }));

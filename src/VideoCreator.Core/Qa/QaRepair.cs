@@ -159,7 +159,7 @@ public static class QaRepair
         return new(plan, changes, skipped, before, final, llmName);
     }
 
-    static int Rank(QaStatus s) => s switch { QaStatus.Fail => 2, QaStatus.Warn => 1, _ => 0 };
+    internal static int Rank(QaStatus s) => s switch { QaStatus.Fail => 2, QaStatus.Warn => 1, _ => 0 };
 
     /// <summary>
     /// Per finding, whether 「Copilotで自動修復」 will fix it, without running it: a rule finding counts when a candidate passes the same word-level
@@ -643,7 +643,7 @@ public static class QaRepair
 
     static string Clean(string s) => new(JapaneseText.NormalizeTelop(s).Where(c => !char.IsWhiteSpace(c) && !JapaneseText.IsPunct(c.ToString())).ToArray());
 
-    static string Spoken(EditPlan plan, QaContext ctx, double from, double to)
+    internal static string Spoken(EditPlan plan, QaContext ctx, double from, double to)
     {
         var mapped = TelopBuilder.MapWords(plan.Timeline, ctx.Transcript);
         return VideoLanguages.JoinWords(mapped.Where(m => m.End > from && m.Start < to).Select(m => m.Word.Text), ctx.Transcript.Language);

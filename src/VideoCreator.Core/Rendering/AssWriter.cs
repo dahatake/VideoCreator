@@ -250,7 +250,7 @@ public static partial class AssWriter
             plan = plan with { Telops = plan.Telops.SelectMany(t => AgendaTelops(t, agenda.Start, agenda.End)).ToList() };
         var ass = p.Telop.IsShort ? WriteShort(plan, p, layout) : p.Telop.IsVariety ? WriteVariety(plan, p, layout) : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout) : WriteStandard(plan, p, layout);
         ass = AddTicker(ass, plan, p);
-        ass = AddSceneDescriptions(ass, plan);
+        ass = AddSceneDescriptions(ass, plan, p);
         ass = AddAgenda(ass, plan, agenda);
         ass = AddDemo(ass, plan, layout);
         var font = FontFor(plan.Language);

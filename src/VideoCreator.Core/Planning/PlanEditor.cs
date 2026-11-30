@@ -2,13 +2,13 @@ using VideoCreator.Models;
 
 namespace VideoCreator.Planning;
 
-public sealed record PlanOp(string Op, string? Target = null, string? Text = null, bool? Enabled = null, string? Type = null, string? Edge = null, int? Delta = null, List<string>? SourceWordIds = null, double? Value = null);
+public sealed record PlanOp(string Op, string? Target = null, string? Text = null, bool? Enabled = null, string? Type = null, string? Edge = null, int? Delta = null, List<string>? SourceWordIds = null, double? Value = null, double? Value2 = null);
 
 /// <summary>Registered tracks for BGM edits: lookup by id (measured) and the pool automatic choice picks from.</summary>
 public sealed record BgmContext(Func<string, BgmTrack?> Find, IReadOnlyList<BgmTrack> Pool);
 
 /// <summary>FR-REV-02..05: pure edits on an EditPlan; every edit is recorded in provenance (AP-1).</summary>
-public static class PlanEditor
+public static partial class PlanEditor
 {
     public const int MaxTelopLength = 40;
 
@@ -63,6 +63,15 @@ public static class PlanEditor
                     Ticker = tk with { Items = tk.Items.Select(i => i with { Approved = true }).ToList() },
                     Provenance = plan.Provenance with { Edits = [.. plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "approve_all_ticker", "ticker", null, "true")] },
                 },
+                "set_telop_time" => SetTelopTime(plan, op.Target ?? throw new ArgumentException("target required"), op.Value ?? throw new ArgumentException("value required"), op.Value2 ?? throw new ArgumentException("value2 required")),
+                "set_clip_transition" => SetClipTransition(plan, op.Target ?? throw new ArgumentException("target required"), op.Value ?? 0),
+                "set_chapter_title" => SetChapterTitle(plan, op.Target ?? throw new ArgumentException("target required"), op.Text),
+                "set_program_name" => SetProgramName(plan, op.Text),
+                "set_proper_nouns" => SetProperNouns(plan, op.Text),
+                "set_sfx_event" => SetSfxEvent(plan, op.Target ?? throw new ArgumentException("target required"), op.Value ?? throw new ArgumentException("value required")),
+                "delete_sfx_event" => DeleteSfxEvent(plan, op.Target ?? throw new ArgumentException("target required")),
+                "set_demo_title" => SetDemoTitle(plan, op.Text),
+                "set_demo_step" => SetDemoStep(plan, op.Target ?? throw new ArgumentException("target required"), op.Text),
                 _ => throw new ArgumentException($"unknown op {op.Op}"),
             };
         }

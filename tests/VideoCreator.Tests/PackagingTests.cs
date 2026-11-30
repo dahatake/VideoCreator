@@ -92,16 +92,19 @@ public class PackagingTests : IAsyncLifetime
         var ass = AssWriter.Write(plan, p);
         var lines = ass.Split('\n');
         var text = lines.Where(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,")).ToList();
-        Assert.Equal(5, text.Count);
+        Assert.Equal(7, text.Count);   // two chapters x (full size, glide, corner) + the chapter card; opening / closing show none
         var badges = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(",SceneDescription,")).Select(l => l[(l.LastIndexOf('}') + 1)..].TrimEnd('\r')).ToList();
-        Assert.Equal(["01", "02", "02"], badges);   // a card at a chapter start carries that chapter's number; opening / closing have none
-        Assert.Contains("0:00:01.00,0:00:11.00", text[0]);
-        Assert.Contains("0:00:13.00,0:00:23.00", text[1]);
-        Assert.Contains("0:00:00.00,0:00:01.00", text[2]);
-        Assert.Contains("0:00:11.00,0:00:13.00", text[3]);
-        Assert.Contains("0:00:23.00,0:00:24.00", text[4]);
+        Assert.Equal(["01", "01", "01", "02", "02", "02", "02"], badges);   // a card at a chapter start carries that chapter's number
+        Assert.Contains("0:00:01.00,0:00:06.00", text[0]);
+        Assert.Contains("0:00:06.00,0:00:06.60", text[1]);
+        Assert.Contains("0:00:06.60,0:00:11.00", text[2]);
+        Assert.Contains("0:00:13.00,0:00:18.00", text[3]);
+        Assert.Contains("0:00:11.00,0:00:13.00", text[6]);
+        Assert.Contains(@"\move(", text[1]);
+        Assert.Contains(@"\fscx55", text[2]);
+        Assert.DoesNotContain(@"\fscx", text[0]);
         Assert.Contains("説明｛＼pos(0,0)｝", text[0]);
-        Assert.Contains("…", text[1]);
+        Assert.Contains("…", text[3]);
         Assert.DoesNotContain(new string('長', 500), ass);
         Assert.DoesNotContain("SceneDescription", AssWriter.Write(plan with { SceneDescriptions = null }, p));
         Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { SceneDescriptions = null }));
@@ -122,9 +125,10 @@ public class PackagingTests : IAsyncLifetime
             SceneDescriptions = [new(0, new string('長', 24))], ProgramName = @"Hub{\pos(0,0)}らじお",
         };
         var lines = AssWriter.Write(plan, p).Split('\n');
-        var program = Assert.Single(lines, l => l.StartsWith("Dialogue: 11,") && l.Contains(",SceneDescription,"));
-        Assert.EndsWith("01  /  Hub｛＼pos(0,0)｝らじお", program.TrimEnd('\r'));
-        string Title(EditPlan x) => AssWriter.Write(x, p).Split('\n').Single(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,"));
+        var program = lines.Where(l => l.StartsWith("Dialogue: 11,") && l.Contains(",SceneDescription,")).ToList();
+        Assert.Equal(3, program.Count);
+        Assert.All(program, l => Assert.EndsWith("01  /  Hub｛＼pos(0,0)｝らじお", l.TrimEnd('\r')));
+        string Title(EditPlan x) => AssWriter.Write(x, p).Split('\n').First(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,"));
         Assert.Contains(@"\N", Title(plan));
         Assert.Equal(Title(plan with { ProgramName = null }), Title(plan));
         Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { ProgramName = null }));
@@ -174,7 +178,9 @@ public class PackagingTests : IAsyncLifetime
             int offset = frame * frameSize, white = 0;
             for (int i = 0; i < frameSize; i += 3)
                 if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 160 && bytes[offset + i + 2] > 160) white++;
-            Assert.True(white > 5, $"frame {frame} has no readable card text");
+            // The opening and closing show no card; a chapter's card fades in over its first ~5 frames.
+            if (frame < 15 || frame >= 60) Assert.True(white <= 5, $"frame {frame} must not show a card");
+            else if (frame is >= 20 and < 45 or >= 50 and < 60) Assert.True(white > 5, $"frame {frame} has no readable card text");
         }
         Assert.False(bytes.AsSpan(20 * frameSize, frameSize).SequenceEqual(bytes.AsSpan(50 * frameSize, frameSize)));
         int x = (area.X + area.Width - area.Padding * 2) / scale;
@@ -183,6 +189,25 @@ public class PackagingTests : IAsyncLifetime
         Assert.InRange(Channel(x, y, 2), 55, 150);
         Assert.True(Channel(x, y, 2) > Channel(x, y, 0) + 35, "the blue source should remain visible through the dark card");
         Assert.True(Channel(x, 0, 2) > 200 && Channel(width - 8, y, 2) > 200, "the picture should fill the frame outside the card");
+    }
+
+    [Fact]
+    public void Scene_description_card_avoids_faces_and_moves_to_a_top_corner()
+    {
+        var p = Fixtures.Presets["P4"];
+        var media = Fixtures.Landscape(20);
+        var plan = new EditPlan
+        {
+            EditplanId = "faces", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
+            Timeline = [C("a", 0, 20)], Audio = new() { Master = "a1" },
+            SceneDescriptions = [new(0, "TOPIC")],
+            TelopFaces = new() { ["a1"] = new(media, Enumerable.Range(0, 41).Select(i => new FaceSample(i * 0.5, [new(0.02, 0.2, 0.46, 0.6, 1)])).ToList()) },
+        };
+        var text = AssWriter.Write(plan, p).Split('\n').Where(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,")).ToList();
+        Assert.Equal(3, text.Count);
+        double X(string line) => double.Parse(System.Text.RegularExpressions.Regex.Match(line, @"\\(?:pos|move)\((-?[\d.]+),").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.All(text, line => Assert.True(X(line) > plan.Canvas.Width / 2.0, "the card must sit on the side without the face"));
+        Assert.Contains("0:00:05.60,0:00:11.60", text[2]);
     }
 
     [Fact]

@@ -235,6 +235,12 @@ table.list tr.off td { opacity: .45; }
 .scroll { max-height: 62vh; overflow: auto; }
 .telop-panel { overflow-wrap: anywhere; min-width: 0; }
 .telop-bulk:not(:empty) { margin-bottom: var(--s8); }
+.opt-panel { margin-top: var(--s8); padding-top: var(--s8); border-top: 1px solid var(--neutral-stroke-rest, #d1d1d1); }
+.opt-section { margin-top: var(--s8); }
+.telop-times { gap: var(--s4); flex-wrap: nowrap; }
+input.telop-time { width: 4.6em; min-width: 0; }
+input.sfx-gain { width: 5em; }
+.opt-panel textarea.native { width: 100%; box-sizing: border-box; }
 .telop-panel table.list { table-layout: fixed; }
 .telop-panel .list :is(th, td) { padding-inline: var(--s4); }
 .telop-action-col { width: min(28%, 120px); }

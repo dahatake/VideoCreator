@@ -27,6 +27,8 @@ public static class Api
     public const int MaxBgmPerUpload = 20;
     /// <summary>「Copilotで自動修復」: the checks to repair (null/empty = every repairable warn/fail).</summary>
     public sealed record QaRepairRequest(List<string>? CheckIds);
+    /// <summary>「Copilotで最適化」: one section of the review screen (telops, scenes, chapters, names, sfx, demo) or "all".</summary>
+    public sealed record OptimizeRequest(string? Section);
     public sealed record QaApprovalTarget(string CheckId, string ResultHash);
     public sealed record QaApprovalRequest(string? PlanHash, List<QaApprovalTarget>? Checks, bool Approved);
     /// <summary>Plan as it was before an auto-repair; undo restores it only while the plan is still exactly the repaired one.</summary>
@@ -1166,6 +1168,32 @@ public static class Api
                     llm_destination = rt.LlmDestination, fixed_count = res.Changes.Count }, result = view }, Json.Options);
             });
         }).WithSummary("Auto-repair QA findings (rules first, then the configured LLM); every change is re-verified by the plan checks");
+        api.MapPost("/editplans/{id}/optimize", async (Runtime rt, JobQueue q, string id, OptimizeRequest? req, CancellationToken ct) =>
+        {
+            var section = string.IsNullOrWhiteSpace(req?.Section) ? "all" : req!.Section!;
+            if (section != "all" && !PlanOptimizer.Sections.Contains(section)) return Error(422, "E-VALIDATION", "最適化する項目が正しくありません");
+            var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
+            if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            if (q.ActiveExport(id) != null) return StaleError();
+            if (rt.Llm == null) return Error(422, "E-LLM-NOT-CONFIGURED", "AI が設定されていないため最適化できません（設定で Microsoft Foundry / GitHub Copilot を選んでください）");
+            var runner = rt.CreateRunner();
+            var res = await PlanOptimizer.RunAsync(runner.QaContextFor(plan), section, rt.Llm, ct);
+            return rt.Store.Atomic<IResult>(() =>
+            {
+                if (q.ActiveExport(id) != null || rt.Store.Get<EditPlan>(Kinds.EditPlan, id) is not { } current
+                    || EditPlanFingerprint.Of(current) != EditPlanFingerprint.Of(plan)) return StaleError();
+                string? repairId = null;
+                if (res.Changes.Count > 0)
+                {
+                    rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, res.Plan);
+                    repairId = "qr_" + Guid.NewGuid().ToString("N")[..12];
+                    rt.Store.Put(Kinds.QaRepair, repairId, id, new QaRepairSnapshot(repairId, id, plan, EditPlanFingerprint.Of(res.Plan), DateTimeOffset.Now));
+                }
+                var view = PlanView(rt, runner, plan, res.Changes.Count > 0 ? res.Plan : plan);
+                return Results.Json(new { repair = new { repair_id = repairId, changes = res.Changes, skipped = res.Skipped, llm = res.Llm,
+                    llm_destination = rt.LlmDestination, fixed_count = res.Changes.Count }, result = view }, Json.Options);
+            });
+        }).WithSummary("Copilot optimisation of the AI analysis results (telops, scene changes, chapters, names, sound effects, demo); every edit is validated and re-checked");
         api.MapPost("/editplans/{id}/qa/repair/{repairId}/undo", (Runtime rt, JobQueue q, string id, string repairId) => rt.Store.Atomic<IResult>(() =>
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
