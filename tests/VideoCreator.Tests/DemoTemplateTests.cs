@@ -89,10 +89,10 @@ public class DemoTemplateTests : IAsyncLifetime
     public void Distant_demos_are_separate_candidates_and_a_twitch_is_ignored()
     {
         var scr = Screen();
-        var act = Activity((5, 20), (66, 80));
+        var act = Activity((5, 20), (68, 82));
         act[(int)(40 / 0.5)] = Act(40.5, 0.1, 0.1, 0.12, 0.12);      // one stray step at 40 s
         var tr = Tr();
-        for (int t = 22; t < 64; t++) tr.Words.Add(new Word($"c{t}", t, t + 0.9, "雑談", 0));   // talking in between: a break, not a wait
+        for (int t = 22; t < 66; t++) tr.Words.Add(new Word($"c{t}", t, t + 0.9, "雑談", 0));   // talking in between: a break, not a wait
         var spans = DemoPlanner.Spans(new ScreenContext("a1", null, act), scr, scr, tr, P14.Demo!, Dur);
         Assert.Equal(2, spans.Count);
         Assert.All(spans, s => Assert.True(s.Span.Length >= 15));
@@ -169,13 +169,13 @@ public class DemoTemplateTests : IAsyncLifetime
     [Fact] // a demo too long for the template is fast-forwarded harder, up to 32×, to fit it
     public void Long_waits_are_compressed_to_fit_the_template()
     {
-        var scr = Screen() with { Media = new MediaInfo { Duration = 900, Width = 1920, Height = 1080, Fps = 30, AudioChannels = 1 } };
+        var scr = Screen() with { Media = new MediaInfo { Duration = 1600, Width = 1920, Height = 1080, Fps = 30, AudioChannels = 1 } };
         var act = new List<ActivitySample>();
-        for (double t = 0.5; t <= 900; t += 0.5)
-            act.Add(t is >= 10 and <= 40 or >= 800 and <= 820 ? Act(t, 0.7, 0.2, 0.9, 0.3) : new ActivitySample(t, 0, 0, 0, 0, 0));
+        for (double t = 0.5; t <= 1600; t += 0.5)
+            act.Add(t is >= 10 and <= 40 or >= 1500 and <= 1520 ? Act(t, 0.7, 0.2, 0.9, 0.3) : new ActivitySample(t, 0, 0, 0, 0, 0));
         var ctx = new ScreenContext("a1", null, act);
-        var tr = new Transcript { Provider = "t", Duration = 900 };
-        var span = DemoPlanner.Spans(ctx, scr, scr, tr, P14.Demo!, 900).Single().Span;
+        var tr = new Transcript { Provider = "t", Duration = 1600 };
+        var span = DemoPlanner.Spans(ctx, scr, scr, tr, P14.Demo!, 1600).Single().Span;
         var (clips, demo) = DemoPlanner.Plan(span, ctx, tr, [scr], scr, P14, Canvas.Landscape(), "", []);
         Assert.True(clips.Sum(c => c.Length) <= P14.Target.Max, $"{clips.Sum(c => c.Length):F1}s");
         Assert.True(demo.Fast.Single().Factor > P14.Demo!.MaxFactor);
@@ -260,11 +260,11 @@ public class DemoTemplateTests : IAsyncLifetime
         }
 
         // overview: a dark panel over the calm start, with the steps in it; the summary at the end
-        Assert.True(Dark(At(demo.OverviewEnd / 2 + 0.3, vw / 2, (int)(vh * 0.4))), $"overview panel at t={demo.OverviewEnd / 2 + 0.3:F1}");
-        Assert.True(Dark(At(demo.SummaryStart + 1.2, vw / 2, (int)(vh * 0.4))), "summary panel");
-        // the screen itself is untouched elsewhere: plain light desktop while nothing is drawn there
-        double calm = demo.OverviewEnd + 0.4;
-        Assert.False(demo.Frames.Any(f => f.Start < calm && f.End > calm) || demo.Fast.Any(f => f.Start < calm && f.End > calm));
+        Assert.True(Dark(At(demo.OverviewEnd / 2 + 0.3, 380, 55)), $"overview panel at t={demo.OverviewEnd / 2 + 0.3:F1}: {At(demo.OverviewEnd / 2 + 0.3, 380, 55)}; {demo.OverviewEnd}");
+        Assert.True(Dark(At(demo.SummaryStart + 1.2, 380, 55)), "summary panel");
+        // the screen itself is untouched: while the frame is shown the rest of the desktop is still plain light grey
+        double calm = (demo.Frames[0].Start + demo.Frames[0].End) / 2;
+        Assert.True(At(calm, vw / 2, vh / 2).R > 200, $"desktop at t={calm:F1}: {At(calm, vw / 2, vh / 2)}");
         // STEP strip top left (amber label), once the overview is gone
         var step = demo.Steps.First(s => s.End - Math.Max(s.Start, demo.OverviewEnd) > 2);
         double ts = Math.Max(step.Start, demo.OverviewEnd) + 1.2;

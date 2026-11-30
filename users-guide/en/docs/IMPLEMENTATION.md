@@ -1026,3 +1026,30 @@ What this shows: the entertainment does not come from making everything bigger a
 - **Automated tests** ([V11Tests.cs](../../../tests/VideoCreator.Tests/V11Tests.cs), [VarietyTests.cs](../../../tests/VideoCreator.Tests/VarietyTests.cs), [RenderingTests.cs](../../../tests/VideoCreator.Tests/RenderingTests.cs)): comment timing, spacing and that emphasis is never removed; the rendered right-edge position; the rendered card's off-white paper, dark text and silence (more than 30 dB below the body); that only P3 gets silent cards. 557 of 558 tests pass (1 skipped as before).
 
 Limits: where the AI places a comment matches the real editor's positions at 0.10 before and 0.09 after (0.08 for random times) — essentially chance. Editors react to faces and actions, which a transcript does not show. Loud non-speech sounds such as laughter are near 43–48 % of the comments (1.2–1.7× chance), too weak a cue to use. A person decides the placement on the review screen (export is blocked until approval, H-08). The references are two videos of one channel; caption speaker colours vary between them (59 % coloured captions in Snow, 16 % in LINE) and diarization merged the eight voices into one speaker, so caption colours are unchanged. The hand-lettered typeface and the mascot are not bundled (register them as a card image to use them).
+
+## 26. Demo video (P14): cutting only the live demo out of a screen recording, with STEPs, an operation frame, fast-forward and a summary
+
+Request: make a demo video with commentary from a real recording or screen capture. The "demo video" template is the default: it keeps only the live demo and adds an overview, an operation frame, STEP commentary, fast-forward and a summary. The existing templates had P10 (screen + wipe) for screen recordings, but nothing that cuts out only the demo, fast-forwards the waits or shows STEPs.
+
+- **The raw material used as the starting point**: the pixel differences of the screen recording (`ScreenActivity`, 2 fps, the rectangle that changed) and the word timestamps of the transcript. No AI summary or selection is used (the same input gives the same result every time).
+- **Third-party evidence**: the pixels of the actually rendered video, decoded, and its length measured with ffprobe. Subtitle drawing was checked against what libass really drew.
+
+### Changes (P14 1.0.0; other templates are unchanged)
+
+| Item | Content |
+|---|---|
+| Range | A burst of activity lasting 2 s or more is an operation; one candidate runs from 4 s before the first operation to 6 s after the last one (`DemoPlanner.Spans`). A cut inside a word moves to the nearer word edge. Operations more than 45 s apart are one demo's wait when under 15% of the gap is speech, and separate candidates when people talk |
+| Fast-forward | A wait without speech of 3 s or more (10 s or more while the screen is being operated) plays at 2–8×, raised to 16× and 32× when the result would exceed the duration limit (180 s). Speech and 0.5 s around it stay at 1×; so do silent operations under 10 s (with 0.5 s before and 1 s after) |
+| STEP | Made from sentences starting with "first", "next", "finally" and similar, the sentence right after a fast-forward and the sentence right after the whole screen changed; at least 10 s apart, at most 8. A title is the first clause without the opening connective (no word that was not said is added) |
+| Overlay shapes | Overview (before the first operation), "STEP n/N" with a title at the top left, the operation frame (yellow; not when the whole screen changes or during fast-forward), "Fast-forward ×N" at the top right, summary (last seconds). They are shapes added to the subtitle ASS; the picture, the audio and what needs approval do not change (`AssWriter.Demo.cs`) |
+| Wiring | `planner: "demo"`. Uses the same screen-recording analysis as P10 and no AI selection. A recording with no operation gives E-DEMO-NOOPS; a replan without the analysis gives E-SCR-NOSCREEN. The two-part split is not available |
+
+### Verification
+
+- **A synthetic recording with known answers** ([DemoTemplateTests.cs](../../../tests/VideoCreator.Tests/DemoTemplateTests.cs)): in a 90 s recording someone types at 10–26 s and 60–70 s. The cut starts 4 s before and ends 6 s after the operations, and neither the intro (1–4 s) nor the closing remark (80–83 s) is included. The wait (26–60 s) is sped up 8× in exactly one place, clips with speech stay at 1×, and no clip boundary lies inside a word (H-06).
+- **Rendered pixels**: the video that was actually analysed, planned and rendered was decoded, and the dark overview and summary panels, the STEP label at the top left, the outline of the operation frame around the typing and the yellow fast-forward badge at the top right were found in the pixels. The length is within 0.3 s of the plan.
+- **Boundary tests**: a recording with two distant operations and chat in between gives 2 candidates, one with a silent wait in between gives 1. A single pointer twitch is not counted as an operation. A change over the whole screen (a window switch) gets no operation frame. A 1600 s recording (1460 s of waiting) is fitted into 180 s by raising the factor to 16×.
+- **Problems found and fixed**: at first every silence of 3 s or more was fast-forwarded, so even typing between two sentences played at 5×. Silent operations are now sped up only from 10 s on, and short ones keep a moment before and after. The operation frame grew with every typed character and jumped between several frames, so it now grows as one frame up to 12% of the screen.
+- **Other templates**: 670 of 671 tests in the whole suite pass (1 is skipped because LibreOffice is missing).
+
+Limits: ranges and STEPs are decided from pixel changes and speech times alone, so an operation that does not change the screen (an audio-only explanation) is not counted. A STEP title is the first clause of what was said, not a summary. The operation frame is the rectangle that changed, not the exact place that was clicked. When the screen and the voice are separate files, the audio source must be specified.

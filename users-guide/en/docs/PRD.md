@@ -447,6 +447,16 @@ Types: ①verbatim speech,②emphasis,③reaction/inner voice,④context heading
 | FR-SWT-06 | Use one user-selected master audio track throughout;camera switching must not switch audio. | S | R§3.6 |
 | FR-SWT-07 | When using`xfade`,normalize both inputs with`settb=AVTB,fps=<output fps>`. | S | R§5.5C actual defect |
 
+### 7.8.1 Demo video (DEM) — P14
+
+| ID | Requirement | Priority | Basis |
+|---|---|---|---|
+| FR-DEM-01 | Find the operated stretch from the screen recording's pixel changes (2 fps) and make one candidate from 4 s before the first operation to 6 s after the last one (no chat before or after). Movement shorter than 2 s (a moving pointer, for example) is not an operation. Operations more than 45 s apart still belong to one demo when almost nothing is said in between (under 15%); if people talk, they are separate candidates | S | — |
+| FR-DEM-02 | Fast-forward waits without speech (3 s or more; 10 s or more while the screen is being operated). The factor is 2–8× (raised up to 32× when the result would exceed the duration limit) and the screen shows "Fast-forward ×N". Speech and 0.5 s around it are never sped up. A fast-forward boundary is never placed inside a word (H-06) | S | — |
+| FR-DEM-03 | STEPs come from transcript sentences that start with "first", "next", "finally" and similar, the sentence right after a fast-forward, and the sentence right after the whole screen changed. STEPs are at least 10 s apart, at most 8. A title is the first clause without the opening connective and never adds words that were not said (a number only when nothing was said) | S | — |
+| FR-DEM-04 | Overlays on the picture: the list of STEPs (overview) in the seconds before the first operation, "STEP n/N" with a title at the top left, an operation frame around where the screen is operated (not when the whole screen changes or during fast-forward), the fast-forward factor at the top right, and the list of STEPs (summary) in the last seconds. These are shapes added to the subtitle rendering, not telops; they do not change the source picture or audio and stay clear of captions | S | — |
+| FR-DEM-05 | Without a screen analysis the plan fails instead of editing the base video alone (E-SCR-NOSCREEN). With no operated stretch no candidate is made and E-DEMO-NOOPS is returned. It cannot be used for the two-part split (E-SERIES-PRESET) | S | — |
+
 ### 7.9 Audio (AUD)
 
 | ID | Requirement | Priority | Basis |
@@ -516,6 +526,9 @@ ASL **targets require calibration**, from report heuristics R§3.2/§15.5.
 | P8 | Process/cooking/DIY |20–60|1.5|1–2,longer result|.5|Few|②④⑥|ASMR|Recommended|v1.x|
 | P9 | Minimal/ambient |30–90|3|3–8|None|None|None default|Original only|Optional|v1.x|
 | P12 | Short video (vertical 9:16) |15–60|2|1.5–3|0.5|Medium|①②④ + speaker colours, persistent title bar|Original (−14 LUFS, no BGM) + more SFX|On|v1.x|
+| P14 | Demo video (live demo walkthrough) |20–180|—|—|—|None|① + STEP, operation frame, fast-forward badge, overview, summary|Original (one master, no BGM)|Off|v1.x|
+
+P14 is the default template for a demo video with commentary (`planner: "demo"`, landscape 16:9). It cuts only the live demo out of a screen recording (FR-DEM-01), fast-forwards the waits (FR-DEM-02) and overlays STEPs, an operation frame, an overview and a summary (FR-DEM-03, 04). Unlike the other speech-driven patterns it does not use AI to choose ranges: it decides from the screen's pixel changes and the word timestamps alone (the result is the same every time and its evidence is a number). The operation frame, fast-forward badge, overview and summary are not telops, so there is nothing to approve.
 
 P12 is the short template, with `"short": true`. From any source it always renders at 1080×1920 (9:16), with no opening, closing, scene-change cards or part splitting (so the hook stays in the first 2 seconds; quips are telops, not cards). The length cap is 60 seconds because a short longer than one minute is blocked worldwide when it receives a Content ID claim (YouTube Help 15424877). It is separate from the main patterns in §8.2 and **can be selected together** with another pattern (FR-SHORT-01). It uses the shorts look (`telop.look = "short"`): a title bar at the top from the first frame to the last, a big title at the start, big captions coloured per speaker, and one punch telop at a time. The values come from measuring 20 reference shorts (IMPLEMENTATION §24).
 

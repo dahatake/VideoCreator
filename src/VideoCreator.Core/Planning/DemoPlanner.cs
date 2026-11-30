@@ -110,6 +110,17 @@ public static class DemoPlanner
             bool near = cells[i].Speech || i > 0 && cells[i - 1].Speech || i + 1 < cells.Count && cells[i + 1].Speech;
             live[i] = near || cells[i].M1 <= first + 1e-6 || cells[i].M0 >= last - 1e-6;
         }
+        // silent operations: a short burst is the demo itself (it stays live, with a moment before and after); only a long stretch of them is sped up
+        int need = (int)Math.Ceiling(cfg.FastActiveMinSec / Step);
+        for (int i = 0; i < cells.Count;)
+        {
+            if (live[i] || !cells[i].Active) { i++; continue; }
+            int j = i, lastActive = i;
+            while (j < cells.Count && !live[j] && j - lastActive <= (int)(2 / Step)) { if (cells[j].Active) lastActive = j; j++; }
+            if (lastActive - i + 1 < need)
+                for (int k = Math.Max(0, i - 1); k <= Math.Min(cells.Count - 1, lastActive + (int)(1 / Step)); k++) live[k] = true;
+            i = lastActive + 1;
+        }
         var raw = new List<(double M0, double M1, bool Live, int Active)>();
         for (int i = 0; i < cells.Count; i++)
         {
@@ -294,6 +305,8 @@ public static class DemoPlanner
     }
 
     const double FrameHoldSec = 0.8, FrameMinSec = 1.0, FrameJoinGapSec = 1.0, MinBoxW = 0.07, MinBoxH = 0.06, FramePad = 0.012;
+    /// <summary>A frame may grow freely up to this share of the screen (typing a line grows it character by character); a steady frame reads better than a jumping one.</summary>
+    const double MaxSmallFrameArea = 0.12;
 
     /// <summary>
     /// Where the picture changed, as a rectangle on the canvas. Changes over most of the screen (a slide change, a window switch) say when, not where,
@@ -325,7 +338,7 @@ public static class DemoPlanner
                 var g = groups[^1];
                 var u = g.Box.Union(p.Box);
                 double largest = Math.Max(g.Largest, p.Box.Area);
-                if (p.T0 - g.T1 <= FrameJoinGapSec && u.Area <= Math.Max(largest * 2.5, MinBoxW * MinBoxH))
+                if (p.T0 - g.T1 <= FrameJoinGapSec && u.Area <= Math.Max(largest * 2.5, MaxSmallFrameArea))
                 {
                     groups[^1] = (g.T0, p.T1, u, largest);
                     continue;
