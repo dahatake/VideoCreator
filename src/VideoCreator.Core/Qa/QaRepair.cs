@@ -572,6 +572,9 @@ public static class QaRepair
             if (ws.Count == 0 || ws.Any(w => w == null) || Clean(string.Concat(ws.Select(w => w!.Word.Text))) != Clean(x.Text)) return null;
             return ws!;
         }
+        // Math.Clamp throws when the span is shorter than 0.4s (min > max); fall back to the midpoint
+        static double SafeBoundary(double at, double start, double end) =>
+            Math.Round(end - start < 0.4 ? (start + end) / 2 : Math.Clamp(at, start + 0.2, end - 0.2), 3);
         IEnumerable<Proposal> Moves(Telop a, Telop b)
         {
             if (Words(a) is not { } wa || Words(b) is not { } wb) yield break;
@@ -583,7 +586,7 @@ public static class QaRepair
                 var ta = CaptionText.Join(A.Select(w => w.Word.Text), plan.Language);
                 var tb = CaptionText.Join(B.Select(w => w.Word.Text), plan.Language);
                 if (ta.Length == 0 || tb.Length == 0) continue;
-                double boundary = Math.Round(Math.Clamp(B[0].Start, a.Start + 0.2, b.End - 0.2), 3);
+                double boundary = SafeBoundary(B[0].Start, a.Start, b.End);
                 var na = a with { Text = ta, End = boundary, SourceWordIds = A.Select(w => w.Word.Id).ToList() };
                 var nb = b with { Text = tb, Start = boundary, SourceWordIds = B.Select(w => w.Word.Id).ToList() };
                 if (JapaneseText.DisplayWidth(ta) > maxWidth || JapaneseText.DisplayWidth(tb) > maxWidth) continue;
@@ -616,7 +619,7 @@ public static class QaRepair
                 .OrderBy(o => o.score).Take(4);
             foreach (var (k, ta, tb, _) in options)
             {
-                double boundary = Math.Round(Math.Clamp(ws[k].Start, x.Start + 0.2, x.End - 0.2), 3);
+                double boundary = SafeBoundary(ws[k].Start, x.Start, x.End);
                 var a = x with { Text = ta, End = boundary, SourceWordIds = ws.Take(k).Select(w => w.Word.Id).ToList() };
                 var b = x with { Id = newId, Text = tb, Start = boundary, SourceWordIds = ws.Skip(k).Select(w => w.Word.Id).ToList() };
                 var telops = plan.Telops.SelectMany(o => o.Id == x.Id ? new[] { a, b } : [o]).ToList();

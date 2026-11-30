@@ -225,6 +225,16 @@ public sealed class QaRepairTests
         Assert.Empty(llm.Prompts);
     }
 
+    [Fact] // regression: a boundary between captions spanning under 0.4s made Math.Clamp throw (E-INTERNAL)
+    public async Task Tiny_caption_pair_does_not_crash_boundary_moves()
+    {
+        var tr = Words(1, "撮り", "ました", "それ", "では");
+        var ctx = Ctx(Plan(T("c1", TelopType.Caption, 1, 1.15, "撮りました", "w0", "w1"),
+            T("c2", TelopType.Caption, 1.15, 1.3, "それでは", "w2", "w3")), tr);
+        var r = await QaRepair.RunAsync(ctx, ["S-01"], new RepairLlm(_ => ""), Ct);
+        Assert.All(r.Plan.Telops, t => Assert.True(t.End > t.Start));
+    }
+
     [Fact] // S-01 by regrouping: a flickering 「はい」 joins the caption after it (same speaker, no cut, short pause → a space)
     public async Task Fast_short_caption_is_merged_with_its_neighbour()
     {
