@@ -6,6 +6,9 @@ using VideoCreator.Selection;
 
 namespace VideoCreator.Rendering;
 
+/// <summary>The scene-description strip's height and the rectangle the picture is shrunk into (all in pixels of the frame asked for).</summary>
+public sealed record SceneStripArea(int StripHeight, int ContentX, int ContentY, int ContentWidth, int ContentHeight);
+
 public static partial class AssWriter
 {
     /// <summary>Strip height: the ticker's 6.5 % of the canvas height (≈ 70 px at 1080), so it ends above every top telop (headline ≥ 104 px at 1080).</summary>
@@ -21,9 +24,17 @@ public static partial class AssWriter
     /// </summary>
     public static string SceneDescriptionReserve(Canvas canvas, int w, int h)
     {
-        int band = (int)Math.Ceiling(SceneDescriptionHeight(canvas) * (double)h / canvas.Height / 2) * 2;
-        int ch = (h - band) & ~1, cw = (int)Math.Round(w * (double)ch / h) & ~1;
-        return $"scale={cw}:{ch},setsar=1,pad={w}:{h}:{((w - cw) / 2) & ~1}:{band}:color=0x{SceneNavyRgb},";
+        var a = SceneDescriptionArea(canvas, w, h);
+        return $"scale={a.ContentWidth}:{a.ContentHeight},setsar=1,pad={w}:{h}:{a.ContentX}:{a.ContentY}:color=0x{SceneNavyRgb},";
+    }
+
+    /// <summary>Where the strip ends and the shrunk picture goes on a <paramref name="w"/>×<paramref name="h"/> frame (defaults to the canvas); the layout preview uses the same numbers.</summary>
+    public static SceneStripArea SceneDescriptionArea(Canvas canvas, int? w = null, int? h = null)
+    {
+        int fw = w ?? canvas.Width, fh = h ?? canvas.Height;
+        int band = (int)Math.Ceiling(SceneDescriptionHeight(canvas) * (double)fh / canvas.Height / 2) * 2;
+        int ch = (fh - band) & ~1, cw = (int)Math.Round(fw * (double)ch / fh) & ~1;
+        return new SceneStripArea(SceneDescriptionHeight(canvas), ((fw - cw) / 2) & ~1, band, cw, ch);
     }
 
     static string AddSceneDescriptions(string ass, EditPlan plan)
@@ -33,6 +44,13 @@ public static partial class AssWriter
         int padding = (int)Math.Round(w * 0.05), font = (int)Math.Round(h * 0.5), rule = Math.Max(2, (int)Math.Round(h * 0.05));
         int pillH = (int)Math.Round(h * 0.62), pillFont = (int)Math.Round(h * 0.4), pillTop = (h - rule - pillH) / 2;
         int mid = (h - rule) / 2;
+        // the program name sits at the right end (cyan, slightly smaller), and the title stops short of it
+        string? program = null; int programPx = 0, programW = 0;
+        if (!string.IsNullOrWhiteSpace(plan.ProgramName))
+        {
+            program = TickerFit(plan.ProgramName.Trim(), (int)Math.Round(h * 0.42), (int)(w * 0.35), plan.Language, out programPx, minFontPx: 1);
+            programW = (int)Math.Ceiling(JapaneseText.DisplayWidth(program) * programPx * GlyphRatio) + font / 2;
+        }
         var events = new StringBuilder();
         void Event(int layer, double s, double e, string tags, string text) =>
             events.AppendLine($@"Dialogue: {layer},{Time(s)},{Time(e)},SceneDescription,,0,0,0,,{{{tags}}}{text}");
@@ -51,11 +69,13 @@ public static partial class AssWriter
                 Event(11, start, end, $@"\an5\pos({x + len / 2},{mid})\fs{pillFont}", label);
                 x += len + font / 2;
             }
-            var fitted = TickerFit(JapaneseText.KinsokuSafe(text), font, w - padding - x, plan.Language, out int px, minFontPx: 1);
+            var fitted = TickerFit(JapaneseText.KinsokuSafe(text), font, w - padding - x - programW, plan.Language, out int px, minFontPx: 1);
             Event(11, start, end, $@"\an4\pos({x},{mid})\fs{px}", Escape(fitted));
         }
         Event(9, 0, plan.TotalDuration, $@"\an7\pos(0,0)\p1\bord0\shad0\c{SceneNavy}", $"m 0 0 l {w} 0 {w} {h} 0 {h}{{\\p0}}");
         Event(10, 0, plan.TotalDuration, $@"\an7\pos(0,0)\p1\bord0\shad0\c{SceneCyan}", $"m 0 {h - rule} l {w} {h - rule} {w} {h} 0 {h}{{\\p0}}");
+        if (program != null)
+            Event(11, 0, plan.TotalDuration, $@"\an6\pos({w - padding},{mid})\fs{programPx}\c{SceneCyan}", Escape(program));
         var ins = InsertMap.Active(plan);
         for (int i = 0; i < chapters.Count; i++)
         {

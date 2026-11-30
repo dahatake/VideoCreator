@@ -53,7 +53,9 @@ const server = createServer(async (req, res) => {
       '/api/presets': [preset, secondPreset, shortPreset],
       '/api/bgm': [], '/api/bgm/shared': [],
       '/api/brandkit': { registered: false, opening: null, closing: null },
-      '/api/projects/p-trim/layouts': [],
+      '/api/projects/p-trim/layouts': [{ preset_id: 'P4', planner: 'single', width: 1920, height: 1080, captions: null, issues: [], face_basis: '',
+        beats: [{ kind: 'single', sec: 3, speaker: 0, boxes: [{ slot: 'main', asset_id: 'a-main', shape: 'rect', x: 0, y: 0, w: 1920, h: 1080, backdrop: false }] }],
+        scene_strip: { strip_height: 70, content_x: 62, content_y: 70, content_width: 1796, content_height: 1010 } }],
       '/api/projects/p-trim/patterns': [],
     };
     return json(res, fixtures[url.pathname] ?? {});
@@ -92,10 +94,21 @@ try {
   await packGroup.locator('summary').first().click();
   const sceneDescriptions = page.locator('#sceneDescriptionsSw');
   assert.equal(await sceneDescriptions.evaluate(el => el.checked), false);
+  assert.equal(await page.locator('#programNameRow').isHidden(), true);
+  assert.equal(await page.locator('#layoutPreview .lp-strip').count(), 0);
   await sceneDescriptions.focus();
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   assert.equal(project.generation_settings.scene_descriptions, true);
+  // the layout preview shows the strip and the picture shrunk under it; the program name appears there as it is typed
+  assert.equal(await page.locator('#layoutPreview svg.lp-large .lp-strip').count(), 1);
+  assert.match(await page.locator('#layoutPreview svg.lp-large .lp-content').first().getAttribute('transform'), /^translate\(62 70\) scale\(0\.935/);
+  await page.locator('#programName').fill('  Hubらじお ');
+  await page.waitForFunction(() => document.querySelector('#layoutPreview svg.lp-large .lp-program')?.textContent === 'Hubらじお');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('Hubらじお'));
+  assert.equal(project.generation_settings.program_name, 'Hubらじお');
+  if (process.env.VC_STRIP_SHOT) await page.locator('#layoutPreview').screenshot({ path: process.env.VC_STRIP_SHOT });
   const agenda = page.locator('#todayAgendaSw');
   assert.equal(await agenda.evaluate(el => el.checked), false);
   await agenda.focus();
@@ -124,6 +137,7 @@ try {
   await page.locator('#gen').click();
   await page.waitForURL('**/#/job/j-scope');
   assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.scene_descriptions, true);
+  assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.program_name, 'Hubらじお');
   assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.today_agenda, true);
   assert.deepEqual(writes.filter(w => w.path.endsWith('/jobs')).at(-1).body.preset_ids, ['P4', 'P6', 'P12']);
   await page.goto(`${base}/#/p/p-trim`);

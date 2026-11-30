@@ -67,6 +67,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
             closing = true,
             scene_cards = true,
             scene_descriptions = true,
+            program_name = "  Hubらじお ",
             today_agenda = true,
             make_engage_image = true,
             engage_image_deployment = "engage-gpt-image",
@@ -91,6 +92,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         Assert.True(saved.Closing);
         Assert.True(saved.SceneCards);
         Assert.True(saved.SceneDescriptions);
+        Assert.Equal("Hubらじお", saved.ProgramName);
         Assert.True(saved.TodayAgenda);
         Assert.True(saved.MakeEngageImage);
         Assert.Equal("engage-gpt-image", saved.EngageImageDeployment);
@@ -129,6 +131,10 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         Assert.False(VideoCreator.Json.Deserialize<JobOptions>("{}").SceneDescriptions);
         Assert.False(project.GenerationSettings.MakeEngageImage);
         Assert.False(VideoCreator.Json.Deserialize<JobOptions>("{}").MakeEngageImage);
+        using var tooLong = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings",
+            new { preset_id = "P4", program_name = new string('名', JobOptions.MaxProgramName + 1) }, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, tooLong.StatusCode);
+        Assert.Equal("", VideoCreator.Json.Deserialize<ProjectGenerationSettings>("{}").ProgramName);
     }
 
     [Theory]

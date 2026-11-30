@@ -50,6 +50,7 @@ public sealed record ProjectGenerationSettings
     public bool Closing { get; init; } = true;
     public bool SceneCards { get; init; }
     public bool SceneDescriptions { get; init; }
+    public string ProgramName { get; init; } = "";
     public bool TodayAgenda { get; init; }
     public string Orientation { get; init; } = "auto";
     /// <summary>The Shorts template (Preset.Short): off | with (also made, next to <see cref="PresetId"/>) | only (instead of it).</summary>
@@ -674,6 +675,9 @@ public sealed record EditPlan
     /// <summary>Continuous scene descriptions, with chapter starts on the body timeline. Null = feature off (including legacy plans).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<SeriesChapter>? SceneDescriptions { get; init; }
+    /// <summary>Program name at the right end of the scene-description strip (masked). Null = none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProgramName { get; init; }
     /// <summary>All scene topics in playback order, shown after the opening. Null = feature off.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<SeriesChapter>? TodayAgenda { get; init; }
@@ -846,6 +850,9 @@ public sealed record JobOptions
     public bool SceneCards { get; init; }
     /// <summary>Keep the current topic visible in a fixed strip at the top of the video.</summary>
     public bool SceneDescriptions { get; init; }
+    /// <summary>Program name at the right end of the scene-description strip (at most <see cref="MaxProgramName"/> characters; empty = none).</summary>
+    public string ProgramName { get; init; } = "";
+    public const int MaxProgramName = 40;
     /// <summary>Show the scene agenda over the body immediately after the opening (or at the body start).</summary>
     public bool TodayAgenda { get; init; }
     /// <summary>Output shape: auto (follow the master: landscape → 1920×1080, else 1080×1920) | portrait | landscape. See <see cref="Canvas.For"/>.</summary>

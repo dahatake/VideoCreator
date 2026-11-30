@@ -952,7 +952,7 @@ async function project(id, showSettings = false) {
     : [selected];
   if (selectedIds.length && !selectedIds.includes(selected)) selected = selectedIds[0];
   const opts = { scope: saved.scope ?? 'balanced', bgm: saved.bgm ?? 'auto', use_shared_bgm: saved.use_shared_bgm ?? true, sfx: saved.sfx ?? true, tsukkomi: saved.tsukkomi ?? false, tsukkomi_style: ['auto', 'telop', 'card'].includes(saved.tsukkomi_style) ? saved.tsukkomi_style : 'auto', orientation: ['auto', 'portrait', 'landscape'].includes(saved.orientation) ? saved.orientation : 'auto', short: ['off', 'with', 'only'].includes(saved.short) ? saved.short : 'off', short_count: Number.isInteger(saved.short_count) && saved.short_count >= 1 && saved.short_count <= 30 ? saved.short_count : 3, series: saved.series ?? false, series_by: saved.series_by ?? 'parts', parts: saved.parts ?? 2, part_minutes: saved.part_minutes ?? 15,
-    opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, today_agenda: saved.today_agenda ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
+    opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, program_name: typeof saved.program_name === 'string' ? saved.program_name : '', today_agenda: saved.today_agenda ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
   setSteps(assets.length && allRights ? 1 : 0);
   let estimate = null;
@@ -960,6 +960,7 @@ async function project(id, showSettings = false) {
   if (gone()) return;
   // where each video appears per pattern for the current roles (Planning.LayoutPreview); the page works without it
   let layouts = [];
+  let refreshLayout = () => { };   // set to showLayout once the panel exists (options can change while the page is still loading)
   const fetchLayouts = async () => { try { return await api(`/api/projects/${id}/layouts?orientation=${encodeURIComponent(opts.orientation)}`); } catch { return []; } };
   layouts = await fetchLayouts();
   if (gone()) return;
@@ -1082,7 +1083,7 @@ async function project(id, showSettings = false) {
             </div>
             <fluent-badge appearance="tint" color="${rights.has(a.id) ? 'success' : 'warning'}">${rights.has(a.id) ? trUi('m171') : trUi('m172')}</fluent-badge>
           </div>`).join('')}
-        ${assets.length > 1 ? '<div id="layoutPreview" aria-live="polite"></div>' : ''}
+        ${assets.length ? '<div id="layoutPreview" aria-live="polite"></div>' : ''}
         </div>
         </div>
       </section>
@@ -1221,6 +1222,7 @@ async function project(id, showSettings = false) {
           ${field(trUi('m240'), `<fluent-switch slot="input" id="cardsSw" ${opts.scene_cards ? 'checked' : ''}></fluent-switch>`)}
           ${field(trUi('sceneDescription.title'), `<fluent-switch slot="input" id="sceneDescriptionsSw" aria-describedby="sceneDescriptionsHelp" ${opts.scene_descriptions ? 'checked' : ''}></fluent-switch>`)}
           <p class="caption" id="sceneDescriptionsHelp">${trUi('sceneDescription.help')}</p>
+          <label class="caption" id="programNameRow" style="margin-left:16px" ${opts.scene_descriptions ? '' : 'hidden'}>${trUi('sceneDescription.program')}<input type="text" class="native" id="programName" maxlength="40" style="display:block;width:100%;margin-top:4px" value="${esc(opts.program_name)}" placeholder="${trUi('sceneDescription.programPlaceholder')}"></label>
           ${field(trUi('agenda.title'), `<fluent-switch slot="input" id="todayAgendaSw" aria-describedby="todayAgendaHelp" ${opts.today_agenda ? 'checked' : ''}></fluent-switch>`)}
           <p class="caption" id="todayAgendaHelp">${trUi('agenda.help')}</p>
           ${field(trUi('m203'), `<fluent-switch slot="input" id="tsukkomi" ${opts.tsukkomi ? 'checked' : ''}></fluent-switch>`)}
@@ -1479,7 +1481,7 @@ async function project(id, showSettings = false) {
     set('scope', opts.series ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
     const bgm = $('#bgm'), bgmName = opts.bgm === 'auto' ? trUi('m169') : opts.bgm === 'none' ? trUi('m041') : opts.bgm === 'scene' ? trUi('m320') : bgm?.selectedOptions[0]?.textContent.trim() ?? trUi('m321');
     set('sound', [`BGM ${bgmName}`, trUi('m324', [opts.sfx ? trUi('m322') : trUi('m323')]), ...(opts.mask_words.length ? [trUi('m328', [opts.mask_words.length])] : [])].join(trUi('m329')));
-    set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')]), trUi('sceneDescription.summary', [opts.scene_descriptions ? trUi('m330') : trUi('m041')]), trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327')].join(trUi('m329')));
+    set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')]), trUi('sceneDescription.summary', [opts.scene_descriptions ? (opts.program_name ? `${trUi('m330')} (${trUi('sceneDescription.programSummary', [opts.program_name])})` : trUi('m330')) : trUi('m041')]), trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327')].join(trUi('m329')));
     set('analysis', reuseAnalysis ? trUi('m334') : trUi('m335'));
   };
   $$('.setgroup').forEach(g => g.addEventListener('toggle', () => {
@@ -1577,7 +1579,12 @@ async function project(id, showSettings = false) {
   $('#openingSw').addEventListener('change', (e) => { opts.opening = e.target.checked; saveOpts(); });
   $('#closingSw').addEventListener('change', (e) => { opts.closing = e.target.checked; saveOpts(); });
   $('#cardsSw').addEventListener('change', (e) => { opts.scene_cards = e.target.checked; saveOpts(); });
-  $('#sceneDescriptionsSw').addEventListener('change', (e) => { opts.scene_descriptions = e.target.checked; saveOpts(); });
+  $('#sceneDescriptionsSw').addEventListener('change', (e) => { opts.scene_descriptions = e.target.checked; $('#programNameRow').hidden = !opts.scene_descriptions; saveOpts(); refreshLayout(); });
+  $('#programName').addEventListener('input', () => {
+    opts.program_name = $('#programName').value.trim();
+    refreshLayout();
+    clearTimeout(maskSaveTimer); maskSaveTimer = setTimeout(saveOpts, 250);
+  });
   $('#todayAgendaSw').addEventListener('change', (e) => { opts.today_agenda = e.target.checked; saveOpts(); });
   $('#tsukkomi').addEventListener('change', () => { opts.tsukkomi = $('#tsukkomi').checked; $('#tsukkomiStyle').disabled = !opts.tsukkomi; $('#tsukkomiStyleBox').hidden = !opts.tsukkomi; saveOpts(); });
   $('#tsukkomiStyle').addEventListener('change', () => { const v = $$('#tsukkomiStyle fluent-radio').find(r => r.checked)?.value; if (v) { opts.tsukkomi_style = v; saveOpts(); } });
@@ -1918,8 +1925,10 @@ async function project(id, showSettings = false) {
   const presetChecks = $$('#presets [role=checkbox]');
   const showLayout = () => {
     const el = $('#layoutPreview'), lp = layouts.find(l => l.preset_id === selected), p = presets.find(x => x.id === selected);
-    if (el) el.innerHTML = lp && p ? layoutPanel(lp, p, assets, roleLabel) : '';
+    // one video has nothing to arrange, unless the strip reshapes the frame
+    if (el) el.innerHTML = lp && p && (assets.length > 1 || opts.scene_descriptions) ? layoutPanel(opts.scene_descriptions ? { ...lp, strip: { program: opts.program_name } } : lp, p, assets, roleLabel) : '';
   };
+  refreshLayout = showLayout;
   showLayout();
   const choose = (el) => {
     if (el.getAttribute('aria-disabled') === 'true') return;
@@ -1991,7 +2000,7 @@ function patternSummary(j, presets) {
   bits.push(`BGM: ${o.bgm === 'auto' ? trUi('m169') : o.bgm === 'none' ? trUi('m041') : trUi('m321')}`);
   if (o.opening) bits.push(trUi('m255')); if (o.closing) bits.push(trUi('m256'));
   if (o.scene_cards) bits.push(trUi('m384')); if (o.tsukkomi) bits.push(trUi('m385', [{ telop: trUi('m177'), card: trUi('m325') }[o.tsukkomi_style] ?? trUi('m169')]));
-  if (o.scene_descriptions) bits.push(trUi('sceneDescription.title'));
+  if (o.scene_descriptions) bits.push(o.program_name ? `${trUi('sceneDescription.title')} (${trUi('sceneDescription.programSummary', [o.program_name])})` : trUi('sceneDescription.title'));
   if (o.today_agenda) bits.push(trUi('agenda.title'));
   if (o.orientation === 'portrait') bits.push(trUi('out.portrait')); else if (o.orientation === 'landscape') bits.push(trUi('out.landscape'));
   if (o.mask_words?.length) bits.push(trUi('m386', [o.mask_words.length]));
@@ -2042,7 +2051,7 @@ async function loadPatterns(projectId, presets) {
       await api(`/api/projects/${projectId}/generation-settings`, { method: 'PUT', body: {
         preset_id: base ? base.preset_ids[0] : kept.preset_id ?? 'P4', preset_ids: base ? [base.preset_ids[0]] : kept.preset_ids, short, short_count: o.short_count ?? kept.short_count ?? 3, scope: o.scope ?? 'balanced', bgm: o.bgm ?? 'auto', sfx: o.sfx ?? true, tsukkomi: !!o.tsukkomi, tsukkomi_style: o.tsukkomi_style ?? 'auto', orientation: o.orientation ?? 'auto',
         series: !!(o.parts || o.part_minutes), series_by: o.parts ? 'parts' : 'minutes', parts: o.parts ?? 2, part_minutes: o.part_minutes ?? 15,
-        opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, today_agenda: !!o.today_agenda, mask_words: o.mask_words ?? [],
+        opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, program_name: typeof o.program_name === 'string' ? o.program_name : '', today_agenda: !!o.today_agenda, mask_words: o.mask_words ?? [],
         make_engage_image: o.make_engage_image ?? false, engage_image_deployment: o.engage_image_deployment ?? '' } });
       derivedFrom = { project: projectId, job: x.job.id };
       await router();

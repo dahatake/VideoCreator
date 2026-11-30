@@ -17,8 +17,8 @@ public static class LayoutPreview
     public sealed record Box(string Slot, string? AssetId, string Shape, int X, int Y, int W, int H, bool Backdrop = false);
     /// <summary>One state of the layout. Kind: single | hook | pip | talk | fallback | screen | static | wide | cam.</summary>
     public sealed record Beat(string Kind, double Sec, List<Box> Boxes, int Speaker = 0);
-    /// <summary>FaceBasis: measured (cached face detections) | typical (assumed) | "" (faces do not affect this layout).</summary>
-    public sealed record Result(string PresetId, string Planner, int Width, int Height, Box? Captions, List<Beat> Beats, List<string> Issues, string FaceBasis);
+    /// <summary>FaceBasis: measured (cached face detections) | typical (assumed) | "" (faces do not affect this layout). SceneStrip: where the scene-description strip and the shrunk picture go when that option is on.</summary>
+    public sealed record Result(string PresetId, string Planner, int Width, int Height, Box? Captions, List<Beat> Beats, List<string> Issues, string FaceBasis, SceneStripArea? SceneStrip = null);
 
     static readonly MediaInfo Camera = new() { Width = 1080, Height = 1920, Duration = 60, AudioChannels = 1 };
     static readonly MediaInfo Desktop = new() { Width = 1920, Height = 1080, Duration = 60 };
@@ -44,7 +44,7 @@ public static class LayoutPreview
                 if (assets.Count > 1) issues.Add("only_main");
                 break;
         }
-        return new Result(p.Id, p.Planner, c.Width, c.Height, captions, beats, issues, basis);
+        return new Result(p.Id, p.Planner, c.Width, c.Height, captions, beats, issues, basis, AssWriter.SceneDescriptionArea(c));
     }
 
     static string Pip(Preset p, IReadOnlyList<SourceAsset> assets, SourceAsset master, IReadOnlyList<FaceSample>? faces, Canvas c, List<Beat> beats, List<string> issues)

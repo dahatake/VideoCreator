@@ -395,6 +395,9 @@ public static class Api
                     return Error(422, "E-VALIDATION", "出力の向きは auto / portrait / landscape のどれかを指定してください");
                 if (settings.EngageImageDeployment is null || settings.EngageImageDeployment.Length > 200)
                     return Error(422, "E-VALIDATION", "画像デプロイ名は200文字以内で入力してください");
+                if (settings.ProgramName is null || settings.ProgramName.Trim().Length > JobOptions.MaxProgramName)
+                    return Error(422, "E-VALIDATION", $"番組名は{JobOptions.MaxProgramName}文字以内で入力してください");
+                settings = settings with { ProgramName = settings.ProgramName.Trim() };
                 p = p with { GenerationSettings = settings };
                 rt.Store.Put(Kinds.Project, id, null, p);
                 return Results.Json(p.GenerationSettings, Json.Options);
@@ -1399,6 +1402,9 @@ public static class Api
         if (options.MaskWords.Count > Planning.Masking.MaxWords || options.MaskWords.Any(w => w.Trim().Length > Planning.Masking.MaxWordLength))
             return Error(422, "E-VALIDATION", $"伏せる語は {Planning.Masking.MaxWords} 語まで、1語 {Planning.Masking.MaxWordLength} 文字までです");
         options = options with { MaskWords = Planning.Masking.Clean(options.MaskWords) };
+        if (options.ProgramName is null || options.ProgramName.Trim().Length > JobOptions.MaxProgramName)
+            return Error(422, "E-VALIDATION", $"番組名は{JobOptions.MaxProgramName}文字以内で入力してください");
+        options = options with { ProgramName = options.ProgramName.Trim() };
         if (options.Bgm is not ("auto" or "none" or "scene") && rt.CreateRunner().SelectableBgm(projectId, options.Bgm) == null) return Error(422, "E-BGM-NOTFOUND", "指定した BGM が見つかりません");
         var project = rt.Store.Get<Project>(Kinds.Project, projectId);
         if (project == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");

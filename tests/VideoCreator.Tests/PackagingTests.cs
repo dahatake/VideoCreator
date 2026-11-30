@@ -108,6 +108,36 @@ public class PackagingTests : IAsyncLifetime
         Assert.DoesNotContain("scene_descriptions", VideoCreator.Json.Serialize(plan with { SceneDescriptions = null }));
     }
 
+    [Fact]
+    public void Scene_description_program_name_is_right_aligned_escaped_masked_and_narrows_the_title()
+    {
+        Assert.Equal("Hub ●●● 2", PlanBuilder.ProgramNameFor("  Hub\nらじお \t 2 ", ["らじお"]));
+        Assert.Null(PlanBuilder.ProgramNameFor(" \n ", []));
+        Assert.Equal(JobOptions.MaxProgramName, PlanBuilder.ProgramNameFor(new string('名', 100), [])!.Length);
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "program", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
+            Timeline = [C("a", 0, 10)], Audio = new() { Master = "a1" },
+            SceneDescriptions = [new(0, new string('長', 60))], ProgramName = @"Hub{\pos(0,0)}らじお",
+        };
+        var lines = AssWriter.Write(plan, p).Split('\n');
+        var program = Assert.Single(lines, l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an6"));
+        Assert.Contains(@"\pos(1824,", program);   // right edge minus the 5 % padding
+        Assert.Contains(@"\c&HF5DF4A&", program);
+        Assert.EndsWith("Hub｛＼pos(0,0)｝らじお", program.TrimEnd('\r'));
+        string Title(EditPlan x) => AssWriter.Write(x, p).Split('\n').Single(l => l.StartsWith("Dialogue: 11,") && l.Contains(@"\an4"));
+        int Fs(EditPlan x) => int.Parse(System.Text.RegularExpressions.Regex.Match(Title(x), @"\\fs(\d+)").Groups[1].Value);
+        Assert.True(Fs(plan) < Fs(plan with { ProgramName = null }), "the title should shrink to leave room for the program name");
+        Assert.DoesNotContain(@"\an6", AssWriter.Write(plan with { ProgramName = null }, p));
+        Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { ProgramName = null }));
+        Assert.DoesNotContain("program_name", VideoCreator.Json.Serialize(plan with { ProgramName = null }));
+        var area = AssWriter.SceneDescriptionArea(plan.Canvas);
+        Assert.Equal($"scale={area.ContentWidth}:{area.ContentHeight},setsar=1,pad=1920:1080:{area.ContentX}:{area.ContentY}:color=0x101C3C,",
+            AssWriter.SceneDescriptionReserve(plan.Canvas, 1920, 1080));
+        Assert.Equal(area, Planning.LayoutPreview.For(p, [], null, plan.Canvas).SceneStrip);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

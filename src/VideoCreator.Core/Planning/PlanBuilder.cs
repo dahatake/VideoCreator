@@ -17,6 +17,15 @@ public static class PlanBuilder
 {
     public static string DefaultBgmId(Preset p) => p.Audio.Bgm switch { "auto" => p.Planner == "beat" ? "hype" : "upbeat", var x => x };
 
+    /// <summary>The strip's program name: one trimmed line, capped, with masked words hidden. Null when empty.</summary>
+    public static string? ProgramNameFor(string? name, IReadOnlyList<string> maskWords)
+    {
+        var line = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (line.Length == 0) return null;
+        if (line.Length > JobOptions.MaxProgramName) line = line[..JobOptions.MaxProgramName];
+        return Masking.MaskText(line, maskWords);
+    }
+
     /// <summary>Which BGM this job uses (null = none): job option first, otherwise the preset's default. "scene" picks per scene from a pool (PipelineRunner), so no single id.</summary>
     public static string? ResolveBgmId(Preset p, JobOptions o)
     {
@@ -264,6 +273,7 @@ public static class PlanBuilder
             Provenance = new Provenance { JobId = r.Job.Id, CandidateId = r.Candidate.Id, LlmModel = r.Job.LlmModel ?? r.Llm?.Model, PromptVersion = SelectionPrompt.Version },
             Series = series, Inserts = inserts, Language = tr.Language, ProperNouns = keep,
             SceneDescriptions = r.Job.Options.SceneDescriptions ? scenes : null,
+            ProgramName = r.Job.Options.SceneDescriptions ? ProgramNameFor(r.Job.Options.ProgramName, maskWords) : null,
             TodayAgenda = r.Job.Options.TodayAgenda ? scenes : null,
             BodyRange = keepBody ? new Interval(segs.Min(s => s.T0), segs.Max(s => s.T1)) : null,
             TelopFaces = r.Assets.ToDictionary(a => a.Id, a => new TelopFaceSource(a.Media, r.Faces.GetValueOrDefault(a.Id) ?? [])),
