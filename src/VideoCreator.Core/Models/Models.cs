@@ -52,6 +52,7 @@ public sealed record ProjectGenerationSettings
     public bool SceneDescriptions { get; init; }
     public string ProgramName { get; init; } = "";
     public bool TodayAgenda { get; init; }
+    public SpeakerIntroduction? SpeakerIntroduction { get; init; }
     public string Orientation { get; init; } = "auto";
     /// <summary>The Shorts template (Preset.Short): off | with (also made, next to <see cref="PresetId"/>) | only (instead of it).</summary>
     public string Short { get; init; } = "off";
@@ -70,6 +71,27 @@ public sealed record ProjectProperNoun
     public string Reading { get; init; } = "";
     public List<string> Variants { get; init; } = [];
     public ProperNounType Type { get; init; }
+}
+
+/// <summary>User-assigned people, ordered from left to right in one source recording. Coordinates are fractions of its displayed frame.</summary>
+public sealed record SpeakerPortrait
+{
+    public string Name { get; init; } = "";
+    public string Title { get; init; } = "";
+    public double X { get; init; }
+    public double Y { get; init; }
+    public double Width { get; init; } = 1;
+    public double Height { get; init; } = 1;
+}
+
+/// <summary>Optional introduction clips before the body, using source pictures without repeating source dialogue.</summary>
+public sealed record SpeakerIntroduction
+{
+    public bool Enabled { get; init; }
+    public string AssetId { get; init; } = "";
+    public double SourceT { get; init; }
+    public double Duration { get; init; } = 4;
+    public List<SpeakerPortrait> People { get; init; } = [];
 }
 
 /// <summary>
@@ -786,11 +808,11 @@ public sealed record NewsTickerItem
     public bool Enabled { get; init; } = true;
 }
 
-/// <summary>Something played between timeline clips: an opening / closing video (bumper) or a 2–3 s tsukkomi card.</summary>
+/// <summary>Something played between timeline clips: a bumper, a speaker introduction or a scene card.</summary>
 public sealed record Insert
 {
     public required string Id { get; init; }
-    public required string Kind { get; init; }       // opening | closing | card
+    public required string Kind { get; init; }       // opening | speaker | closing | card
     /// <summary>Body-timeline time (a clip boundary) where the insert plays; body content from this time on starts after it.</summary>
     public double At { get; init; }
     public double Duration { get; init; }
@@ -809,14 +831,16 @@ public sealed record Insert
     /// At render time it is re-based on the body's measured loudness, so the bumper ends up exactly as loud as the speech after the whole-file normalisation.</summary>
     public double GainDb { get; init; }
     public bool RightsConfirmed { get; init; }
-    /// <summary>Source asset of an extracted card image; checked again when exporting.</summary>
+    /// <summary>Source asset of an extracted card image or speaker introduction; checked again when exporting.</summary>
     public string? ImageAssetId { get; init; }
-    /// <summary>Card text (tsukkomi). Empty for bumpers and for image cards without text.</summary>
+    /// <summary>Card text or speaker name. Empty for bumpers and for image cards without text.</summary>
     public string Text { get; init; } = "";
+    public string? SpeakerTitle { get; init; }
+    public PixelRect? SpeakerCrop { get; init; }
     public string TextSource { get; init; } = "";    // ai | fixed | user
     public bool Approved { get; init; } = true;
     public bool Enabled { get; init; } = true;
-    /// <summary>Card: master time of the cut it covers (used to keep user edits when the plan is rebuilt).</summary>
+    /// <summary>Card: master time of the cut. Speaker: start in the registered video's own time.</summary>
     public double? SourceT { get; init; }
     public string? Sfx { get; init; }
     /// <summary>Card-only music, independent of the body's BGM choice. Null preserves older plans' audio.</summary>
@@ -919,6 +943,7 @@ public sealed record JobOptions
     public const int MaxProgramName = 40;
     /// <summary>Show the scene agenda over the body immediately after the opening (or at the body start).</summary>
     public bool TodayAgenda { get; init; }
+    public SpeakerIntroduction? SpeakerIntroduction { get; init; }
     /// <summary>Output shape: auto (follow the master: landscape → 1920×1080, else 1080×1920) | portrait | landscape. See <see cref="Canvas.For"/>.</summary>
     public string Orientation { get; init; } = "auto";
     /// <summary>伏せ字: words hidden as ● in every telop/SRT/card, with the dialogue under them replaced by a tone (Planning.Masking).</summary>

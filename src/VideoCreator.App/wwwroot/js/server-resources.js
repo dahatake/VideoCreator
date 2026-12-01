@@ -130,6 +130,14 @@ export const qaRecommendations = {
 };
 
 export const serverMessages = [
+  ['登壇者紹介の入力形式が正しくありません。', 'The speaker introduction format is invalid.', '讲者介绍格式无效。', '발표자 소개 형식이 올바르지 않습니다.'],
+  ['登壇者紹介に使う動画を選んでください。', 'Choose the recording for speaker introductions.', '请选择讲者介绍使用的视频。', '발표자 소개에 쓸 영상을 선택하세요.'],
+  ['登壇者紹介は1人2〜10秒で、開始時刻から動画の末尾までに収まるように指定してください。', 'Use 2–10 seconds per person, within the recording from the selected start time.', '每人时长须为2～10秒，且从指定起点到视频结尾须有足够时长。', '1인당 2~10초로, 시작 시각부터 영상 끝까지 범위 안에 지정하세요.'],
+  ['人物の切り抜き範囲を動画の内側に指定してください。', 'Keep each person’s crop inside the video frame.', '请将人物裁剪区域保持在视频画面内。', '인물 영역을 영상 화면 안에 지정하세요.'],
+  ['人物の範囲は、画面の左から右の順に指定してください。', 'Specify person regions from left to right.', '请从画面左侧到右侧依次指定人物区域。', '인물 영역을 화면 왼쪽에서 오른쪽 순으로 지정하세요.'],
+  ['登壇者紹介の切り抜き範囲がありません。', 'The speaker introduction crop is missing.', '缺少讲者介绍裁剪区域。', '발표자 소개 영역이 없습니다.'],
+  ['登壇者は1〜32人で指定してください。', 'Specify 1–32 people.', '请指定1～32人。', '발표자는 1~32명으로 지정하세요.'],
+  ['氏名は1〜40文字、肩書は1〜100文字の1行で入力してください。', 'Enter a single-line name (1–40 characters) and title (1–100 characters).', '姓名须为1～40字符，职务须为1～100字符，均为单行。', '이름은 1~40자, 직함은 1~100자의 한 줄로 입력하세요.'],
   ['このアプリより新しい形式のため読み込めません', 'Saved in a newer format than this app understands', '格式比此应用更新，无法读取', '이 앱보다 새로운 형식이라 읽을 수 없습니다'],
   ['プロジェクト ID が正しくありません', 'The project ID is not valid', '项目 ID 无效', '프로젝트 ID가 올바르지 않습니다'],
   ['プロジェクトの情報が見つかりません', 'The project information is missing', '找不到项目信息', '프로젝트 정보를 찾을 수 없습니다'],

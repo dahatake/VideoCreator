@@ -941,7 +941,8 @@ public sealed class PipelineRunner(PipelineServices s)
         IReadOnlyDictionary<string, List<FaceSample>> faces, BgmTrack? bgm, IReadOnlyList<Interval>? overrideSegments, CancellationToken ct, IReadOnlyList<Interval>? bursts = null, SeriesPart? part = null, ScreenContext? screen = null,
         IReadOnlyList<BgmTrack>? bgmPool = null)
         => await PlanBuilder.BuildAsync(new PlanRequest(c, tr, sig, p, assets, main, projectId, job, faces, bgm, s.Llm, overrideSegments, bursts, part, BrandKitFor(projectId), screen, bgmPool,
-            KeepWholeTerms(projectId).Concat(tr.Terms?.Select(t => t.Text) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList()), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
+            KeepWholeTerms(projectId).Concat(tr.Terms?.Select(t => t.Text) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            IntroductionAssets: job.Options.SpeakerIntroduction is { Enabled: true } ? s.Store.Assets(projectId) : null), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
 
     /// <summary>The picture each meeting recording was planned on: its crop ("meeting-x_y_w_h"), or "" for the frame as registered.</summary>
     static Dictionary<string, string> SourceViews(IEnumerable<SourceAsset> assets) =>

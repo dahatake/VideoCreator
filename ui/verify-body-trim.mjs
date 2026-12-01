@@ -20,6 +20,10 @@ const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Ty
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
   if (url.pathname.startsWith('/api/')) {
+    if (url.pathname === '/api/assets/a-main/frame') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><path fill="blue" d="M0 0h240v270H0z"/><path fill="red" d="M240 0h240v270H240z"/></svg>');
+    }
     let body = {};
     if (req.method !== 'GET') {
       let raw = ''; for await (const chunk of req) raw += chunk;
@@ -122,6 +126,48 @@ try {
   assert.equal(await agenda.evaluate(el => el.checked), true);
   await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('上部のシーン説明'));
 
+  await page.locator('#speakerEnabled').check();
+  await page.locator('#speakerAdd').click();
+  const person = index => page.locator(`[data-person="${index}"]`);
+  await person(0).locator('[data-key="name"]').fill('左の氏名');
+  await person(0).locator('[data-key="title"]').fill('左の肩書');
+  await page.locator('#speakerAdd').click();
+  await person(1).locator('[data-key="name"]').fill('右の氏名');
+  await person(1).locator('[data-key="title"]').fill('右の肩書');
+  await page.locator('#speakerTime').fill('2');
+  await page.locator('#speakerDuration').fill('3');
+  await page.locator('#speakerFrame').click();
+  await page.waitForFunction(() => document.querySelector('#speakerSourceFrame')?.width === 480 && !document.querySelector('#speakerCrop')?.hidden);
+  assert.equal(await page.locator('#speakerCrop').getAttribute('width'), '640');
+  await person(0).locator('[data-preview]').click();
+  await page.locator('#speakerSourceFrame').scrollIntoViewIfNeeded();
+  const sourceFrame = await page.locator('#speakerSourceFrame').boundingBox();
+  await page.mouse.move(sourceFrame.x + sourceFrame.width * .1, sourceFrame.y + sourceFrame.height * .1);
+  await page.mouse.down();
+  await page.mouse.move(sourceFrame.x + sourceFrame.width * .45, sourceFrame.y + sourceFrame.height * .9, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(() => Math.abs(Number(document.querySelector('[data-person="0"] [data-key="width"]')?.value) - 35) < .1);
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(project.generation_settings.speaker_introduction.people[1].name, '右の氏名');
+  assert.ok(Math.abs(project.generation_settings.speaker_introduction.people[0].x - .1) < .001);
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 2);
+  await page.reload();
+  await person(1).waitFor();
+  assert.equal(await person(0).locator('[data-key="name"]').inputValue(), '左の氏名');
+  assert.equal(await person(1).locator('[data-key="title"]').inputValue(), '右の肩書');
+  assert.equal(await page.locator('#speakerEnabled').isChecked(), true);
+  if (process.env.VC_SPEAKER_SHOT) await page.locator('#speakerIntroduction').screenshot({ path: process.env.VC_SPEAKER_SHOT });
+  await page.addScriptTag({ content: axe.source });
+  const speakerViolations = await page.evaluate(async () => (await axe.run(document.getElementById('speakerIntroduction'), {
+    runOnly: { type: 'rule', values: ['label', 'button-name', 'aria-valid-attr', 'aria-valid-attr-value'] },
+  })).violations);
+  assert.deepEqual(speakerViolations, [], 'speaker controls are labeled');
+  await person(1).locator('[data-remove]').click();
+  assert.equal(await page.locator('[data-person]').count(), 1);
+  await page.locator('#speakerEnabled').uncheck();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(project.generation_settings.speaker_introduction.enabled, false);
+
   const trimGroup = page.locator('[data-group="trim"]');
   const firstPattern = page.locator('#presets [role=checkbox][data-id="P4"]');
   const secondPattern = page.locator('#presets [role=checkbox][data-id="P6"]');
@@ -140,6 +186,7 @@ try {
   assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.scene_descriptions, true);
   assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.program_name, 'Hubらじお');
   assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.today_agenda, true);
+  assert.equal(writes.findLast(w => w.path.endsWith('/jobs')).body.options.speaker_introduction.people[0].name, '左の氏名');
   assert.deepEqual(writes.filter(w => w.path.endsWith('/jobs')).at(-1).body.preset_ids, ['P4', 'P6', 'P12']);
   await page.goto(`${base}/#/p/p-trim`);
   await secondPattern.waitFor();

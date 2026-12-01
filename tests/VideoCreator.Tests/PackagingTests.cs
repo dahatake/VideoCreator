@@ -2,9 +2,11 @@ using System.Globalization;
 using VideoCreator.Media;
 using VideoCreator.Models;
 using VideoCreator.Planning;
+using VideoCreator.Pipeline;
 using VideoCreator.Qa;
 using VideoCreator.Rendering;
 using VideoCreator.Selection;
+using VideoCreator.Storage;
 
 namespace VideoCreator.Tests;
 
@@ -28,6 +30,140 @@ public class PackagingTests : IAsyncLifetime
         new() { Id = "card1", Kind = "card", At = 10, Duration = 1.0, Text = "いや長い！" },
         new() { Id = "closing", Kind = "closing", At = total, Duration = 12.1 },
     ];
+
+    [Fact]
+    public async Task Pipeline_build_uses_the_registered_intro_video_even_when_the_body_uses_only_another_asset()
+    {
+        using var store = new Store(Path.Combine(_dir, "intro.db"));
+        var project = new Project { Id = "p", Name = "intro", Directory = _dir };
+        var main = new SourceAsset { Id = "a1", ProjectId = project.Id, Path = "body.mp4", Sha256 = "main", Media = Fixtures.Landscape() };
+        var introAsset = main with { Id = "extra", Path = "cropped-meeting.mp4", Role = AssetRole.Wide,
+            Media = Fixtures.Landscape() with { Width = 640, Height = 360 },
+            MeetingView = new() { OriginalPath = "registered-meeting.mp4", OriginalMedia = Fixtures.Landscape(), Crop = new(0, 0, 640, 360) } };
+        store.Put(Kinds.Project, project.Id, null, project);
+        foreach (var a in new[] { main, introAsset }) store.Put(Kinds.Asset, a.Id, project.Id, a);
+        var runner = new PipelineRunner(new() { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = _dir });
+        var candidate = new Candidate { Id = "c", Segments = [new(0, 30)] };
+        var job = new Job { Id = "j", ProjectId = project.Id, PresetIds = ["P4"], Options = new() { Bgm = "none", Sfx = false } };
+        Task<(EditPlan plan, List<string> notes)> Build(Job j) => runner.BuildPlanAsync(candidate, Tr, Fixtures.Signals(Tr),
+            Fixtures.Presets["P4"], main, [main], project.Id, j, new Dictionary<string, List<FaceSample>>(), null, null, Ct);
+        var baseline = (await Build(job)).plan;
+        var plan = (await Build(job with { Options = job.Options with { SpeakerIntroduction = new()
+        {
+            Enabled = true, AssetId = introAsset.Id, SourceT = 10, People = [
+                new() { Name = "左", Title = "左の肩書", Width = .5 }, new() { Name = "右", Title = "右の肩書", X = .5, Width = .5 }],
+        } } })).plan;
+        Assert.All(plan.Timeline, c => Assert.Equal(main.Id, c.AssetId));
+        Assert.Equal(2, plan.Inserts.Count(i => i.Kind == "speaker"));
+        Assert.All(plan.Inserts.Where(i => i.Kind == "speaker"), i =>
+        {
+            Assert.Equal(introAsset.Id, i.ImageAssetId);
+            Assert.Equal("registered-meeting.mp4", i.Path);
+            Assert.Equal(960, i.SpeakerCrop!.W);
+            Assert.Equal(1080, i.SpeakerCrop.H);
+        });
+        Assert.Equal(baseline.TotalDuration + 8, plan.TotalDuration, 3);
+    }
+
+    [Fact]
+    public void Speaker_introductions_validate_order_bounds_and_source_time_and_preserve_body_timing()
+    {
+        var a = new SourceAsset { Id = "a1", ProjectId = "p", Path = "source.mp4", Sha256 = "x", Media = Fixtures.Landscape(20) };
+        var left = new SpeakerPortrait { Name = @"名前{\pos(0,0)}", Title = "会社 代表", Width = .5 };
+        var right = new SpeakerPortrait { Name = "右の人", Title = "大学 教授", X = .5, Width = .5 };
+        var intro = new SpeakerIntroduction { Enabled = true, AssetId = a.Id, SourceT = 3, People = [left, right] };
+        Assert.Null(SpeakerIntroductionPlanner.Validate(intro, [a]));
+        Assert.NotNull(SpeakerIntroductionPlanner.Validate(intro with { People = [right, left] }, [a]));
+        Assert.NotNull(SpeakerIntroductionPlanner.Validate(intro with { People = [left with { Width = 1.1 }] }, [a]));
+        Assert.NotNull(SpeakerIntroductionPlanner.Validate(intro with { People = [left with { X = double.NaN }] }, [a]));
+        Assert.NotNull(SpeakerIntroductionPlanner.Validate(intro with { SourceT = 18 }, [a]));
+        Assert.NotNull(SpeakerIntroductionPlanner.Validate(intro with { AssetId = "other-project" }, [a]));
+        Assert.NotNull(SpeakerIntroductionPlanner.Validate(intro with { People = [left with { Name = "" }] }, [a]));
+        var clips = new List<Clip> { C("teaser", 10, 2, "teaser"), C("body", 0, 10) };
+        var inserts = new List<Insert> { new() { Id = "opening", Kind = "opening", At = 2, Duration = 1 } };
+        SpeakerIntroductionPlanner.Add(inserts, intro, [a], clips, Canvas.Landscape(), ["会社"]);
+        var plan = new EditPlan { EditplanId = "speaker", ProjectId = "p", Preset = Fixtures.Presets["P4"].Ref,
+            Canvas = Canvas.Landscape(), Timeline = clips, Inserts = inserts, Audio = new() { Master = a.Id } };
+        Assert.Equal(["teaser", "opening", "speaker1", "speaker2", "body"], Renderer.Sequence(plan).Select(x => x.Insert?.Id ?? plan.Timeline[x.Clip].ClipId));
+        Assert.Equal(21, plan.TotalDuration);
+        Assert.Equal(11, InsertMap.ToFinal(plan, 2));
+        Assert.Equal(clips, plan.Timeline);
+        Assert.Equal("●● 代表", inserts[1].SpeakerTitle);
+        Assert.Equal(new PixelRect(0, 0, 960, 1080), inserts[1].SpeakerCrop);
+        Assert.False(BgmPlanner.Mutes(inserts[1]));
+        Assert.False(inserts[1].HasAudio);
+        var ass = AssWriter.Write(plan, Fixtures.Presets["P4"]);
+        Assert.Contains("名前｛＼pos(0,0)｝", ass);
+        Assert.Contains("0:00:03.00,0:00:07.00,SpeakerIntro", ass);
+        Assert.Contains("0:00:07.00,0:00:11.00,SpeakerIntro", ass);
+        var noOpening = plan with { Inserts = inserts.Where(i => i.Kind != "opening").ToList(), TodayAgenda = [new(0, "議題")] };
+        Assert.Contains("0:00:10.00,0:00:18.00,TodayAgenda", AssWriter.Write(noOpening, Fixtures.Presets["P4"]));
+        var disabled = PlanEditor.Apply(plan, [new PlanOp("set_type_enabled", Type: "speaker", Enabled: false)]);
+        Assert.Equal(13, disabled.TotalDuration);
+        var without = new List<Insert>();
+        SpeakerIntroductionPlanner.Add(without, intro with { Enabled = false }, [a], clips, Canvas.Landscape(), []);
+        Assert.Empty(without);
+        SpeakerIntroductionPlanner.Add(without, intro, [a], clips, Canvas.Landscape(), []);
+        Assert.All(without, i => Assert.Equal(2, i.At));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Speaker_video_crops_use_selected_source_time_show_names_and_do_not_repeat_dialogue(bool portrait, bool preview)
+    {
+        var source = Path.Combine(_dir, "speakers-source.mp4");
+        await Ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+            "color=c=blue:s=640x360:r=30:d=4,drawbox=x=320:y=0:w=320:h=360:c=red:t=fill,drawbox=x=320:y=0:w=320:h=360:c=green:t=fill:enable='gte(t,1)'",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", source], Ct);
+        var a = new SourceAsset { Id = "a1", ProjectId = "p", Path = source, Sha256 = "x",
+            Media = Fixtures.Landscape(4) with { Width = 640, Height = 360 } };
+        var canvas = portrait ? new Canvas(360, 640) : new Canvas(640, 360);
+        var clips = new List<Clip> { C("body", 0, 1) };
+        var inserts = new List<Insert> { new() { Id = "opening", Kind = "opening", Duration = .5, Path = source, Width = 640, Height = 360 } };
+        SpeakerIntroductionPlanner.Add(inserts, new() { Enabled = true, AssetId = a.Id, SourceT = 1.2, Duration = 2,
+            People = [new() { Name = "LEFT", Title = "Director", Width = .5 }, new() { Name = "RIGHT", Title = "Professor", X = .5, Width = .5 }] }, [a], clips, canvas, []);
+        var preset = Fixtures.Presets["P4"];
+        var plan = new EditPlan { EditplanId = "sp", ProjectId = "p", Preset = preset.Ref, Canvas = canvas,
+            Timeline = clips, Inserts = inserts, Audio = new() { Master = a.Id, SfxEnabled = false } };
+        var result = await new Renderer(Ff).RenderAsync(plan, preset, new Dictionary<string, SourceAsset> { [a.Id] = a },
+            Path.Combine(_dir, "speakers.mp4"), preview, Ct);
+        var probe = await new MediaProbe(Ff).ProbeAsync(result.Path, Ct);
+        Assert.InRange(probe.Duration, 5.49, 5.56);
+        int w = canvas.Width / (preview ? 2 : 1), h = canvas.Height / (preview ? 2 : 1);
+        Assert.Equal(w, probe.Width); Assert.Equal(h, probe.Height);
+        foreach (var (time, channel) in new[] { (1.0, 2), (3.0, 1) })
+        {
+            using var buffer = new MemoryStream();
+            var frame = await Ff.RunFfmpegAsync(["-v", "error", "-ss", time.ToString(IC), "-i", result.Path, "-frames:v", "1",
+                "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: buffer);
+            Assert.True(frame.ExitCode == 0, frame.StdErr);
+            var bytes = buffer.ToArray();
+            int offset = (h / 3 * w + w / 2) * 3;
+            Assert.True(bytes[offset + channel] > bytes[offset] + 60, $"wrong person or source time at {time}");
+            int white = 0;
+            for (int y = h / 2; y < h * .9; y++)
+                for (int x = (int)(w * .055); x < w * .55; x++)
+                {
+                    int pos = (y * w + x) * 3;
+                    if (bytes[pos] > 170 && bytes[pos + 1] > 170 && bytes[pos + 2] > 170) white++;
+                }
+            Assert.True(white > 5, $"speaker text missing at {time}");
+        }
+        using var audio = new MemoryStream();
+        var sound = await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"], Ct, stdout: audio);
+        Assert.True(sound.ExitCode == 0, sound.StdErr);
+        var samples = audio.ToArray();
+        double Rms(double t)
+        {
+            int start = (int)(t * 8000);
+            return Math.Sqrt(Enumerable.Range(start, 1600).Average(i => Math.Pow(BitConverter.ToSingle(samples, i * 4), 2)));
+        }
+        Assert.True(Rms(1) < .001 && Rms(3) < .001, "introductions must not repeat source dialogue");
+        Assert.True(Rms(4.7) > .01, "body dialogue must remain audible");
+    }
 
     [Fact] // the merged review list: one type switch per row type, inserts included; tsukkomi covers overlay telops and pause cards
     public void Type_switches_cover_inserts_and_both_forms_of_tsukkomi()

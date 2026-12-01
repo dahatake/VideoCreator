@@ -14,7 +14,7 @@ namespace VideoCreator.Planning;
 public static class InsertMap
 {
     const double Eps = 1e-3;
-    static int Order(Insert i) => i.Kind switch { "opening" => 0, "card" => 1, _ => 2 };
+    static int Order(Insert i) => i.Kind switch { "opening" => 0, "speaker" => 1, "card" => 2, _ => 3 };
 
     /// <summary>Enabled inserts in playback order.</summary>
     public static List<Insert> Active(EditPlan plan) => Active(plan.Inserts);

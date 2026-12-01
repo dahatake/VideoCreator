@@ -136,7 +136,8 @@ public sealed class QaEngine(FFmpeg ff)
         if (mask.Count > 0)
         {
             var leakItems = plan.Telops.Where(t => t.Enabled && Planning.Masking.Contains(t.Text, mask)).Select(t => TelopItem(t, "伏せる語が文字に残っています"))
-                .Concat(plan.Inserts.Where(i => i.Enabled && Planning.Masking.Contains(i.Text, mask)).Select(i => InsertItem(i, "伏せる語が文字に残っています"))).ToList();
+                .Concat(plan.Inserts.Where(i => i.Enabled && (Planning.Masking.Contains(i.Text, mask) ||
+                    i.SpeakerTitle is { } title && Planning.Masking.Contains(title, mask))).Select(i => InsertItem(i, "伏せる語が文字に残っています"))).ToList();
             var spoken = Planning.Masking.ToOutput(plan.Timeline, Planning.Masking.Apply(tr, mask).Spans);
             var unbleepedSpans = spoken.Where(s => !plan.Audio.Bleeps.Any(b => b.T0 <= s.T0 + 0.01 && b.T1 >= s.T1 - 0.01)).ToList();
             var maskBad = leakItems.Select(x => x.Target).Concat(unbleepedSpans.Select(s => $"{s.T0:F2}s")).ToList();

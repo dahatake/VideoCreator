@@ -24,7 +24,7 @@ public static class BgmPlanner
     public const double FadeInSec = 0.4, FadeOutSec = 1.0;
 
     /// <summary>Inserts the body music stops under (bumpers, cards with their own music, silent pause cards) — the same rule as Renderer.FinalAudio.</summary>
-    public static bool Mutes(Insert i) => i.Kind != "card" || i.Bgm != null || i.IsPause;
+    public static bool Mutes(Insert i) => i.Kind is not ("card" or "speaker") || i.Bgm != null || i.IsPause;
 
     static double R(double x, int d = 3) => Math.Round(x, d);
 

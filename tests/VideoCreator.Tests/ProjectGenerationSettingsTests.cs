@@ -100,6 +100,34 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Speaker_assignments_persist_and_invalid_input_does_not_replace_them()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _app.Services.GetRequiredService<Runtime>().Store;
+        var asset = new SourceAsset { Id = "speaker-source", ProjectId = _id, Path = "source.mp4", Sha256 = "x", Media = Fixtures.Landscape(20) };
+        store.Put(Kinds.Asset, asset.Id, _id, asset);
+        var intro = new SpeakerIntroduction { Enabled = true, AssetId = asset.Id, SourceT = 2, Duration = 3,
+            People = [new() { Name = "左の氏名", Title = "左の所属・肩書", Width = .5 },
+                      new() { Name = "右の氏名", Title = "右の所属・肩書", X = .5, Width = .5 }] };
+        using var saved = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings",
+            new ProjectGenerationSettings { SpeakerIntroduction = intro }, VideoCreator.Json.Options, ct);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var reopened = new Store(Path.Combine(_root, "data", "videocreator.db"));
+        Assert.Equal(VideoCreator.Json.Serialize(intro), VideoCreator.Json.Serialize(reopened.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction));
+        foreach (var invalid in new[] { intro with { SourceT = 19 }, intro with { People = [intro.People[1], intro.People[0]] }, intro with { AssetId = "foreign" } })
+        {
+            using var response = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings",
+                new ProjectGenerationSettings { SpeakerIntroduction = invalid }, VideoCreator.Json.Options, ct);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            using var job = await _http.PostAsJsonAsync($"/api/projects/{_id}/jobs",
+                new { preset_ids = new[] { "P4" }, options = new JobOptions { SpeakerIntroduction = invalid } }, VideoCreator.Json.Options, ct);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, job.StatusCode);
+            Assert.Contains("E-SPEAKER-INTRO", await job.Content.ReadAsStringAsync(ct));
+        }
+        Assert.Equal(VideoCreator.Json.Serialize(intro), VideoCreator.Json.Serialize(store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction));
+    }
+
+    [Fact]
     public async Task Invalid_pattern_lists_are_rejected_without_overwriting_saved_settings()
     {
         var ct = TestContext.Current.CancellationToken;

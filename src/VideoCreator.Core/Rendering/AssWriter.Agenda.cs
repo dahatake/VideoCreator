@@ -16,7 +16,7 @@ public static partial class AssWriter
     static AgendaLayout? BuildAgenda(EditPlan plan, Preset preset, IReadOnlyDictionary<string, TelopLayout.Placement> layout)
     {
         if (plan.TodayAgenda is not { Count: > 0 } chapters) return null;
-        var opening = InsertMap.Active(plan).FirstOrDefault(i => i.Kind == "opening");
+        var opening = InsertMap.Active(plan).FirstOrDefault(i => i.Kind is "opening" or "speaker");
         double start = opening?.At ?? 0;
         if (start >= plan.Duration) throw new InvalidOperationException("今日のテーマを表示する本編がありません。");
         int w = plan.Canvas.Width, h = plan.Canvas.Height;

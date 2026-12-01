@@ -156,7 +156,7 @@ public static partial class AssWriter
         // An inserted chapter card keeps the full-size card; the opening and the closing show none.
         foreach (var (insert, start, end) in InsertMap.InsertSpans(ins))
         {
-            if (insert.Kind is "opening" or "closing") continue;
+            if (insert.Kind is "opening" or "closing" or "speaker") continue;
             int index = Math.Max(0, chapters.FindLastIndex(c => c.Start <= insert.At));
             var pose = new ScenePose(card.X, card.Y, 1);
             Draw(Layout(index + 1, chapters[index].Title), start, end, pose, pose);

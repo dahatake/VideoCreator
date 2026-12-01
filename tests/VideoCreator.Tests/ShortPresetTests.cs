@@ -85,8 +85,10 @@ public sealed class ShortPresetTests : IAsyncLifetime
     [Fact]
     public void Apply_forces_a_vertical_single_short_and_leaves_other_presets_alone()
     {
-        var o = new JobOptions { Orientation = "landscape", Opening = true, Closing = true, SceneCards = true, Parts = 3, Tsukkomi = true, TsukkomiStyle = "card" };
+        var o = new JobOptions { Orientation = "landscape", Opening = true, Closing = true, SceneCards = true, Parts = 3, Tsukkomi = true, TsukkomiStyle = "card",
+            SpeakerIntroduction = new() { Enabled = true } };
         var s = P12.Apply(o);
+        Assert.Null(s.SpeakerIntroduction);
         Assert.Equal(("portrait", false, false, false, null, "telop"), (s.Orientation, s.Opening, s.Closing, s.SceneCards, s.Parts, s.TsukkomiStyle));
         Assert.False(s.IsSeries);
         Assert.Same(o, Fixtures.Presets["P6"].Apply(o));

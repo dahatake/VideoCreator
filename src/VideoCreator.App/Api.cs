@@ -404,6 +404,8 @@ public static class Api
                 if (settings.ProgramName is null || settings.ProgramName.Trim().Length > JobOptions.MaxProgramName)
                     return Error(422, "E-VALIDATION", $"番組名は{JobOptions.MaxProgramName}文字以内で入力してください");
                 settings = settings with { ProgramName = settings.ProgramName.Trim() };
+                if (Planning.SpeakerIntroductionPlanner.Validate(settings.SpeakerIntroduction, rt.Store.Assets(id)) is { } speakerError)
+                    return Error(422, "E-SPEAKER-INTRO", speakerError);
                 p = p with { GenerationSettings = settings };
                 rt.Store.Put(Kinds.Project, id, null, p);
                 return Results.Json(p.GenerationSettings, Json.Options);
@@ -645,10 +647,11 @@ public static class Api
             if (result.ExitCode != 0 || image.Length == 0) return Error(422, "E-RND-FFMPEG", "スライドを読み込めませんでした");
             return Results.File(image.ToArray(), "image/jpeg");
         });
-        api.MapGet("/assets/{id}/frame", async (Runtime rt, string id, double t, CancellationToken ct) =>
+        api.MapGet("/assets/{id}/frame", async (Runtime rt, string id, double t, CancellationToken ct, bool original = false) =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
             if (a == null) return Error(404, "E-NOT-FOUND", "素材がありません");
+            if (original) a = a.Registered();
             if (!double.IsFinite(t) || t < 0 || t >= a.Media.Duration) return Error(422, "E-VALIDATION", "フレーム時刻が不正です");
             using var image = new MemoryStream();
             var result = await rt.Ff.RunFfmpegAsync(["-v", "error", "-nostdin", "-ss", t.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture),
@@ -1503,6 +1506,8 @@ public static class Api
         if (shorts.Count > 0) groups.Add(shorts);
         var assets = rt.Store.Assets(projectId);
         if (assets.Count == 0) return Error(422, "E-ING-UNSUPPORTED", "素材を追加してください");
+        if (Planning.SpeakerIntroductionPlanner.Validate(options.SpeakerIntroduction, assets) is { } speakerError)
+            return Error(422, "E-SPEAKER-INTRO", speakerError);
         if (options.BodyTrim is { } trim && (Planning.BodyTrimmer.Main(assets) is not { } picture || !Planning.BodyTrimmer.Valid(trim, picture)))
             return Error(422, "E-TRIM-RANGE", "主動画が変わったか本編範囲が不正です。範囲を指定し直してください。");
         var rights = rt.Store.List<RightsConfirmation>(Kinds.Rights, projectId).Select(r => r.AssetId).ToHashSet();

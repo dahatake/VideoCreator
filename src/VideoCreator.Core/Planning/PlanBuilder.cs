@@ -10,7 +10,7 @@ public sealed record PlanRequest(
     IReadOnlyList<SourceAsset> Assets, SourceAsset Master, string ProjectId, Job Job,
     IReadOnlyDictionary<string, List<FaceSample>> Faces, BgmTrack? Bgm, IHighlightSelector? Llm,
     IReadOnlyList<Interval>? OverrideSegments = null, IReadOnlyList<Interval>? Bursts = null, SeriesPart? Part = null, BrandKit? Kit = null, ScreenContext? Screen = null,
-    IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null);
+    IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null, IReadOnlyList<SourceAsset>? IntroductionAssets = null);
 
 /// <summary>Candidate → EditPlan. Dispatches on preset.Planner, then reframes, adds telops, BGM and SFX (PRD FR-SOL, FR-SWT, FR-SPD, FR-BGM, FR-AUD).</summary>
 public static class PlanBuilder
@@ -182,6 +182,7 @@ public static class PlanBuilder
         if (p.HasTelop("counter")) telops.AddRange(TelopExtras.Counters(mapped, telops, total, ref n));
         if (p.HasTelop("sfx")) telops.AddRange(TelopExtras.Onomatopoeia(clips, bursts, telops, total, ref n, tr.Language));
         var (packed, inserts) = InsertPlanner.Plan(clips.ToList(), r.Job.Options, r.Kit, canvas, p.Audio.Loudnorm.I, series, notes, tr.Language, p.SceneCards.Max);
+        SpeakerIntroductionPlanner.Add(inserts, r.Job.Options.SpeakerIntroduction, r.IntroductionAssets ?? r.Assets, packed, canvas, maskWords);
         if (p.HasTelop("tsukkomi") && r.Job.Options.Tsukkomi)
         {
             if (r.Llm == null) notes.Add("ツッコミテロップには AI が必要です（現在は無効）");

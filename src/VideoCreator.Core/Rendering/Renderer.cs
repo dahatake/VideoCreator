@@ -193,12 +193,13 @@ public sealed partial class Renderer(FFmpeg ff)
             var path = File.Exists(ins.Path) ? ins.Path! : ins.OriginalPath is { } o && File.Exists(o) ? o : throw new FFmpegException($"{KindName(ins)}のファイルがありません: {ins.Path}");
             idx["ins:" + ins.Id] = args.Count;
             // a card image becomes a still stream of the card's length
-            args.Add(ins.Kind == "card" ? ["-loop", "1", "-framerate", plan.Canvas.Fps.ToString(IC), "-t", F(ins.Duration), "-i", path] : ["-i", path]);
+            args.Add(ins.Kind == "card" ? ["-loop", "1", "-framerate", plan.Canvas.Fps.ToString(IC), "-t", F(ins.Duration), "-i", path]
+                : ins.Kind == "speaker" ? ["-ss", F(ins.SourceT ?? 0), "-t", F(ins.Duration), "-i", path] : ["-i", path]);
         }
         return new Inputs(args, idx, media) { Video = video, Audio = audio, Pip = pip, Panels = panels, Scratch = scratch };
     }
 
-    static string KindName(Insert i) => i.Kind switch { "opening" => "オープニング", "closing" => "クロージング", _ => "場面転換カード" };
+    static string KindName(Insert i) => i.Kind switch { "opening" => "オープニング", "speaker" => "登壇者紹介", "closing" => "クロージング", _ => "場面転換カード" };
 
     /// <summary>The plan's audio on the FINAL timeline: SFX and BGM mutes shifted past inserts, a hit on every card, BGM silent under the bumpers (they bring their own music).</summary>
     public static AudioSpec FinalAudio(EditPlan plan)
@@ -458,6 +459,11 @@ public sealed partial class Renderer(FFmpeg ff)
         {
             int k = inp.Index["ins:" + ins.Id];
             g.Append($"[{k}:v]trim=duration={D},setpts=PTS-STARTPTS,fps={fps}");
+            if (ins.Kind == "speaker")
+            {
+                var crop = ins.SpeakerCrop ?? throw new FFmpegException("登壇者紹介の切り抜き範囲がありません。");
+                g.Append($",crop={crop.W}:{crop.H}:{crop.X}:{crop.Y}");
+            }
             double target = (double)W / H, aspect = ins.Height > 0 ? (double)ins.Width / ins.Height : target;
             if (Math.Abs(Math.Log(aspect / target)) < 0.02) g.Append($",scale={W}:{H}:flags=lanczos,setsar=1{fix}[iv{j}];");
             else g.Append($",split[if{j}][ib{j}];[ib{j}]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=20:2[ibb{j}];" +
@@ -750,7 +756,7 @@ public sealed partial class Renderer(FFmpeg ff)
     public async Task<RenderOutput> RenderAsync(EditPlan plan, Preset preset, IReadOnlyDictionary<string, SourceAsset> assets, string outFile, bool preview, CancellationToken ct, IProgress<double>? progress = null)
     {
         var fontFile = plan.Language switch { "zh-CN" => "NotoSansCJKsc-Bold.otf", "ko-KR" => "NotoSansCJKkr-Bold.otf", _ => null };
-        bool hasText = plan.Telops.Any(t => t.Enabled) || InsertMap.Active(plan).Any(i => i.Kind == "card" && i.Text.Length > 0)
+        bool hasText = plan.Telops.Any(t => t.Enabled) || InsertMap.Active(plan).Any(i => i.Kind is "card" or "speaker" && i.Text.Length > 0)
             || plan.SceneDescriptions is { Count: > 0 }
             || plan.TodayAgenda is { Count: > 0 }
             || plan.Demo is { Steps.Count: > 0 }

@@ -245,7 +245,7 @@ public static partial class PlanEditor
         static bool Tsukkomi(Insert i) => i.Kind == "card" && i.Id.StartsWith("tsukkomi", StringComparison.Ordinal);
         Func<Insert, bool>? insert = type switch
         {
-            "opening" or "closing" => i => i.Kind == type,
+            "opening" or "closing" or "speaker" => i => i.Kind == type,
             "card" => i => i.Kind == "card" && !Tsukkomi(i),
             "tsukkomi" => Tsukkomi,
             _ => null,

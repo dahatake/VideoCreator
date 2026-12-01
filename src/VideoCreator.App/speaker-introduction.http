@@ -1,0 +1,32 @@
+@baseUrl = http://localhost:8765
+@project = replace-project-id
+@asset = replace-video-asset-id
+
+### Preview the registered source frame, including participant areas in meeting recordings
+GET {{baseUrl}}/api/assets/{{asset}}/frame?t=5&original=true
+
+### Save introductions alongside project generation settings (PUT replaces the settings)
+PUT {{baseUrl}}/api/projects/{{project}}/generation-settings
+X-VideoCreator: 1
+Content-Type: application/json
+
+{
+  "preset_id": "P4",
+  "speaker_introduction": {
+    "enabled": true,
+    "asset_id": "{{asset}}",
+    "source_t": 5,
+    "duration": 4,
+    "people": [
+      { "name": "Speaker A", "title": "Organization / Director", "x": 0.1, "y": 0.1, "width": 0.35, "height": 0.8 },
+      { "name": "Speaker B", "title": "University / Professor", "x": 0.55, "y": 0.1, "width": 0.35, "height": 0.8 }
+    ]
+  }
+}
+
+### Invalid source (422 E-SPEAKER-INTRO); the stored settings remain unchanged
+PUT {{baseUrl}}/api/projects/{{project}}/generation-settings
+X-VideoCreator: 1
+Content-Type: application/json
+
+{"preset_id":"P4","speaker_introduction":{"enabled":true,"asset_id":"missing","people":[]}}
