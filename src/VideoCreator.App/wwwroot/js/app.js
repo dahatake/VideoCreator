@@ -837,13 +837,34 @@ let routeSeq = 0;
 let localeDraft = null;
 let flushLocaleWrites = async () => {};
 function routeGuard() { const seq = routeSeq; return () => seq !== routeSeq; }
+let shownHash = null;
+// set right before router() to the element the user just operated when it has no id (the focused element's id is used otherwise)
+let scrollAnchor = null;
 async function router() {
   const seq = ++routeSeq;
   flushLocaleWrites = async () => {};
   if (cleanup) { cleanup(); cleanup = null; }
-  document.body.classList.remove('fit');
   const hash = location.hash || '#/';
-  for (const [re, fn] of routes) { const m = hash.match(re); if (m) { try { await fn(...m.slice(1)); } catch (e) { if (seq === routeSeq) main.innerHTML = errorBar(e); } if (seq === routeSeq) main.focus(); return; } }
+  // redrawing the page the user is on (after something was saved) must not move it: keep the window and every scrolling column where they were,
+  // then keep the control the user operated at the same place on screen even when text above it appeared or went away
+  const kept = hash === shownHash ? { win: window.scrollY, main: main.scrollTop, cols: $$('.col-body').map(c => c.scrollTop) } : null;
+  const anchorSel = kept ? scrollAnchor ?? (document.activeElement?.id ? `#${CSS.escape(document.activeElement.id)}` : null) : null;
+  const anchorEl = anchorSel ? document.querySelector(anchorSel) : null;
+  const anchorTop = anchorEl?.getClientRects().length ? anchorEl.getBoundingClientRect().top : null;
+  scrollAnchor = null;
+  shownHash = hash;
+  document.body.classList.remove('fit');
+  const restore = () => {
+    if (!kept || seq !== routeSeq) return;
+    $$('.col-body').forEach((c, i) => { if (i < kept.cols.length) c.scrollTop = kept.cols[i]; }); main.scrollTop = kept.main; window.scrollTo(0, kept.win);
+    const el = anchorTop === null ? null : document.querySelector(anchorSel);
+    if (!el?.getClientRects().length) return;
+    const delta = el.getBoundingClientRect().top - anchorTop;
+    if (Math.abs(delta) < 1) return;
+    const box = [el.closest('.col-body'), main].find(b => b && b.scrollHeight > b.clientHeight && getComputedStyle(b).overflowY !== 'visible');
+    if (box) box.scrollTop += delta; else window.scrollBy(0, delta);
+  };
+  for (const [re, fn] of routes) { const m = hash.match(re); if (m) { try { await fn(...m.slice(1)); } catch (e) { if (seq === routeSeq) main.innerHTML = errorBar(e); } if (seq === routeSeq) { main.focus({ preventScroll: !!kept }); restore(); requestAnimationFrame(restore); } return; } }
   main.innerHTML = info(trUi('m118'));
 }
 window.addEventListener('hashchange', router);
@@ -1741,12 +1762,10 @@ async function project(id, showSettings = false) {
   { const flash = sessionStorage.getItem('vc.bgmFlash'); if (flash) { sessionStorage.removeItem('vc.bgmFlash'); $('#bgmMsg').innerHTML = info(flash, 'success'); } }
   { const flash = sessionStorage.getItem('vc.sharedBgmFlash'); if (flash) { sessionStorage.removeItem('vc.sharedBgmFlash'); $('#sharedBgmMsg').innerHTML = info(flash, 'success'); $('#sharedBgmForm').closest('details').open = true; } }
   const patchAsset = async (aid, body) => {
-    // router() re-renders the whole page; keep the column and window scroll positions so choosing a role doesn't jump
-    const col = $$('.col-body').find(c => c.querySelector(`[data-asset="${aid}"]`));
-    const colIndex = $$('.col-body').indexOf(col), colTop = col?.scrollTop ?? 0, winTop = window.scrollY;
-    try { await api(`/api/assets/${aid}`, { method: 'PATCH', body }); await router(); } catch (e) { $('#assetMsg').innerHTML = errorBar(e); return; }
-    const restore = () => { const c = $$('.col-body')[colIndex]; if (c) c.scrollTop = colTop; window.scrollTo(0, winTop); };
-    restore(); requestAnimationFrame(restore);
+    // router() keeps the page where it was; anchor it on the control used so text appearing above it (role notes) doesn't move it either
+    const used = document.activeElement, key = `[data-asset="${CSS.escape(aid)}"]`;
+    const anchor = body.role ? `.role-pick${key}` : used?.matches?.(`input${key}`) ? `input.${[...used.classList].at(-1)}${key}` : `#asset-name-${CSS.escape(aid)}`;
+    try { await api(`/api/assets/${aid}`, { method: 'PATCH', body }); scrollAnchor = anchor; await router(); } catch (e) { $('#assetMsg').innerHTML = errorBar(e); return; }
     if (!body.role) return;
     // the server gives a role only one asset may hold to the picked asset and moves the other holder to the role it gave up: say so next to the pick
     const roleNow = id => $$('.role-pick').find(g => g.dataset.asset === id)?.querySelector('[aria-checked="true"]')?.dataset.role;
@@ -2085,7 +2104,8 @@ async function loadPatterns(projectId, presets) {
         make_engage_image: o.make_engage_image ?? false, engage_image_deployment: o.engage_image_deployment ?? '' } });
       derivedFrom = { project: projectId, job: x.job.id };
       await router();
-      $('#gen')?.scrollIntoView({ block: 'center' });
+      // router() puts the page back where it was (also on the next frame); move to the generate button after that
+      requestAnimationFrame(() => $('#gen')?.scrollIntoView({ block: 'center' }));
       $('#genMsg').innerHTML = info(trUi('m398'), 'success');
     } catch (e) { $('#patternMsg').innerHTML = errorBar(e); }
   }));

@@ -1,0 +1,24 @@
+@baseUrl = http://127.0.0.1:8765
+@assetId = replace-with-screen-asset-id
+@deckPath = C:\path\to\slides.pptx
+
+### Attach a presentation (PowerPoint or exported slide-image ZIP) to a screen recording.
+### Files above 64 MiB are supported; the multipart file limit remains 1 GiB.
+### Conversion and matching finish before the response; a failed replacement keeps the existing deck.
+POST {{baseUrl}}/api/assets/{{assetId}}/deck
+X-VideoCreator: 1
+Content-Type: multipart/form-data; boundary=VideoCreatorDeck
+
+--VideoCreatorDeck
+Content-Disposition: form-data; name="file"; filename="slides.pptx"
+Content-Type: application/vnd.openxmlformats-officedocument.presentationml.presentation
+
+< {{deckPath}}
+--VideoCreatorDeck--
+
+### View an imported slide.
+GET {{baseUrl}}/api/assets/{{assetId}}/slides/1
+
+### Detach the presentation.
+DELETE {{baseUrl}}/api/assets/{{assetId}}/deck
+X-VideoCreator: 1

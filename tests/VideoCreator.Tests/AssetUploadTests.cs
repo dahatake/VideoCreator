@@ -154,6 +154,60 @@ public sealed class AssetUploadTests : IAsyncLifetime
         Assert.Equal(2, Directory.GetFiles(folder).Length);
     }
 
+    [Theory]
+    [InlineData(64 * 1024 * 1024 - 4096)]
+    [InlineData(64 * 1024 * 1024 + 1)]
+    [InlineData(128 * 1024 * 1024 + 1)]
+    public async Task Deck_upload_preserves_slides_across_the_default_http_and_multipart_limits(int paddingBytes)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var rt = _app.Services.GetRequiredService<Runtime>();
+        var video = Path.Combine(_root, "screen.mp4");
+        var image = Path.Combine(_root, "Slide1.PNG");
+        await rt.Ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=11",
+            "-c:v", "libx264", "-preset", "ultrafast", video], ct);
+        await rt.Ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=1280x720",
+            "-frames:v", "1", image], ct);
+        using var registered = await _http.PostAsJsonAsync($"/api/projects/{_id}/assets", new { path = video }, ct);
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        var asset = (await registered.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
+        var zip = Path.Combine(_root, "slides.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("Slide1.PNG");
+            await using (var output = entry.Open())
+            await using (var input = File.OpenRead(image)) await input.CopyToAsync(output, ct);
+            // An ignored, uncompressed entry makes a valid large deck without large image fixtures or Office.
+            await using var padding = archive.CreateEntry("padding.bin", System.IO.Compression.CompressionLevel.NoCompression).Open();
+            var buffer = new byte[1 << 16];
+            for (int remaining = paddingBytes; remaining > 0;)
+            {
+                var count = Math.Min(remaining, buffer.Length);
+                await padding.WriteAsync(buffer.AsMemory(0, count), ct);
+                remaining -= count;
+            }
+        }
+        var length = new FileInfo(zip).Length;
+        Assert.InRange(length, paddingBytes, paddingBytes + 4095L);
+        var sha = await MediaProbe.Sha256Async(zip, ct);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(File.OpenRead(zip)), "file", "slides.zip");
+
+        using var response = await _http.PostAsync($"/api/assets/{asset}/deck", form, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+        var deck = rt.Store.Get<SourceAsset>(Kinds.Asset, asset)!.Deck!;
+        Assert.Equal(length, new FileInfo(deck.Path).Length);
+        Assert.Equal(sha, deck.Sha256);
+        Assert.Equal(sha, await MediaProbe.Sha256Async(deck.Path, ct));
+        var slide = Assert.Single(deck.Slides);
+        Assert.Equal((1, 1280, 720), (slide.Number, slide.Width, slide.Height));
+        Assert.True(File.Exists(slide.Path));
+        Assert.Equal(64L << 20, _app.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>>().Value.Limits.MaxRequestBodySize);
+        Assert.Equal(FormOptions.DefaultMultipartBodyLengthLimit,
+            _app.Services.GetRequiredService<IOptions<FormOptions>>().Value.MultipartBodyLengthLimit);
+    }
+
     [Fact]
     public async Task Each_video_keeps_its_own_slides_and_a_failed_replaced_or_removed_deck_leaves_the_right_files()
     {

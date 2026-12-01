@@ -567,6 +567,8 @@ public static class Api
             if (q.IsBusy(a.ProjectId)) return DeckBusy();
             var p = rt.Store.Get<Project>(Kinds.Project, a.ProjectId);
             if (p == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
+            // Decks may exceed Kestrel's 64 MiB default; keep the per-file 1 GiB multipart limit below.
+            request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = null;
             if (!request.HasFormContentType) return Error(422, "E-VALIDATION", "multipart/form-data で送信してください");
             var form = await request.ReadFormAsync(new FormOptions { MultipartBodyLengthLimit = 1L << 30 }, ct);
             var file = form.Files.FirstOrDefault();

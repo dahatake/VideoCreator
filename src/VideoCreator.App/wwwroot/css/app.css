@@ -107,6 +107,8 @@ main { padding: var(--s24); width: 100%; margin: 0 auto; outline: none; }
 .step-col.is-collapsed .step-toggle-icon { order: -1; }
 .step-content[hidden] { display: none; }
 .col-body { align-content: start; }
+/* "saving…/saved" appears above the settings column on the first change; keep its line reserved so the column doesn't shift */
+#settingsSaveMsg { min-height: 1lh; }
 .col-foot { margin-top: var(--s12); padding-top: var(--s8); border-top: 1px solid var(--colorNeutralStroke2, #e0e0e0); display: grid; gap: var(--s8); }
 .col-foot fluent-message-bar { margin: var(--s8) 0 0; }
 .col-foot .send-to { margin: 0; overflow-wrap: anywhere; }
