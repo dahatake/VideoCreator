@@ -6,6 +6,86 @@ public static class SpeakerIntroductionPlanner
 {
     public const int MaxPeople = 32, MaxName = 40, MaxTitle = 100;
 
+    static bool ValidRegion(SpeakerPortrait person, MediaInfo media) =>
+        double.IsFinite(person.X) && double.IsFinite(person.Y) && double.IsFinite(person.Width) && double.IsFinite(person.Height) &&
+        person.X >= 0 && person.Y >= 0 && person.Width > 0 && person.Height > 0 &&
+        person.X + person.Width <= 1.000001 && person.Y + person.Height <= 1.000001 &&
+        person.Width * media.Width >= 2 && person.Height * media.Height >= 2;
+
+    public static string? ValidateSceneSearch(SourceAsset source, double duration, IReadOnlyList<SpeakerPortrait>? people)
+    {
+        var media = source.Registered().Media;
+        if (media.Width < 2 || media.Height < 2 || !double.IsFinite(media.Duration) || media.Duration <= 0)
+            return "登壇者紹介に使う動画を選んでください。";
+        if (!double.IsFinite(duration) || duration is < 2 or > 10 || duration > media.Duration)
+            return "登壇者紹介は1人2〜10秒で、開始時刻から動画の末尾までに収まるように指定してください。";
+        if (people is not { Count: > 0 and <= MaxPeople })
+            return $"登壇者は1〜{MaxPeople}人で指定してください。";
+        if (people.Any(p => p is null || !ValidRegion(p, media)))
+            return "人物の切り抜き範囲を動画の内側に指定してください。";
+        return null;
+    }
+
+    /// <summary>Finds a sampled start where each region contains a different detected face at three points in the introduction.</summary>
+    public static async Task<double?> FindSceneAsync(SourceAsset source, double duration, IReadOnlyList<SpeakerPortrait> people,
+        Func<double, CancellationToken, Task<List<FaceBox>>> detect, CancellationToken ct)
+    {
+        if (ValidateSceneSearch(source, duration, people) is { } error) throw new ArgumentException(error, nameof(people));
+        var media = source.Registered().Media;
+        double last = Math.Floor((media.Duration - duration) * 1000) / 1000;
+        var times = new SortedSet<double>();
+        for (double t = 0; t <= Math.Min(60, last); t += 5) times.Add(t);
+        if (last > 60)
+        {
+            double step = Math.Max(5, (last - 60) / 20);
+            for (double t = 60 + step; t < last; t += step) times.Add(Math.Min(last, Math.Round(t, 3)));
+        }
+        times.Add(last);
+
+        // Input seeking discards earlier frames, so leave at least one frame before the source ends.
+        double frameSeconds = double.IsFinite(media.Fps) && media.Fps > 0 ? 1 / media.Fps : 0;
+        double endOffset = Math.Max(duration / 2, duration - Math.Max(0.1, frameSeconds + 0.001));
+        var offsets = new[] { 0d, duration / 2, endOffset };
+        var samples = new Dictionary<double, List<FaceBox>>();
+        foreach (var t in times)
+        {
+            bool matches = true;
+            foreach (var offset in offsets)
+            {
+                ct.ThrowIfCancellationRequested();
+                double at = Math.Round(t + offset, 3);
+                if (!samples.TryGetValue(at, out var boxes))
+                {
+                    boxes = await detect(at, ct);
+                    samples.Add(at, boxes);
+                }
+                if (!ContainsFaces(people, boxes)) { matches = false; break; }
+            }
+            if (matches) return t;
+        }
+        return null;
+    }
+
+    static bool ContainsFaces(IReadOnlyList<SpeakerPortrait> people, IReadOnlyList<FaceBox> boxes)
+    {
+        if (boxes.Count < people.Count) return false;
+        var owners = Enumerable.Repeat(-1, boxes.Count).ToArray();
+        bool Assign(int person, bool[] visited)
+        {
+            var region = people[person];
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                var face = boxes[i];
+                if (visited[i] || face.Cx < region.X || face.Cx > region.X + region.Width ||
+                    face.Cy < region.Y || face.Cy > region.Y + region.Height) continue;
+                visited[i] = true;
+                if (owners[i] < 0 || Assign(owners[i], visited)) { owners[i] = person; return true; }
+            }
+            return false;
+        }
+        return Enumerable.Range(0, people.Count).All(i => Assign(i, new bool[boxes.Count]));
+    }
+
     public static string? Validate(SpeakerIntroduction? intro, IReadOnlyList<SourceAsset> assets)
     {
         if (intro is null) return null;
@@ -28,10 +108,7 @@ public static class SpeakerIntroductionPlanner
                 string.IsNullOrWhiteSpace(person.Title) || person.Title.Length > MaxTitle ||
                 person.Name.Any(char.IsControl) || person.Title.Any(char.IsControl))
                 return $"氏名は1〜{MaxName}文字、肩書は1〜{MaxTitle}文字の1行で入力してください。";
-            if (!double.IsFinite(person.X) || !double.IsFinite(person.Y) || !double.IsFinite(person.Width) || !double.IsFinite(person.Height) ||
-                person.X < 0 || person.Y < 0 || person.Width <= 0 || person.Height <= 0 ||
-                person.X + person.Width > 1.000001 || person.Y + person.Height > 1.000001 ||
-                person.Width * source.Media.Width < 2 || person.Height * source.Media.Height < 2)
+            if (!ValidRegion(person, source.Media))
                 return "人物の切り抜き範囲を動画の内側に指定してください。";
             double center = person.X + person.Width / 2;
             if (center <= previous) return "人物の範囲は、画面の左から右の順に指定してください。";

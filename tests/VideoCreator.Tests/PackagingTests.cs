@@ -107,6 +107,33 @@ public class PackagingTests : IAsyncLifetime
         Assert.All(without, i => Assert.Equal(2, i.At));
     }
 
+    [Fact]
+    public async Task Speaker_scene_search_needs_distinct_faces_in_each_region_at_three_points()
+    {
+        var source = new SourceAsset { Id = "a", ProjectId = "p", Path = "source.mp4", Sha256 = "x", Media = Fixtures.Landscape(14) };
+        var regions = new[] { new SpeakerPortrait { Width = .5 }, new SpeakerPortrait { X = .5, Width = .5 } };
+        var left = new FaceBox(.2, .2, .1, .1, 1);
+        var right = new FaceBox(.7, .2, .1, .1, 1);
+        var observed = new List<double>();
+        Task<List<FaceBox>> Detect(double t, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            observed.Add(t);
+            return Task.FromResult(t < 5 || t == 7 ? new List<FaceBox> { right } : [left, right]);
+        }
+        Assert.Equal(10, await SpeakerIntroductionPlanner.FindSceneAsync(source, 4, regions, Detect, Ct));
+        Assert.Equal(new[] { 0d, 5, 7, 10, 12, 13.9 }, observed);
+
+        var overlap = new[] { new SpeakerPortrait(), new SpeakerPortrait() };
+        Assert.Null(await SpeakerIntroductionPlanner.FindSceneAsync(source, 4, overlap, (_, _) => Task.FromResult(new List<FaceBox> { right }), Ct));
+
+        var shortSource = source with { Media = Fixtures.Landscape(6) };
+        Assert.Equal(2, await SpeakerIntroductionPlanner.FindSceneAsync(shortSource, 4, regions,
+            (t, _) => Task.FromResult(t < 2 ? new List<FaceBox> { right } : [left, right]), Ct));
+        Assert.NotNull(SpeakerIntroductionPlanner.ValidateSceneSearch(shortSource, 7, regions));
+        Assert.NotNull(SpeakerIntroductionPlanner.ValidateSceneSearch(shortSource, 4, [regions[0] with { X = double.NaN }]));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

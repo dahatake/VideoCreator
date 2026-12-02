@@ -7,7 +7,7 @@ namespace VideoCreator.App;
 public sealed record ProjectsDirSetting(string Root, List<string> PreviousRoots);
 
 /// <summary>One top-level item of the current projects folder that "move" would carry over.</summary>
-public sealed record MoveItem(string Name, bool IsDirectory, long Bytes, int Files, string? ProjectId, string? ProjectName);
+public sealed record MoveItem(string Name, bool IsDirectory, long Bytes, int Files, string? ProjectId, string? ProjectName, bool Conflict);
 
 /// <summary>What changing the projects folder would do; nothing has changed yet. <see cref="Problems"/> non-empty = it will be refused.</summary>
 public sealed record MovePlan(string From, string To, bool Move, List<MoveItem> Items, long TotalBytes, bool SameVolume, long? FreeBytes,
@@ -23,9 +23,10 @@ public sealed record MoveProgress(bool Running, long DoneBytes, long TotalBytes,
 public sealed class ProjectsBusyException(string message) : Exception(message);
 
 /// <summary>
-/// Changes the projects folder. "Move" carries every top-level item of the current folder to the new one, one item at a time:
+/// Changes the projects folder. "Move" carries each non-conflicting top-level item of the current folder to the new one:
 /// rename on the same drive, otherwise copy → verify (files and bytes) → switch; then every stored absolute path under the item is
-/// re-rooted in one transaction, and only then the original is removed. A journal in the data folder records the item in flight,
+/// re-rooted in one transaction, and only then the original is removed. Conflicting or failed items stay in the previous root,
+/// which remains known. A journal in the data folder records the item in flight,
 /// so an interrupted move is completed (or cleaned up) at the next start. "Don't move" only changes where new projects go.
 /// </summary>
 public sealed class ProjectsLocation(Runtime rt, JobQueue q, SceneCardService cards, ILogger<ProjectsLocation> log)
@@ -74,8 +75,9 @@ public sealed class ProjectsLocation(Runtime rt, JobQueue q, SceneCardService ca
             {
                 var (bytes, files) = e is DirectoryInfo d ? Measure(d) : (((FileInfo)e).Length, 1);
                 byFolder.TryGetValue(StorePaths.Normalize(e.FullName), out var proj);
-                items.Add(new(e.Name, e is DirectoryInfo, bytes, files, proj?.Id, proj?.Name));
-                total += bytes;
+                var conflict = to.Length > 0 && Path.Exists(Path.Combine(to, e.Name));
+                items.Add(new(e.Name, e is DirectoryInfo, bytes, files, proj?.Id, proj?.Name, conflict));
+                if (!conflict) total += bytes;
             }
         }
         bool same = to.Length > 0 && string.Equals(Path.GetPathRoot(to), Path.GetPathRoot(from), StringComparison.OrdinalIgnoreCase);
@@ -84,10 +86,8 @@ public sealed class ProjectsLocation(Runtime rt, JobQueue q, SceneCardService ca
         {
             try { free = new DriveInfo(r).AvailableFreeSpace; } catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { problems.Add($"ドライブ {r} を使えません"); }
         }
-        if (move && to.Length > 0 && problems.Count == 0)
+        if (move && total > 0 && to.Length > 0 && problems.Count == 0)
         {
-            var clash = items.Where(i => Path.Exists(Path.Combine(to, i.Name))).Select(i => i.Name).ToList();
-            if (clash.Count > 0) problems.Add($"移動先に同じ名前があるため、上書きしないよう中止します: {string.Join("、", clash.Take(5))}{(clash.Count > 5 ? $" ほか {clash.Count - 5} 件" : "")}");
             if (!same && free is long f && total > f - 256L * 1024 * 1024) problems.Add($"移動先の空き容量が足りません（必要 {Size(total)}・空き {Size(f)}）");
         }
         var elsewhere = rt.Store.List<Project>(Kinds.Project).Count(p => StorePaths.Reroot(StorePaths.Normalize(p.Directory), from, from) == null);
@@ -112,6 +112,13 @@ public sealed class ProjectsLocation(Runtime rt, JobQueue q, SceneCardService ca
                 ct.ThrowIfCancellationRequested();
                 _progress = _progress with { Current = item.ProjectName ?? item.Name };
                 var src = Path.Combine(plan.From, item.Name); var dst = Path.Combine(plan.To, item.Name);
+                if (item.Conflict)
+                {
+                    failed.Add(new(item.ProjectName ?? item.Name, "移動先に同じ名前の項目があるため、元の場所に残しました"));
+                    left.Add(src);
+                    _progress = _progress with { DoneItems = moved.Count + failed.Count };
+                    continue;
+                }
                 try
                 {
                     var (n, leftover) = MoveItemSafely(src, dst, item, b => _progress = _progress with { DoneBytes = done + b });
@@ -126,7 +133,7 @@ public sealed class ProjectsLocation(Runtime rt, JobQueue q, SceneCardService ca
                     break;
                 }
                 done += item.Bytes;
-                _progress = _progress with { DoneBytes = done, DoneItems = moved.Count };
+                _progress = _progress with { DoneBytes = done, DoneItems = moved.Count + failed.Count };
             }
             // new projects go to the new folder even after a partial move; the old one stays known so its project folders are still the app's
             var prev = KnownRoots.Skip(1).Prepend(plan.From).Where(r => !StorePaths.Normalize(r).Equals(plan.To, StringComparison.OrdinalIgnoreCase))

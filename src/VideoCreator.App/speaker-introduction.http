@@ -5,6 +5,19 @@
 ### Preview the registered source frame, including participant areas in meeting recordings
 GET {{baseUrl}}/api/assets/{{asset}}/frame?t=5&original=true
 
+### Suggest a scene where distinct faces are visible in both regions (does not change settings)
+POST {{baseUrl}}/api/assets/{{asset}}/speaker-scene
+X-VideoCreator: 1
+Content-Type: application/json
+
+{
+  "duration": 4,
+  "regions": [
+    { "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0 },
+    { "x": 0.5, "y": 0.0, "width": 0.5, "height": 1.0 }
+  ]
+}
+
 ### Save introductions alongside project generation settings (PUT replaces the settings)
 PUT {{baseUrl}}/api/projects/{{project}}/generation-settings
 X-VideoCreator: 1

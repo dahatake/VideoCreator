@@ -15,6 +15,7 @@ public sealed class ProjectSnapshots : BackgroundService
     readonly SemaphoreSlim _wake = new(0);
     readonly SemaphoreSlim _gate = new(1);
     readonly Dictionary<string, string> _written = [];
+    readonly HashSet<string> _awaitingImportChoice = new(StringComparer.Ordinal);
 
     /// <summary>How long the store must be quiet before snapshots are written.</summary>
     internal TimeSpan Debounce { get; set; } = TimeSpan.FromSeconds(2);
@@ -48,7 +49,43 @@ public sealed class ProjectSnapshots : BackgroundService
         {
             var result = ProjectSnapshot.Restore(_rt.Store, _loc.KnownRoots, _rt.Options.ResolvedDataDir);
             if (result.Restored.Count > 0) _log.LogInformation("Restored {Count} project(s) from the projects folder", result.Restored.Count);
+            foreach (var project in result.Restored)
+            {
+                var path = ProjectSnapshot.StatePath(project.Folder);
+                if (File.Exists(path)) _written[project.Id] = File.ReadAllText(path);
+            }
             foreach (var f in result.Failed) _log.LogWarning("Could not restore {Folder}: {Reason}", f.Folder, f.Reason);
+            return result;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public ProjectFolderScan Scan()
+    {
+        _gate.Wait();
+        try { return ProjectSnapshot.Scan(_rt.Store, _loc.KnownRoots); }
+        finally { _gate.Release(); }
+    }
+
+    public ProjectImportResult Import(string folder, string mode)
+    {
+        _gate.Wait();
+        try
+        {
+            var result = ProjectSnapshot.Import(_rt.Store, folder, _loc.KnownRoots, _rt.Options.ResolvedDataDir, mode);
+            var project = _rt.Store.Get<Project>(Kinds.Project, result.Id);
+            if (project != null && StorePaths.Normalize(project.Directory).Equals(StorePaths.Normalize(folder), StringComparison.OrdinalIgnoreCase))
+            {
+                var path = ProjectSnapshot.StatePath(folder);
+                if (File.ReadAllText(path) == result.SnapshotText)
+                {
+                    _written[result.Id] = result.SnapshotText;
+                    _awaitingImportChoice.Remove(result.Id);
+                    Signal();
+                }
+                else if (_awaitingImportChoice.Add(result.Id))
+                    _log.LogWarning("Project snapshot {Project} changed again during import; waiting for another import choice", result.Id);
+            }
             return result;
         }
         finally { _gate.Release(); }
@@ -71,9 +108,29 @@ public sealed class ProjectSnapshots : BackgroundService
                     var dir = snap == null ? null : Json.Deserialize<Project>(project.Json).Directory;
                     if (snap == null || !Directory.Exists(dir)) continue;
                     var text = ProjectSnapshot.ToText(snap);
+                    var statePath = ProjectSnapshot.StatePath(dir);
+                    if (_awaitingImportChoice.Contains(project.Id)) continue;
+                    var hasBaseline = _written.TryGetValue(project.Id, out var baseline);
+                    if (hasBaseline && !File.Exists(statePath))
+                    {
+                        if (_awaitingImportChoice.Add(project.Id))
+                            _log.LogWarning("Project snapshot {Project} was removed outside this device; waiting for an import choice", project.Id);
+                        continue;
+                    }
+                    if (File.Exists(statePath))
+                    {
+                        var saved = File.ReadAllText(statePath);
+                        var previous = hasBaseline ? baseline! : text;
+                        if (saved != previous)
+                        {
+                            if (_awaitingImportChoice.Add(project.Id))
+                                _log.LogWarning("Project snapshot {Project} changed outside this device; waiting for an import choice", project.Id);
+                            continue;
+                        }
+                    }
                     var shas = rows.Where(r => r.Kind == Kinds.Asset && r.Parent == project.Id).Select(r => Json.Deserialize<SourceAsset>(r.Json).Sha256);
                     ProjectSnapshot.MirrorCache(dir, _rt.Options.ResolvedDataDir, shas);
-                    if (_written.TryGetValue(project.Id, out var last) && last == text && File.Exists(ProjectSnapshot.StatePath(dir))) continue;
+                    if (_written.TryGetValue(project.Id, out var last) && last == text && File.Exists(statePath)) continue;
                     ProjectSnapshot.Write(dir, text);
                     _written[project.Id] = text;
                     written++;

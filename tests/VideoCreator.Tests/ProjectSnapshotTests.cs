@@ -121,6 +121,76 @@ public sealed class ProjectSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void A_project_missing_from_this_device_can_be_added_from_the_snapshot_list()
+    {
+        var copy = SaveAndCopy(out _);
+        var listed = Assert.Single(ProjectSnapshot.Scan(_b, [RootB]).Projects);
+        Assert.False(listed.AlreadyPresent);
+
+        var result = ProjectSnapshot.Import(_b, copy, [RootB], Path.Combine(_root, "deviceB", "data"), "add");
+
+        Assert.Equal("p_abc123def0", result.Id);
+        Assert.Equal("動画", result.Name);
+        Assert.Equal(copy, _b.Get<Project>(Kinds.Project, result.Id)!.Directory);
+        Assert.Equal(Path.Combine(copy, "assets", "clip.mp4"), _b.Get<SourceAsset>(Kinds.Asset, "a_up")!.Path);
+    }
+
+    [Fact]
+    public void Scan_lists_a_project_and_merge_keeps_matching_local_records()
+    {
+        var copy = SaveAndCopy(out _);
+        var localDir = Path.Combine(RootB, "local-copy");
+        Directory.CreateDirectory(localDir);
+        var localProject = new Project { Id = "p_abc123def0", Name = "この端末の名前", Directory = localDir };
+        _b.Put(Kinds.Project, localProject.Id, null, localProject);
+        var localAsset = new SourceAsset
+        {
+            Id = "a_up", ProjectId = localProject.Id, Path = "local-version.mp4", Sha256 = Sha,
+            Media = new MediaInfo { Duration = 1, Width = 640, Height = 360 },
+        };
+        _b.Put(Kinds.Asset, localAsset.Id, localProject.Id, localAsset);
+
+        var scan = ProjectSnapshot.Scan(_b, [RootB]);
+
+        var listed = Assert.Single(scan.Projects);
+        Assert.True(listed.AlreadyPresent);
+        Assert.Equal("この端末の名前", listed.LocalName);
+        Assert.Equal(copy, listed.Folder);
+
+        var result = ProjectSnapshot.Import(_b, copy, [RootB], Path.Combine(_root, "deviceB", "data"), "merge");
+
+        Assert.Equal("merge", result.Mode);
+        Assert.Equal("この端末の名前", _b.Get<Project>(Kinds.Project, localProject.Id)!.Name);
+        Assert.Equal("local-version.mp4", _b.Get<SourceAsset>(Kinds.Asset, "a_up")!.Path);
+        Assert.Equal(_outside, _b.Get<SourceAsset>(Kinds.Asset, "a_out")!.Path);
+        Assert.Equal(localDir, _b.Get<Project>(Kinds.Project, localProject.Id)!.Directory);
+    }
+
+    [Fact]
+    public void Overwrite_replaces_only_the_selected_projects_records()
+    {
+        var copy = SaveAndCopy(out _);
+        var localDir = Path.Combine(RootB, "local-copy");
+        Directory.CreateDirectory(localDir);
+        _b.Put(Kinds.Project, "p_abc123def0", null, new Project { Id = "p_abc123def0", Name = "local", Directory = localDir });
+        _b.Put(Kinds.Asset, "a_local", "p_abc123def0", new SourceAsset
+        {
+            Id = "a_local", ProjectId = "p_abc123def0", Path = "local.mp4", Sha256 = new('c', 64),
+            Media = new MediaInfo { Duration = 1, Width = 640, Height = 360 },
+        });
+        _b.Put(Kinds.Project, "p_other0000", null, new Project { Id = "p_other0000", Name = "unrelated", Directory = localDir });
+
+        ProjectSnapshot.Import(_b, copy, [RootB], Path.Combine(_root, "deviceB", "data"), "overwrite");
+
+        var replaced = _b.Get<Project>(Kinds.Project, "p_abc123def0")!;
+        Assert.Equal("動画", replaced.Name);
+        Assert.Equal(copy, replaced.Directory);
+        Assert.Null(_b.Get<SourceAsset>(Kinds.Asset, "a_local"));
+        Assert.NotNull(_b.Get<SourceAsset>(Kinds.Asset, "a_out"));
+        Assert.Equal("unrelated", _b.Get<Project>(Kinds.Project, "p_other0000")!.Name);
+    }
+
+    [Fact]
     public void Restoring_twice_changes_nothing_and_never_overwrites_this_devices_project()
     {
         SaveAndCopy(out _);
@@ -171,6 +241,27 @@ public sealed class ProjectSnapshotTests : IDisposable
         var clash = ProjectSnapshot.Restore(_b, [RootB], dataB);
         Assert.Empty(clash.Restored);
         Assert.Single(clash.Failed);
+    }
+
+    [Fact]
+    public void A_snapshot_cannot_attach_records_to_another_project()
+    {
+        var copy = SaveAndCopy(out _);
+        var statePath = ProjectSnapshot.StatePath(copy);
+        var snapshot = Json.Deserialize<ProjectSnapshotFile>(File.ReadAllText(statePath))!;
+        var tampered = snapshot with
+        {
+            Docs = snapshot.Docs.Select(d => d.Kind == Kinds.Asset ? d with { Parent = "p_other0000" } : d).ToList(),
+        };
+        File.WriteAllText(statePath, ProjectSnapshot.ToText(tampered));
+
+        var scan = ProjectSnapshot.Scan(_b, [RootB]);
+
+        Assert.Empty(scan.Projects);
+        Assert.Single(scan.Failed);
+        var error = Assert.Throws<InvalidOperationException>(() => ProjectSnapshot.Import(_b, copy, [RootB], Path.Combine(_root, "deviceB", "data"), "add"));
+        Assert.Contains("別のプロジェクト", error.Message);
+        Assert.Null(_b.Get<Project>(Kinds.Project, "p_abc123def0"));
     }
 
     [Fact]
@@ -238,6 +329,73 @@ public sealed class ProjectSnapshotServiceTests : IAsyncLifetime
         Assert.Equal(1, body.GetProperty("scanned").GetInt32());
         Assert.Equal(1, body.GetProperty("already_present").GetInt32());
         Assert.Equal(0, body.GetProperty("restored").GetArrayLength());
+
+        using var scanResponse = await _http.PostAsync("/api/projects/scan", null, Ct);
+        scanResponse.EnsureSuccessStatusCode();
+        var scan = await scanResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        var listed = Assert.Single(scan.GetProperty("projects").EnumerateArray());
+        Assert.True(listed.GetProperty("already_present").GetBoolean());
+        Assert.Equal("自動保存", listed.GetProperty("local_name").GetString());
+    }
+
+    [Fact]
+    public async Task Automatic_saves_wait_for_an_explicit_choice_when_the_shared_snapshot_changes()
+    {
+        using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "元の名前" }, Ct);
+        created.EnsureSuccessStatusCode();
+        var project = await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        var directory = project.GetProperty("directory").GetString()!;
+        var state = ProjectSnapshot.StatePath(directory);
+        for (var i = 0; i < 100 && !File.Exists(state); i++) await Task.Delay(100, Ct);
+        await Task.Delay(500, Ct);
+        Assert.True(File.Exists(state));
+
+        var remoteSnapshot = File.ReadAllText(state).Replace("元の名前", "別端末の名前", StringComparison.Ordinal);
+        Assert.NotEqual(File.ReadAllText(state), remoteSnapshot);
+        File.WriteAllText(state, remoteSnapshot);
+        var snapshots = _app.Services.GetRequiredService<ProjectSnapshots>();
+
+        snapshots.Flush();
+
+        Assert.Equal(remoteSnapshot, File.ReadAllText(state));
+        Assert.Equal("元の名前", _app.Services.GetRequiredService<Runtime>().Store.Get<Project>(Kinds.Project, project.GetProperty("id").GetString()!)!.Name);
+
+        using var imported = await _http.PostAsJsonAsync("/api/projects/import", new { folder = directory, mode = "overwrite" }, Ct);
+        imported.EnsureSuccessStatusCode();
+
+        Assert.Equal("別端末の名前", _app.Services.GetRequiredService<Runtime>().Store.Get<Project>(Kinds.Project, project.GetProperty("id").GetString()!)!.Name);
+        snapshots.Flush();
+        Assert.Contains("別端末の名前", File.ReadAllText(state));
+    }
+
+    [Fact]
+    public async Task A_second_device_restores_a_project_from_the_shared_projects_folder_on_startup()
+    {
+        using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "共有プロジェクト" }, Ct);
+        created.EnsureSuccessStatusCode();
+        var project = await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        var id = project.GetProperty("id").GetString()!;
+        var directory = project.GetProperty("directory").GetString()!;
+        var state = ProjectSnapshot.StatePath(directory);
+        for (var i = 0; i < 100 && !File.Exists(state); i++) await Task.Delay(100, Ct);
+        Assert.True(File.Exists(state), "the first device saves the project state in the shared folder");
+
+        await using var secondDevice = new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("VideoCreator:DataDir", Path.Combine(_root, "second-device-data"));
+            b.UseSetting("VideoCreator:ProjectsDir", Path.Combine(_root, "projects"));
+            b.UseSetting("VideoCreator:OpenBrowser", "false");
+            b.UseSetting("VideoCreator:Port", "0");
+            b.UseSetting("VideoCreator:Asr:Provider", "none");
+            b.UseSetting("VideoCreator:Llm:Provider", "none");
+        });
+        secondDevice.UseKestrel();
+        using var secondClient = secondDevice.CreateClient();
+
+        var restored = secondDevice.Services.GetRequiredService<Runtime>().Store.Get<Project>(Kinds.Project, id);
+        Assert.NotNull(restored);
+        Assert.Equal("共有プロジェクト", restored.Name);
+        Assert.Equal(directory, restored.Directory);
     }
 
     [Fact]

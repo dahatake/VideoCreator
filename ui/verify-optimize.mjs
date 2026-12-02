@@ -55,7 +55,8 @@ try {
   for (const label of ['場面と場面転換', '見出し・章', '番組名・固有名詞', '効果音', 'デモの構成']) check(text.includes(label), `Section "${label}" is listed`);
   check(await page.locator('[data-optimize]').count() === 7, 'Every section, the telops and "all" have a Copilot button');
   check(await page.locator('select.clip-tr').count() === 1, 'Only joins between scenes have a scene-change control');
-  check(await page.locator('input.chapter-title').count() === 2 && await page.locator('input.sfx-gain').count() === 2 && await page.locator('input.demo-step').count() === 1, 'Chapters, sound effects and demo steps are editable');
+  check(await page.locator('input.chapter-title').count() === 2 && !text.includes('シーンの説明') && !text.includes('章（前編・後編）')
+    && await page.locator('input.sfx-gain').count() === 2 && await page.locator('input.demo-step').count() === 1, 'Only today’s topics are editable under headings and chapters');
 
   await page.locator('select.clip-tr').selectOption('0.6');
   await page.waitForFunction(() => true);

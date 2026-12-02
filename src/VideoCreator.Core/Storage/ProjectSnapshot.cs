@@ -14,6 +14,10 @@ public sealed record RestoredProject(string Id, string Name, string Folder);
 public sealed record RestoreFailure(string Folder, string Reason);
 public sealed record MissingSource(string Project, string Path);
 public sealed record RestoreResult(int Scanned, List<RestoredProject> Restored, int AlreadyPresent, List<RestoreFailure> Failed, List<MissingSource> MissingSources);
+public sealed record ProjectFolderInfo(string Id, string Name, string Folder, string SavedAt, int Documents, int Assets, bool AlreadyPresent, string? LocalName);
+public sealed record ProjectFolderScan(int Scanned, List<ProjectFolderInfo> Projects, int AlreadyPresent, List<RestoreFailure> Failed);
+public sealed record ProjectImportResult(string Id, string Name, string Mode, int DocumentsChanged, List<MissingSource> MissingSources,
+    [property: System.Text.Json.Serialization.JsonIgnore] string SnapshotText);
 
 /// <summary>
 /// A project's documents (project, assets, rights, finished jobs, candidates, edit plans, renders, QA repair history, its own BGM) as one JSON file
@@ -121,6 +125,87 @@ public static class ProjectSnapshot
         return copied;
     }
 
+    /// <summary>Lists valid project snapshots found directly inside the configured projects roots.</summary>
+    public static ProjectFolderScan Scan(Store store, IEnumerable<string> roots)
+    {
+        var known = store.List<Project>(Kinds.Project).ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var projects = new List<ProjectFolderInfo>();
+        var failed = new List<RestoreFailure>();
+        var scanned = 0;
+        foreach (var root in roots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(StorePaths.Normalize).Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists))
+        {
+            IEnumerable<string> children;
+            try { children = Directory.EnumerateDirectories(root).ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed.Add(new(root, "フォルダーを読めません")); continue; }
+            foreach (var dir in children.Where(d => File.Exists(StatePath(d))).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                scanned++;
+                try
+                {
+                    var file = Json.Deserialize<ProjectSnapshotFile>(File.ReadAllText(StatePath(dir)));
+                    if (file == null || file.Format != Format) { failed.Add(new(dir, "このアプリより新しい形式のため読み込めません")); continue; }
+                    var problem = Validate(file, []);
+                    if (problem != null) { failed.Add(new(dir, problem)); continue; }
+                    var projectDoc = file.Docs.Single(d => d.Kind == Kinds.Project && d.Id == file.ProjectId);
+                    var project = Json.Deserialize<Project>(projectDoc.Json.ToJsonString(Json.Options));
+                    if (string.IsNullOrWhiteSpace(project.Name)) { failed.Add(new(dir, "プロジェクト名が正しくありません")); continue; }
+                    known.TryGetValue(file.ProjectId, out var local);
+                    projects.Add(new(file.ProjectId, project.Name, StorePaths.Normalize(dir), file.SavedAt,
+                        file.Docs.Count, file.Docs.Count(d => d.Kind == Kinds.Asset), local != null, local?.Name));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
+                {
+                    failed.Add(new(dir, "読み込めませんでした"));
+                }
+            }
+        }
+        return new(scanned, projects, projects.Count(p => p.AlreadyPresent), failed);
+    }
+
+    /// <summary>
+    /// Imports one selected snapshot. Merge adds records missing on this device and keeps this device's value for matching record IDs;
+    /// overwrite atomically replaces this project's recoverable records but leaves its files and unrelated projects untouched.
+    /// </summary>
+    public static ProjectImportResult Import(Store store, string folder, IEnumerable<string> roots, string dataDir, string mode)
+    {
+        mode = mode.Trim().ToLowerInvariant();
+        if (mode is not ("add" or "merge" or "overwrite")) throw new ArgumentException("読み込み方法を選んでください");
+        if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("作業フォルダーを選び直してください");
+        folder = StorePaths.Normalize(folder);
+        var parent = Path.GetDirectoryName(folder);
+        if (parent == null || !roots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(StorePaths.Normalize)
+                .Any(r => r.Equals(parent, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("選んだプロジェクトは現在の保存先フォルダーにありません");
+        var statePath = StatePath(folder);
+        if (!File.Exists(statePath)) throw new ArgumentException("プロジェクトの保存情報が見つかりません。保存先を確認してください");
+        var snapshotText = File.ReadAllText(statePath);
+        var file = Json.Deserialize<ProjectSnapshotFile>(snapshotText);
+        if (file == null || file.Format != Format) throw new InvalidOperationException("このアプリより新しい形式のため読み込めません");
+
+        var imported = file.Docs.Select(d => ToRow(d, folder)).ToList();
+        imported = FixWorkflow(imported, file.ProjectId);
+        var changed = store.Atomic(() =>
+        {
+            var rows = store.Rows();
+            var current = ProjectRows(rows, file.ProjectId);
+            var projectIsPresent = current.Any(r => r.Kind == Kinds.Project && r.Id == file.ProjectId);
+            if (mode == "add" && projectIsPresent) throw new ArgumentException("このプロジェクトはすでにあります。マージまたは上書きを選んでください");
+            var owned = current.Select(r => (r.Kind, r.Id)).ToHashSet();
+            var problem = Validate(file, rows.Select(r => (r.Kind, r.Id)).ToHashSet(), owned);
+            if (problem != null) throw new InvalidOperationException(problem);
+            return mode == "overwrite" && projectIsPresent
+                ? store.ReplaceDocuments(owned, imported)
+                : store.Import(imported);
+        });
+
+        RestoreCache(folder, dataDir);
+        var name = store.Get<Project>(Kinds.Project, file.ProjectId)!.Name;
+        var missing = store.List<SourceAsset>(Kinds.Asset, file.ProjectId)
+            .Where(a => !File.Exists(a.OriginalPath))
+            .Select(a => new MissingSource(name, a.OriginalPath)).ToList();
+        return new(file.ProjectId, name, mode, changed, missing, snapshotText);
+    }
+
     /// <summary>
     /// Brings back every project found in the given folders whose id the store does not know yet. A project the store already has is left as it is
     /// (this device's data wins); an unreadable or inconsistent snapshot is reported and skipped.
@@ -142,7 +227,7 @@ public static class ProjectSnapshot
                 try
                 {
                     var file = Json.Deserialize<ProjectSnapshotFile>(File.ReadAllText(StatePath(dir)));
-                    if (file.Format != Format) { failed.Add(new(dir, "このアプリより新しい形式のため読み込めません")); continue; }
+                    if (file == null || file.Format != Format) { failed.Add(new(dir, "このアプリより新しい形式のため読み込めません")); continue; }
                     if (known.Contains((Kinds.Project, file.ProjectId))) { present++; continue; }
                     var problem = Validate(file, known);
                     if (problem != null) { failed.Add(new(dir, problem)); continue; }
@@ -157,7 +242,7 @@ public static class ProjectSnapshot
                     foreach (var r in imported.Where(r => r.Kind == Kinds.Asset))
                         if (Json.Deserialize<SourceAsset>(r.Json) is { } a && !File.Exists(a.OriginalPath)) missing.Add(new(name, a.OriginalPath));
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
                 {
                     failed.Add(new(dir, "読み込めませんでした"));
                 }
@@ -166,16 +251,42 @@ public static class ProjectSnapshot
         return new(scanned, restored, present, failed, missing);
     }
 
-    static string? Validate(ProjectSnapshotFile f, HashSet<(string, string)> known)
+    static string? Validate(ProjectSnapshotFile f, HashSet<(string, string)> known, HashSet<(string, string)>? sameProject = null)
     {
         if (string.IsNullOrWhiteSpace(f.ProjectId) || f.ProjectId.Any(c => !char.IsLetterOrDigit(c) && c != '_' && c != '-')) return "プロジェクト ID が正しくありません";
+        if (f.Docs == null) return "プロジェクトの情報が見つかりません";
         if (f.Docs.Count(d => d.Kind == Kinds.Project && d.Id == f.ProjectId) != 1) return "プロジェクトの情報が見つかりません";
+        var jobIds = f.Docs.Where(d => d.Kind == Kinds.Job && d.Parent == f.ProjectId).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        var planIds = f.Docs.Where(d => d.Kind == Kinds.EditPlan && d.Parent == f.ProjectId).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        var seen = new HashSet<(string Kind, string Id)>();
         foreach (var d in f.Docs)
         {
             if (!RestorableKinds.Contains(d.Kind) || string.IsNullOrWhiteSpace(d.Id) || d.Json is not JsonObject) return "読み込めない種類のデータが含まれています";
-            if (known.Contains((d.Kind, d.Id))) return "別のプロジェクトのデータと ID が重複しています";
+            if (!seen.Add((d.Kind, d.Id))) return "プロジェクト内に重複したデータがあります";
+            var belongsToProject = d.Kind switch
+            {
+                Kinds.Project => d.Id == f.ProjectId && d.Parent == null,
+                Kinds.Asset or Kinds.Rights or Kinds.Job or Kinds.Bgm or Kinds.EditPlan => d.Parent == f.ProjectId,
+                Kinds.Candidate => d.Parent != null && jobIds.Contains(d.Parent),
+                Kinds.Render or Kinds.QaRepair => d.Parent != null && planIds.Contains(d.Parent),
+                _ => false,
+            };
+            if (!belongsToProject) return "別のプロジェクトの情報が含まれています";
+            if (known.Contains((d.Kind, d.Id)) && !(sameProject?.Contains((d.Kind, d.Id)) ?? false)) return "別のプロジェクトのデータと ID が重複しています";
         }
         return null;
+    }
+
+    static List<DocRow> ProjectRows(IEnumerable<DocRow> rows, string projectId)
+    {
+        var docs = rows.ToList();
+        var jobs = docs.Where(r => r.Kind == Kinds.Job && r.Parent == projectId).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        var plans = docs.Where(r => r.Kind == Kinds.EditPlan && r.Parent == projectId).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        return docs.Where(r =>
+            r.Kind == Kinds.Project && r.Id == projectId ||
+            r.Parent == projectId && r.Kind is Kinds.Asset or Kinds.Rights or Kinds.Job or Kinds.Bgm or Kinds.EditPlan ||
+            r.Kind == Kinds.Candidate && r.Parent != null && jobs.Contains(r.Parent) ||
+            r.Kind is Kinds.Render or Kinds.QaRepair && r.Parent != null && plans.Contains(r.Parent)).ToList();
     }
 
     static DocRow ToRow(SnapshotDoc d, string folder)

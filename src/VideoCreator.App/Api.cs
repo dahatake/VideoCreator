@@ -20,6 +20,13 @@ public static class Api
     public sealed record StartJob(List<string> PresetIds, string? Instruction, JobOptions? Options = null, string? DerivedFromJobId = null);
     public sealed record PatchAsset(AssetRole? Role, int? Speaker, double? SyncOffset, bool? ClearSpeaker, List<Interval>? PipScenes = null, bool? AudioRef = null,
         bool? MeetingRecording = null, bool? KeepParticipants = null);
+    /// <summary>A person's region in fractions of the registered video's displayed frame.</summary>
+    public sealed record SpeakerSceneRegion(double X, double Y, double Width, double Height);
+    /// <summary>Regions and per-person duration to use when suggesting a source scene.</summary>
+    public sealed record FindSpeakerSceneRequest(double Duration, List<SpeakerSceneRegion?>? Regions);
+    /// <summary>A sampled scene start, or null when no suitable scene was detected.</summary>
+    public sealed record FindSpeakerSceneResponse(
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)] double? Time);
     public sealed record Regenerate(string? Instruction, List<string>? ExcludeCandidateIds);
     public sealed record PatchPlan(List<PlanOp> Ops);
     /// <summary>A BGM file that could not be added (the others in the same upload still are).</summary>
@@ -54,6 +61,8 @@ public static class Api
     public sealed record ChangeProjectsDirRequest(string? Path, bool Move);
     /// <summary>Current projects folder; <c>source</c> = default | config | app (chosen in the settings screen).</summary>
     public sealed record ProjectsDirResponse(string Path, string Source, string ConfiguredPath, int Projects, MoveProgress Progress);
+    /// <summary>One selected project snapshot and the user's explicit merge / overwrite choice.</summary>
+    public sealed record ImportProjectSnapshot(string? Folder, string? Mode);
     /// <summary>Approved candidates of one job to export, in any order (exported in rank / part order).</summary>
     /// <summary><c>PatternNames</c>: preset id → the pattern name the UI shows in its current language; it names the export folder (else the preset's name).</summary>
     public sealed record BatchExportRequest(List<string>? CandidateIds, Dictionary<string, string>? PatternNames = null);
@@ -218,6 +227,25 @@ public static class Api
 
         api.MapPost("/projects/restore", (ProjectSnapshots snapshots) => Results.Json(snapshots.Restore(), Json.Options))
             .WithSummary("Bring back the projects saved in the projects folder (their .videocreator snapshots) that this device does not know yet; known projects are left as they are");
+
+        api.MapPost("/projects/scan", (ProjectSnapshots snapshots) => Results.Json(snapshots.Scan(), Json.Options))
+            .WithSummary("List project snapshots in the configured projects folder without importing them");
+
+        api.MapPost("/projects/import", (Runtime rt, ProjectSnapshots snapshots, JobQueue q, SceneCardService cards, ImportProjectSnapshot req) =>
+            rt.Store.Atomic<IResult>(() =>
+        {
+            if (string.IsNullOrWhiteSpace(req.Folder) || string.IsNullOrWhiteSpace(req.Mode)) return Error(422, "E-VALIDATION", "プロジェクトと読み込み方法を選んでください");
+            if (!q.IsIdle || cards.AnyBusy) return Error(409, "E-PROJECTS-BUSY", "生成・書き出し・プレビュー・カード画像の作成が終わってから読み込んでください");
+            try { return Results.Json(snapshots.Import(req.Folder, req.Mode), Json.Options); }
+            catch (ArgumentException ex) { return Error(422, "E-VALIDATION", ex.Message); }
+            catch (InvalidOperationException ex) { return Error(409, "E-PROJECT-SNAPSHOT", ex.Message); }
+            catch (System.Text.Json.JsonException) { return Error(422, "E-PROJECT-SNAPSHOT", "プロジェクトの保存情報が壊れているため読み込めません"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                app.Logger.LogWarning(ex, "Importing a project snapshot failed");
+                return Error(500, "E-PROJECT-SNAPSHOT", "プロジェクトを読み込めませんでした。保存先フォルダーの権限と空き容量を確認してください");
+            }
+        })).WithSummary("Import one selected project snapshot using add, merge, or overwrite");
 
         api.MapGet("/presets", (Runtime rt) => Results.Json(rt.Presets.Values.OrderBy(p => int.Parse(p.Id[1..])), Json.Options));
 
@@ -659,6 +687,30 @@ public static class Api
             if (result.ExitCode != 0 || image.Length == 0) return Error(422, "E-RND-FFMPEG", "候補フレームを読み込めませんでした: " + FFmpeg.Tail(result.StdErr));
             return Results.File(image.ToArray(), "image/jpeg");
         });
+        api.MapPost("/assets/{id}/speaker-scene", async (Runtime rt, string id, FindSpeakerSceneRequest req, CancellationToken ct) =>
+        {
+            var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
+            if (a == null || !File.Exists(a.Registered().Path)) return Error(404, "E-NOT-FOUND", "素材がありません");
+            if (req.Regions is null || req.Regions.Any(r => r is null))
+                return Error(422, "E-SPEAKER-INTRO", "登壇者紹介の入力形式が正しくありません。");
+            var regions = req.Regions.Select(r => new SpeakerPortrait { X = r!.X, Y = r.Y, Width = r.Width, Height = r.Height }).ToList();
+            if (SpeakerIntroductionPlanner.ValidateSceneSearch(a, req.Duration, regions) is { } error)
+                return Error(422, "E-SPEAKER-INTRO", error);
+            if (!rt.Faces.Available)
+                return Error(503, "E-FACE-MODEL", "顔検出モデルがありません。設定またはツールを確認してください。");
+            try
+            {
+                var time = await SpeakerIntroductionPlanner.FindSceneAsync(a, req.Duration, regions,
+                    (t, token) => rt.Faces.DetectAtAsync(a.Registered().Path, t, token), ct);
+                return Results.Json(new FindSpeakerSceneResponse(time), Json.Options);
+            }
+            catch (FFmpegException ex)
+            {
+                return Error(422, ex.Code, "顔が映る場面を検索できませんでした。", ex.Message);
+            }
+        }).WithSummary("各登壇者の範囲に顔が映る元動画の場面を探す")
+          .WithDescription("元動画の複数時刻をローカルで調べます。候補は自動適用せず、見つからない場合は time が null です。")
+          .Produces<FindSpeakerSceneResponse>().Produces(404).Produces(422).Produces(503);
         api.MapPatch("/assets/{id}", (Runtime rt, JobQueue q, string id, PatchAsset req) => rt.Store.Atomic<IResult>(() =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);

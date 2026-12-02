@@ -130,7 +130,10 @@ export const qaRecommendations = {
 };
 
 export const serverMessages = [
+  ['移動先に同じ名前の項目があるため、元の場所に残しました', 'An item with the same name already exists at the destination, so it was left in its original location.', '目标位置存在同名项目，因此已保留在原位置。', '대상 위치에 같은 이름의 항목이 있어 원래 위치에 남겼습니다.'],
   ['登壇者紹介の入力形式が正しくありません。', 'The speaker introduction format is invalid.', '讲者介绍格式无效。', '발표자 소개 형식이 올바르지 않습니다.'],
+  ['顔検出モデルがありません。設定またはツールを確認してください。', 'The face-detection model is missing. Check the settings or tools.', '缺少人脸检测模型，请检查设置或工具。', '얼굴 감지 모델이 없습니다. 설정 또는 도구를 확인하세요.'],
+  ['顔が映る場面を検索できませんでした。', 'Could not search for a scene with faces.', '无法搜索有人脸的场面。', '얼굴이 나오는 장면을 검색하지 못했습니다.'],
   ['登壇者紹介に使う動画を選んでください。', 'Choose the recording for speaker introductions.', '请选择讲者介绍使用的视频。', '발표자 소개에 쓸 영상을 선택하세요.'],
   ['登壇者紹介は1人2〜10秒で、開始時刻から動画の末尾までに収まるように指定してください。', 'Use 2–10 seconds per person, within the recording from the selected start time.', '每人时长须为2～10秒，且从指定起点到视频结尾须有足够时长。', '1인당 2~10초로, 시작 시각부터 영상 끝까지 범위 안에 지정하세요.'],
   ['人物の切り抜き範囲を動画の内側に指定してください。', 'Keep each person’s crop inside the video frame.', '请将人物裁剪区域保持在视频画面内。', '인물 영역을 영상 화면 안에 지정하세요.'],

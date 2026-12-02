@@ -171,15 +171,39 @@ public sealed class ProjectsLocationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Name_clash_or_bad_target_refuses_and_moves_nothing()
+    public async Task Name_clash_is_left_in_place_while_other_items_move_and_the_setting_is_saved()
     {
-        Directory.CreateDirectory(Path.Combine(NewRoot, "メモ.txt"));
-        var before = Rt.Store.RawAll();
+        var collision = Path.Combine(NewRoot, "メモ.txt");
+        Directory.CreateDirectory(collision);
+        File.WriteAllText(Path.Combine(collision, "existing.txt"), "keep destination");
+
         var plan = await PlanAsync(NewRoot, true);
-        Assert.Contains(plan.GetProperty("problems").EnumerateArray(), x => x.GetString()!.Contains("メモ.txt"));
-        using (var r = await ChangeAsync(NewRoot, true)) Assert.Equal(HttpStatusCode.UnprocessableEntity, r.StatusCode);
-        Assert.True(Directory.Exists(_p.Directory));
-        Assert.Equal(before, Rt.Store.RawAll());
+        Assert.Empty(plan.GetProperty("problems").EnumerateArray());
+        var item = Assert.Single(plan.GetProperty("items").EnumerateArray(), i => i.GetProperty("name").GetString() == "メモ.txt");
+        Assert.True(item.GetProperty("conflict").GetBoolean());
+
+        using var r = await ChangeAsync(NewRoot, true);
+        var body = await r.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal(2, body.GetProperty("moved_items").GetArrayLength());
+        Assert.Equal("メモ.txt", Assert.Single(body.GetProperty("failed").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Contains(Path.Combine(OldRoot, "メモ.txt"), body.GetProperty("left_behind").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("user note", File.ReadAllText(Path.Combine(OldRoot, "メモ.txt")));
+        Assert.Equal("keep destination", File.ReadAllText(Path.Combine(collision, "existing.txt")));
+        Assert.False(Directory.Exists(_p.Directory));
+        AssertNoStalePaths(OldRoot);
+
+        var settings = await _http.GetFromJsonAsync<JsonElement>("/api/settings/projects-dir", Ct);
+        Assert.Equal(NewRoot, settings.GetProperty("path").GetString());
+        Assert.Equal("app", settings.GetProperty("source").GetString());
+        using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "次" }, Ct);
+        Assert.StartsWith(NewRoot + "\\", (await created.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("directory").GetString());
+    }
+
+    [Fact]
+    public async Task Bad_target_refuses_and_moves_nothing()
+    {
+        var before = Rt.Store.RawAll();
         foreach (var bad in new[] { "relative\\path", OldRoot, Path.Combine(OldRoot, "inside"), Path.Combine(_p.Directory, "x"), Path.Combine(_root, "data", "x") })
             using (var r = await ChangeAsync(bad, bad != Path.Combine(_p.Directory, "x")))
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, r.StatusCode);

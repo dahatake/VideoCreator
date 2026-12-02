@@ -42,7 +42,7 @@ public static class QaRepair
     static readonly string[] AiChecks = ["H-07", "H-11", "S-09", "S-02"];
     /// <summary>Telops/cards sent to the LLM per run, per request, and requests in flight at once; an answer the re-check rejects is asked again
     /// with the reason (<see cref="AiRounds"/> requests at most per telop).</summary>
-    public const int MaxAiTargets = 1000, BatchSize = 25, MaxParallel = 4, AiRounds = 2, Passes = 2;
+    public const int MaxAiTargets = 1000, BatchSize = 25, MaxParallel = 4, AiRounds = 3, Passes = 2;
 
     public static async Task<QaRepairResult> RunAsync(QaContext ctx, IReadOnlyCollection<string>? checkIds, IHighlightSelector? llm, CancellationToken ct)
     {
@@ -165,7 +165,7 @@ public static class QaRepair
                     foreach (var g in pending)
                     {
                         if (claimed.Contains(g.Key)) continue;
-                        var u = IsCaption(g.Key) && g.Any(x => x.CheckId == "S-01") ? Unit(snapshot, ctx, prep, g.Key, claimed) : [g.Key];
+                        var u = IsCaption(g.Key) && g.Any(x => x.CheckId == "S-01") ? Unit(snapshot, ctx, prep, g.Key, claimed, round == 0 ? 0.6 : 1.0) : [g.Key];
                         foreach (var id in u) { claimed.Add(id); if (id != g.Key) owner[id] = g.Key; }
                         units[g.Key] = u;
                         ask.Add(g);
@@ -637,7 +637,7 @@ public static class QaRepair
     /// with up to 3 neighbours (same speaker, no cut, ≤ <see cref="MaxJoinGap"/> apart, ≤ <see cref="MaxUnitSec"/> s) into one caption shown over
     /// their whole time. The smallest run whose budget keeps ≥ 60% of the text wins, else the run that keeps the most.
     /// </summary>
-    static List<string> Unit(EditPlan plan, QaContext ctx, Prep prep, string id, IReadOnlySet<string> claimed)
+    static List<string> Unit(EditPlan plan, QaContext ctx, Prep prep, string id, IReadOnlySet<string> claimed, double need = 0.6)
     {
         var caps = plan.Telops.Where(x => x.Enabled && x.Type == TelopType.Caption).OrderBy(x => x.Start).ToList();
         int i = caps.FindIndex(x => x.Id == id);
@@ -650,7 +650,7 @@ public static class QaRepair
             return Math.Min(CaptionBudget(plan, ctx), ctx.Preset.Telop.Caption.MaxCps * (b.MaxEnd - a.MinStart)) / Math.Max(1, width);
         }
         double alone = ratio(i, i);
-        if (alone >= 0.6) return [id];
+        if (alone >= need) return [id];
         (int Lo, int Hi, double R)? best = null;
         foreach (var size in new[] { 2, 3, 4, 5 })
         {
@@ -666,7 +666,7 @@ public static class QaRepair
                 double r = ratio(lo, hi);
                 if (best == null || r > best.Value.R + 1e-9) best = (lo, hi, r);
             }
-            if (best is { R: >= 0.6 }) break;
+            if (best is { } b0 && b0.R >= need) break;
         }
         if (best is not { } u || u.R <= alone + 0.05) return [id];
         return caps.Skip(u.Lo).Take(u.Hi - u.Lo + 1).Select(x => x.Id).ToList();

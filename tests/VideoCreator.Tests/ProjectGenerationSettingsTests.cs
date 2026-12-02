@@ -4,7 +4,9 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using VideoCreator.App;
+using VideoCreator.Media;
 using VideoCreator.Models;
+using VideoCreator.Planning;
 using VideoCreator.Storage;
 
 namespace VideoCreator.Tests;
@@ -125,6 +127,78 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
             Assert.Contains("E-SPEAKER-INTRO", await job.Content.ReadAsStringAsync(ct));
         }
         Assert.Equal(VideoCreator.Json.Serialize(intro), VideoCreator.Json.Serialize(store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction));
+    }
+
+    [Fact]
+    public async Task Speaker_scene_search_finds_later_pair_in_the_registered_video_without_changing_settings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("FFmpeg is required");
+        var source = Path.Combine(_root, "speakers.mp4");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=640x360:r=10:d=14",
+            "-loop", "1", "-framerate", "10", "-i", Path.Combine(Fixtures.Dir, "faces", "face1.jpg"),
+            "-loop", "1", "-framerate", "10", "-i", Path.Combine(Fixtures.Dir, "faces", "face2.jpg"),
+            "-filter_complex", "[1:v]scale=240:300[left];[2:v]scale=240:300[right];[0:v][right]overlay=360:30:shortest=1[r];[r][left]overlay=40:30:enable='gte(t,5)':shortest=1,format=yuv420p[v]",
+            "-map", "[v]", "-t", "14", "-c:v", "libx264", "-preset", "ultrafast", source], ct);
+        var media = await new MediaProbe(ff).ProbeAsync(source, ct);
+        var store = _app.Services.GetRequiredService<Runtime>().Store;
+        var asset = new SourceAsset { Id = "speakers", ProjectId = _id, Path = Path.Combine(_root, "meeting-copy.mp4"), Sha256 = "x",
+            Media = media with { Width = 320 },
+            MeetingView = new() { OriginalPath = source, OriginalMedia = media, Crop = new(0, 0, 320, 360) } };
+        store.Put(Kinds.Asset, asset.Id, _id, asset);
+        var regions = new[] { new { x = 0d, y = 0d, width = .5, height = 1d }, new { x = .5, y = 0d, width = .5, height = 1d } };
+        using var response = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-scene", new { duration = 4, regions }, ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal(5, result.GetProperty("time").GetDouble());
+        Assert.Null(store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction);
+        using var frame = await _http.GetAsync($"/api/assets/{asset.Id}/frame?t=5&original=true", ct);
+        Assert.Equal(HttpStatusCode.OK, frame.StatusCode);
+        Assert.True((await frame.Content.ReadAsByteArrayAsync(ct)).Length > 0);
+
+        var intro = new SpeakerIntroduction { Enabled = true, AssetId = asset.Id, SourceT = 5, Duration = 4,
+            People = [new() { Name = "左", Title = "肩書", Width = .5 }, new() { Name = "右", Title = "肩書", X = .5, Width = .5 }] };
+        using var saved = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings",
+            new ProjectGenerationSettings { SpeakerIntroduction = intro }, VideoCreator.Json.Options, ct);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(5, store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction!.SourceT);
+        var inserts = new List<Insert>();
+        SpeakerIntroductionPlanner.Add(inserts, intro, [asset], [], Canvas.Landscape(), []);
+        Assert.All(inserts, i => { Assert.Equal(5, i.SourceT); Assert.Equal(source, i.Path); });
+        Assert.Equal(2, inserts.Count);
+
+        using var notFound = await _http.PostAsJsonAsync("/api/assets/missing/speaker-scene", new { duration = 4, regions }, ct);
+        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+        using var invalid = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-scene", new { duration = 20, regions }, ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        using var noMatch = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-scene",
+            new { duration = 4, regions = new[] { new { x = 0d, y = 0d, width = .1, height = .1 } } }, ct);
+        Assert.Equal(HttpStatusCode.OK, noMatch.StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await noMatch.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("time").ValueKind);
+        Assert.Equal(5, store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction!.SourceT);
+    }
+
+    [Fact]
+    public async Task Speaker_scene_search_finds_people_at_the_end_of_a_low_frame_rate_video()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("FFmpeg is required");
+        var source = Path.Combine(_root, "low-fps-speakers.mp4");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=640x360:r=1:d=14",
+            "-loop", "1", "-framerate", "1", "-i", Path.Combine(Fixtures.Dir, "faces", "face1.jpg"),
+            "-loop", "1", "-framerate", "1", "-i", Path.Combine(Fixtures.Dir, "faces", "face2.jpg"),
+            "-filter_complex", "[1:v]scale=240:300[left];[2:v]scale=240:300[right];[0:v][right]overlay=360:30:enable='gte(t,10)':shortest=1[r];[r][left]overlay=40:30:enable='gte(t,10)':shortest=1,format=yuv420p[v]",
+            "-map", "[v]", "-t", "14", "-c:v", "libx264", "-preset", "ultrafast", source], ct);
+        var media = await new MediaProbe(ff).ProbeAsync(source, ct);
+        Assert.Equal(1, media.Fps);
+        var asset = new SourceAsset { Id = "slow-speakers", ProjectId = _id, Path = source, Sha256 = "x", Media = media };
+        _app.Services.GetRequiredService<Runtime>().Store.Put(Kinds.Asset, asset.Id, _id, asset);
+        var regions = new[] { new { x = 0d, y = 0d, width = .5, height = 1d }, new { x = .5, y = 0d, width = .5, height = 1d } };
+        using var response = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-scene", new { duration = 4, regions }, ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(10, (await response.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("time").GetDouble());
     }
 
     [Fact]

@@ -30,7 +30,7 @@ public static class PlanOptimizer
     {
         "telops" => plan.Telops.Count > 0 || plan.Inserts.Count > 0,
         "scenes" => plan.Timeline.Count >= 2,
-        "chapters" => plan.TodayAgenda is { Count: > 0 } || plan.SceneDescriptions is { Count: > 0 } || plan.Series is { Chapters.Count: > 0 },
+        "chapters" => plan.TodayAgenda is { Count: > 0 },
         "names" => true,
         "sfx" => plan.Audio.Sfx.Count > 0,
         "demo" => plan.Demo != null,
@@ -157,7 +157,7 @@ public static class PlanOptimizer
                         lines.AppendLine($"id: {t}\n現在の見出し: {list[i].Title}\nこの区間の発話: {Around(plan, ctx, list[i].Start, end)}\n");
                     }
                 }
-                Add("agenda", plan.TodayAgenda); Add("scene", plan.SceneDescriptions); Add("series", plan.Series?.Chapters);
+                Add("agenda", plan.TodayAgenda);
                 return new($"set_chapter_title（target=id, text=新しい見出し。{PlanEditor.MaxChapterTitleLength} 文字以内、できれば 18 文字以内の名詞句。発話の話題を端的に）", lines.ToString(), ["set_chapter_title"], targets, "chapter");
             }
             case "names":

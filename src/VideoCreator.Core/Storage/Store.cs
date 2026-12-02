@@ -91,6 +91,42 @@ public sealed class Store : IDisposable
         return n;
     }
 
+    /// <summary>Replaces a set of documents atomically, retaining unrelated documents and the imported update times.</summary>
+    public int ReplaceDocuments(IEnumerable<(string Kind, string Id)> remove, IEnumerable<DocRow> docs)
+    {
+        var removed = remove.Distinct().ToList();
+        var imported = docs.ToList();
+        int changed;
+        lock (_gate)
+        {
+            using var c = Open(); using var tx = c.BeginTransaction();
+            changed = 0;
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM docs WHERE kind=$k AND id=$i";
+                var k = cmd.Parameters.Add("$k", SqliteType.Text); var i = cmd.Parameters.Add("$i", SqliteType.Text);
+                foreach (var (kind, id) in removed) { k.Value = kind; i.Value = id; changed += cmd.ExecuteNonQuery(); }
+            }
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO docs(kind,id,parent,json,updated) VALUES($k,$i,$p,$j,$u)";
+                var k = cmd.Parameters.Add("$k", SqliteType.Text); var i = cmd.Parameters.Add("$i", SqliteType.Text);
+                var p = cmd.Parameters.Add("$p", SqliteType.Text); var j = cmd.Parameters.Add("$j", SqliteType.Text);
+                var u = cmd.Parameters.Add("$u", SqliteType.Text);
+                foreach (var d in imported)
+                {
+                    k.Value = d.Kind; i.Value = d.Id; p.Value = (object?)d.Parent ?? DBNull.Value;
+                    j.Value = d.Json; u.Value = d.Updated; changed += cmd.ExecuteNonQuery();
+                }
+            }
+            tx.Commit();
+        }
+        if (changed > 0) RaiseChanged();
+        return changed;
+    }
+
     public T? Get<T>(string kind, string id) where T : class
     {
         using var c = Open(); using var cmd = c.CreateCommand();

@@ -16,19 +16,27 @@ const analysis = { asset_id: asset.id, duration: 20, suggested: { t0: 2.75, t1: 
 const writes = [], errors = [];
 let assets = [asset], rights = [{ asset_id: asset.id }], failSettingsSave = false;
 let analyzeCount = 0, slowResolve;
+let sceneReply = { time: 5 }, sceneFailure = false, sceneWait = null, frameWait = null;
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
   if (url.pathname.startsWith('/api/')) {
     if (url.pathname === '/api/assets/a-main/frame') {
-      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
-      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><path fill="blue" d="M0 0h240v270H0z"/><path fill="red" d="M240 0h240v270H240z"/></svg>');
+      if (frameWait) { const wait = frameWait; frameWait = null; await wait; }
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      const left = Number(url.searchParams.get('t')) >= 5 ? 'blue' : 'black';
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><path fill="${left}" d="M0 0h240v270H0z"/><path fill="red" d="M240 0h240v270H240z"/></svg>`);
     }
     let body = {};
     if (req.method !== 'GET') {
       let raw = ''; for await (const chunk of req) raw += chunk;
       body = raw ? JSON.parse(raw) : {};
       writes.push({ path: url.pathname, body });
+    }
+    if (url.pathname === '/api/assets/a-main/speaker-scene') {
+      if (sceneWait) { const wait = sceneWait; sceneWait = null; await wait; }
+      if (sceneFailure) return json(res, { error: { code: 'E-FACE-MODEL', message: '顔検出モデルがありません。設定またはツールを確認してください。' } }, 503);
+      return json(res, sceneReply);
     }
     if (url.pathname.endsWith('/body-trim/analyze')) {
       analyzeCount++;
@@ -134,6 +142,89 @@ try {
   await page.locator('#speakerAdd').click();
   await person(1).locator('[data-key="name"]').fill('右の氏名');
   await person(1).locator('[data-key="title"]').fill('右の肩書');
+  await person(1).locator('[data-key="title"]').blur();
+  await page.waitForFunction(() => document.querySelector('#speakerSearchMsg')?.textContent.includes('候補：5秒') &&
+    document.querySelector('#speakerUseScene') && !document.querySelector('#speakerUseScene').disabled);
+  assert.equal(await page.locator('#speakerTime').inputValue(), '0', 'a suggestion never silently changes the selected time');
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 0);
+  assert.equal(new URL(await page.locator('#speakerSuggestionFrame').getAttribute('src'), base).searchParams.get('t'), '5');
+  assert.deepEqual(writes.filter(w => w.path.endsWith('/speaker-scene')).at(-1).body.regions,
+    [{ x: 0, y: 0, width: .5, height: 1 }, { x: .5, y: 0, width: .5, height: 1 }]);
+  await page.locator('#speakerUseScene').click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  await page.waitForFunction(() => document.querySelector('#speakerSourceFrame')?.getContext('2d').getImageData(120, 135, 1, 1).data[2] > 200);
+  assert.equal(await page.locator('#speakerTime').inputValue(), '5');
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 5);
+  assert.equal(project.generation_settings.speaker_introduction.people[0].name, '左の氏名');
+  const searchCount = writes.filter(w => w.path.endsWith('/speaker-scene')).length;
+  await page.reload();
+  await person(1).waitFor();
+  assert.equal(await page.locator('#speakerTime').inputValue(), '5', 'the selected scene survives reopening');
+  await page.waitForTimeout(400);
+  assert.equal(writes.filter(w => w.path.endsWith('/speaker-scene')).length, searchCount, 'a saved nonzero time is not automatically replaced');
+
+  await page.locator('#speakerLater').click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(await page.locator('#speakerTime').inputValue(), '10');
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 10);
+  let releaseScene;
+  sceneWait = new Promise(resolve => { releaseScene = resolve; });
+  const waitingSearch = page.waitForRequest(req => req.url().endsWith('/speaker-scene'));
+  await page.locator('#speakerFind').click();
+  await waitingSearch;
+  await page.locator('#speakerEarlier').click();
+  releaseScene();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(await page.locator('#speakerTime').inputValue(), '5');
+  assert.equal(await page.locator('#speakerSuggestion').isHidden(), true, 'an obsolete search cannot show or apply a candidate');
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 5);
+
+  sceneReply = { time: null };
+  await page.locator('#speakerFind').click();
+  await page.waitForFunction(() => document.querySelector('#speakerSearchMsg')?.textContent.includes('見つけられませんでした'));
+  assert.equal(await page.locator('#speakerTime').inputValue(), '5', 'no-match leaves the chosen time intact');
+  sceneFailure = true;
+  await page.locator('#speakerFind').click();
+  await page.waitForFunction(() => document.querySelector('#speakerSearchMsg')?.textContent.includes('顔検出モデルがありません'));
+  sceneFailure = false;
+  sceneReply = { time: 0 };
+  sceneWait = new Promise(resolve => { releaseScene = resolve; });
+  const searchBeforeDurationEdit = page.waitForRequest(req => req.url().endsWith('/speaker-scene'));
+  await page.locator('#speakerFind').click();
+  await searchBeforeDurationEdit;
+  await page.locator('#speakerDuration').fill('3');
+  releaseScene();
+  assert.equal(await page.locator('#speakerSuggestion').isHidden(), true, 'editing duration immediately cancels the old search');
+  assert.equal(await page.locator('#speakerSearchMsg').innerText(), '');
+  await page.locator('#speakerDuration').blur();
+
+  await page.locator('#speakerLater').click();
+  await page.waitForFunction(() => document.querySelector('#speakerTime')?.value === '10' &&
+    document.querySelector('#speakerFrameMsg')?.textContent === '');
+  let releaseFrame;
+  frameWait = new Promise(resolve => { releaseFrame = resolve; });
+  const oldFrameRequest = page.waitForRequest(req => req.url().includes('/frame?') && new URL(req.url()).searchParams.get('t') === '15');
+  await page.locator('#speakerLater').click();
+  await oldFrameRequest;
+  await page.locator('#speakerTime').fill('19');
+  await page.locator('#speakerTime').blur();
+  assert.equal(await page.locator('#speakerTime').getAttribute('aria-invalid'), 'true');
+  assert.match(await page.locator('#speakerFrameMsg').innerText(), /動画内で/);
+  releaseFrame();
+  await page.waitForTimeout(200);
+  assert.match(await page.locator('#speakerFrameMsg').innerText(), /動画内で/, 'a late frame cannot clear an invalid-time error');
+  assert.equal(await page.locator('#speakerSourceFrame').evaluate(el => el.getContext('2d').getImageData(120, 135, 1, 1).data[3]), 0,
+    'the last valid frame is not shown as the invalid time');
+  await page.locator('#speakerFrame').click();
+  assert.match(await page.locator('#speakerFrameMsg').innerText(), /動画内で/, 'refresh must not display an old frame as the invalid time');
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 15, 'an out-of-range time is not saved');
+  await page.locator('#speakerSeek').evaluate(el => {
+    el.value = '2'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(await page.locator('#speakerTime').inputValue(), '2');
+  assert.equal(project.generation_settings.speaker_introduction.source_t, 2, 'the slider selects and persists the visible frame');
+
   await page.locator('#speakerTime').fill('2');
   await page.locator('#speakerDuration').fill('3');
   await page.locator('#speakerFrame').click();

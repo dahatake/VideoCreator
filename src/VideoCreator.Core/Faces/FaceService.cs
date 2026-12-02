@@ -58,8 +58,14 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
     public const double Fps = 2;
     FaceDetector? _det;
     readonly SemaphoreSlim _gate = new(1, 1);
+    readonly object _detectorGate = new();
 
     public bool Available => File.Exists(modelPath);
+
+    FaceDetector Detector()
+    {
+        lock (_detectorGate) return _det ??= new FaceDetector(modelPath);
+    }
 
     sealed record Cache(List<Interval> Covered, List<FaceSample> Samples);
 
@@ -75,14 +81,14 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
             {
                 var r = new Interval(Math.Max(0, r0.T0 - 0.5), r0.T1 + 0.5);
                 if (!refresh && cache.Covered.Any(c => c.T0 <= r.T0 + 1e-6 && c.T1 >= r.T1 - 1e-6)) continue;
-                _det ??= new FaceDetector(modelPath);
+                var detector = Detector();
                 using var ms = new MemoryStream();
                 var res = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-ss", r.T0.ToString("0.###", CultureInfo.InvariantCulture), "-t", r.Length.ToString("0.###", CultureInfo.InvariantCulture),
                     "-i", proxy, "-an", "-vf", $"fps={Fps},scale={FaceDetector.W}:{FaceDetector.H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], ct, stdout: ms);
                 if (res.ExitCode != 0) throw new FFmpegException("顔検出用のフレーム抽出に失敗しました: " + FFmpeg.Tail(res.StdErr));
                 var buf = ms.ToArray(); int fsz = FaceDetector.W * FaceDetector.H * 3, n = buf.Length / fsz;
                 var add = new List<FaceSample>();
-                for (int k = 0; k < n; k++) add.Add(new FaceSample(Math.Round(r.T0 + k / Fps, 3), _det.Detect(buf, k * fsz)));
+                for (int k = 0; k < n; k++) add.Add(new FaceSample(Math.Round(r.T0 + k / Fps, 3), detector.Detect(buf, k * fsz)));
                 cache.Samples.RemoveAll(s => s.T >= r.T0 - 1e-6 && s.T <= r.T1 + 1e-6);
                 cache.Samples.AddRange(add);
                 cache.Covered.Add(r); changed = true;
@@ -104,13 +110,13 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
     /// <summary>Faces in one frame of any video (normalised boxes), e.g. a rendered output for QA S-05.</summary>
     public async Task<List<FaceBox>> DetectAtAsync(string video, double t, CancellationToken ct)
     {
-        _det ??= new FaceDetector(modelPath);
+        var detector = Detector();
         using var ms = new MemoryStream();
         var r = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-ss", t.ToString("0.###", CultureInfo.InvariantCulture), "-i", video, "-frames:v", "1", "-vf", $"scale={FaceDetector.W}:{FaceDetector.H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], ct, stdout: ms);
         var buf = ms.ToArray();
         if (r.ExitCode != 0 || buf.Length < FaceDetector.W * FaceDetector.H * 3)
             throw new FFmpegException("顔検出用のフレーム抽出に失敗しました: " + FFmpeg.Tail(r.StdErr));
-        return _det.Detect(buf, 0);
+        return detector.Detect(buf, 0);
     }
 }
 

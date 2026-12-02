@@ -289,12 +289,14 @@ public static class PlanBuilder
         }
         var scenes = r.Job.Options.SceneDescriptions || r.Job.Options.TodayAgenda
             ? SceneDescriptionPlanner.Build(packed, telopTr, sig, series, r.Candidate.Headline, maskWords, notes) : null;
+        var sceneDescriptions = r.Job.Options.SceneDescriptions && scenes != null
+            ? await SceneDescriptionPlanner.DescribeAsync(scenes, packed, telopTr, maskWords, r.Llm, notes, ct) : null;
         var plan = new EditPlan
         {
             EditplanId = $"ep_{r.Candidate.Id}", ProjectId = r.ProjectId, Preset = p.Ref, Canvas = canvas, Timeline = packed, Telops = telops, Audio = audio,
             Provenance = new Provenance { JobId = r.Job.Id, CandidateId = r.Candidate.Id, LlmModel = r.Job.LlmModel ?? r.Llm?.Model, PromptVersion = SelectionPrompt.Version },
             Series = series, Inserts = inserts, Language = tr.Language, ProperNouns = keep,
-            SceneDescriptions = r.Job.Options.SceneDescriptions ? scenes : null,
+            SceneDescriptions = sceneDescriptions,
             ProgramName = r.Job.Options.SceneDescriptions ? ProgramNameFor(r.Job.Options.ProgramName, maskWords) : null,
             TodayAgenda = r.Job.Options.TodayAgenda ? scenes : null,
             Demo = demo == null ? null : demo with

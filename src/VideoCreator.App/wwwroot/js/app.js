@@ -336,20 +336,51 @@ function wireProjectsDir(pd) {
   const reset = () => { $('#pdirPlan').innerHTML = ''; draft(); };
   $('#pdirPath').addEventListener('input', reset);
   $('#pdirMove').addEventListener('change', reset);
-  const restore = async (quietWhenNone) => {
+  const showScan = (r, notice = '') => {
+    const out = $('#pdirRestoreMsg'), btn = $('#pdirRestore');
+    const failed = r.failed.length ? `<fluent-message-bar intent="warning" layout="multiline"><b>${trUi('pdir.restoreFailed')}</b><ul class="notes">${r.failed.map(f => `<li>${esc(f.folder)}: ${esc(serverText(f.reason))}</li>`).join('')}</ul></fluent-message-bar>` : '';
+    const cards = r.projects.map(p => {
+      const state = p.already_present ? trUi('pdir.localPresent', [esc(p.local_name || p.name)]) : trUi('pdir.notOnDevice');
+      const choices = p.already_present
+        ? `<select data-import-mode aria-label="${trUi('pdir.chooseMode')}"><option value="">${trUi('pdir.chooseMode')}</option><option value="merge">${trUi('pdir.modeMerge')}</option><option value="overwrite">${trUi('pdir.modeOverwrite')}</option></select>`
+        : `<span class="caption">${trUi('pdir.modeAdd')}</span>`;
+      return `<section class="card stack" data-project-folder="${esc(p.folder)}">
+        <div><b>${esc(p.name)}</b><p class="caption">${esc(p.folder)}</p><p class="caption">${trUi('pdir.projectDetails', [esc(p.saved_at || '—'), p.documents, p.assets])}</p></div>
+        <p class="caption">${state}</p>
+        <div class="row" style="align-items:center">${choices}<fluent-button type="button" data-import-project>${trUi('pdir.importBtn')}</fluent-button></div>
+      </section>`;
+    }).join('');
+    out.innerHTML = notice + (cards ? `<p class="caption">${trUi('pdir.mergeHelp')}</p>${cards}` : (failed ? '' : info(trUi('pdir.scanEmpty')))) + failed;
+    out.querySelectorAll('[data-import-project]').forEach(button => button.addEventListener('click', async () => {
+      const card = button.closest('[data-project-folder]');
+      const select = card.querySelector('[data-import-mode]');
+      const mode = select ? select.value : 'add';
+      if (!mode) { select?.focus(); return; }
+      if (mode === 'overwrite' && !confirm(trUi('pdir.overwriteConfirm', [card.querySelector('b').textContent]))) return;
+      out.querySelectorAll('[data-import-project]').forEach(b => { b.disabled = true; });
+      btn.disabled = true;
+      try {
+        const result = await api('/api/projects/import', { method: 'POST', body: { folder: card.dataset.projectFolder, mode } });
+        router();
+        const modeName = { add: trUi('pdir.modeAdd'), merge: trUi('pdir.modeMerge'), overwrite: trUi('pdir.modeOverwrite') }[result.mode];
+        let success = info(trUi('pdir.importDone', [esc(result.name), modeName]), 'success');
+        if (result.missing_sources.length) success += `<fluent-message-bar intent="warning" layout="multiline"><b>${trUi('pdir.missingSources')}</b><ul class="notes">${result.missing_sources.slice(0, 8).map(m => `<li>${esc(m.project)}: ${esc(m.path)}</li>`).join('')}${result.missing_sources.length > 8 ? `<li>${trUi('m097', [result.missing_sources.length - 8])}</li>` : ''}</ul></fluent-message-bar>`;
+        await restore(success);
+      } catch (e) {
+        showScan(r, errorBar(e));
+      } finally { btn.disabled = false; }
+    }));
+  };
+  const restore = async (notice = '') => {
     const out = $('#pdirRestoreMsg'), btn = $('#pdirRestore');
     btn.disabled = true; out.innerHTML = info(trUi('pdir.restoring'));
     try {
-      const r = await api('/api/projects/restore', { method: 'POST' });
-      const failed = r.failed.length ? `<fluent-message-bar intent="warning" layout="multiline"><b>${trUi('pdir.restoreFailed')}</b><ul class="notes">${r.failed.map(f => `<li>${esc(f.folder)}: ${esc(serverText(f.reason))}</li>`).join('')}</ul></fluent-message-bar>` : '';
-      const missing = r.missing_sources.length ? `<fluent-message-bar intent="warning" layout="multiline"><b>${trUi('pdir.missingSources')}</b><ul class="notes">${r.missing_sources.slice(0, 8).map(m => `<li>${esc(m.project)}: ${esc(m.path)}</li>`).join('')}${r.missing_sources.length > 8 ? `<li>${trUi('m097', [r.missing_sources.length - 8])}</li>` : ''}</ul></fluent-message-bar>` : '';
-      out.innerHTML = (r.restored.length ? info(trUi('pdir.restored', [r.restored.length, r.restored.map(p => esc(p.name)).join('、')]), 'success') : quietWhenNone && !failed ? '' : info(trUi('pdir.restoreNone', [r.already_present])))
-        + failed + missing;
-      if (r.restored.length) router();
+      const r = await api('/api/projects/scan', { method: 'POST' });
+      showScan(r, notice);
     } catch (e) { out.innerHTML = errorBar(e); }
     finally { btn.disabled = false; }
   };
-  $('#pdirRestore').addEventListener('click', () => restore(false));
+  $('#pdirRestore').addEventListener('click', () => restore());
   $('#pdirBrowse').addEventListener('click', async () => {
     const b = $('#pdirBrowse'); b.disabled = true;
     $('#pdirMsg').innerHTML = info(trUi('m092'));
@@ -369,15 +400,17 @@ function wireProjectsDir(pd) {
     try { plan = await api('/api/settings/projects-dir/plan', { method: 'POST', body: { path, move: how === 'move' } }); }
     catch (e) { $('#pdirMsg').innerHTML = errorBar(e); return; }
     const projects = plan.items.filter(i => i.project_id), others = plan.items.filter(i => !i.project_id);
-    const list = (xs) => `<ul class="notes">${xs.slice(0, 8).map(i => `<li>${esc(i.project_name ?? i.name)}${i.project_name ? `<span class="caption">（${esc(i.name)}）</span>` : ''} · ${bytes(i.bytes)}${i.is_directory ? trUi('m096', [i.files]) : ''}</li>`).join('')}${xs.length > 8 ? `<li>${trUi('m097', [xs.length - 8])}</li>` : ''}</ul>`;
+    const projectsToMove = projects.filter(i => !i.conflict), othersToMove = others.filter(i => !i.conflict);
+    const list = (xs) => `<ul class="notes">${xs.slice(0, 8).map(i => `<li>${esc(i.project_name ?? i.name)}${i.project_name ? `<span class="caption">（${esc(i.name)}）</span>` : ''} · ${bytes(i.bytes)}${i.is_directory ? trUi('m096', [i.files]) : ''}${i.conflict ? ` · ${trUi('pdir.conflictLabel')}` : ''}</li>`).join('')}${xs.length > 8 ? `<li>${trUi('m097', [xs.length - 8])}</li>` : ''}</ul>`;
     $('#pdirPlan').innerHTML = `<section class="card stack" style="margin-top:8px">
       <p><b>${esc(plan.from)}</b><br>→ <b>${esc(plan.to)}</b></p>
       ${plan.move ? `
-        <p class="caption">${trUi('m105', [projects.length, others.length ? trUi('m098', [others.length]) : '', bytes(plan.total_bytes), plan.same_volume ? trUi('m099') : trUi('m101', [plan.free_bytes != null ? bytes(plan.free_bytes) : trUi('m100')])])}</p>
+        <p class="caption">${trUi('m105', [projectsToMove.length, othersToMove.length ? trUi('m098', [othersToMove.length]) : '', bytes(plan.total_bytes), plan.same_volume ? trUi('m099') : trUi('m101', [plan.free_bytes != null ? bytes(plan.free_bytes) : trUi('m100')])])}</p>
         ${projects.length ? `<details open><summary class="caption">${trUi('m102')}</summary>${list(projects)}</details>` : ''}
         ${others.length ? `<details><summary class="caption">${trUi('m103')}</summary>${list(others)}</details>` : ''}
         ${!plan.items.length ? `<p class="caption">${trUi('m104')}</p>` : ''}`
       : `<p class="caption">${trUi('m106', [esc(plan.from)])}</p>`}
+      ${plan.items.some(i => i.conflict) ? `<fluent-message-bar intent="warning" layout="multiline">${trUi('pdir.conflictNotice')}</fluent-message-bar>` : ''}
       ${plan.projects_elsewhere ? `<p class="caption">${trUi('m107', [plan.projects_elsewhere])}</p>` : ''}
       ${plan.problems.length ? `<fluent-message-bar intent="error" layout="multiline"><b>${trUi('m108')}</b><ul class="notes">${plan.problems.map(p => `<li>${esc(serverText(p))}</li>`).join('')}</ul></fluent-message-bar>`
         : `<div><fluent-button appearance="primary" id="pdirApply">${plan.move ? trUi('m109') : trUi('m110')}</fluent-button></div>`}
@@ -1629,7 +1662,7 @@ async function project(id, showSettings = false) {
   });
   $('#todayAgendaSw').addEventListener('change', (e) => { opts.today_agenda = e.target.checked; saveOpts(); });
   wireSpeakerIntroduction($('#speakerIntroduction'), {
-    value: opts.speaker_introduction, assets, esc, onChange: () => saveOpts(),
+    value: opts.speaker_introduction, assets, esc, api, errorMessage, onChange: () => saveOpts(),
     landscape: () => {
       const media = (assets.find(a => a.audio_ref && a.media.audio_channels > 0) ?? assets.find(a => a.role === 'main') ?? assets[0])?.media;
       return opts.orientation === 'landscape' || opts.orientation === 'auto' && media?.width > media?.height * 1.05;
@@ -2866,7 +2899,7 @@ async function review(epId) {
   const chaptersSection = () => {
     const group = (kind, label, list, onBody) => !list?.length ? '' : `<h4>${label}</h4>${list.map((c, i) => `<div class="row">${seekAt(onBody ? finalT(c.start) : c.start)}
       <input class="chapter-title" data-target="${kind}:${i}" value="${esc(c.title)}" maxlength="40" aria-label="${trUi('opt.chAria', [label, i + 1])}"></div>`).join('')}`;
-    const body = group('agenda', trUi('opt.ch.agenda'), plan.today_agenda, true) + group('scene', trUi('opt.ch.scene'), plan.scene_descriptions, true) + group('series', trUi('opt.ch.series'), plan.series?.chapters, false);
+    const body = group('agenda', trUi('opt.ch.agenda'), plan.today_agenda, true);
     return body ? optSection('chapters', trUi('opt.s.chapters'), trUi('opt.chapters.help'), body, 'chapters') : '';
   };
   const namesSection = () => optSection('names', trUi('opt.s.names'), trUi('opt.names.help'),
