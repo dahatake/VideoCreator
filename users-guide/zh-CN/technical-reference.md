@@ -47,6 +47,8 @@ App 和 Tests 为 `net10.0-windows`，Core 为 `net10.0`。[App csproj](../../sr
 7. **编辑**：通过 PlanEditor 等更新计划、保存历史并重跑计划 QA。显式更新预览，修改计划使候选批准指纹不匹配。
 8. **最终输出**：先检查计划硬性 QA。以 1080×1920 合成、调整音量、执行最终 QA。仅全部硬性结果 pass 时确定发布输出，并生成 SRT、ASS、计划、缩略图与元数据。
 
+横屏“聚焦人物”默认关闭。[SpeakerFaceAnalysis](../../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)在本地比较两个稳定的人脸位置与多个较长发言期间的嘴部运动，仅在证据充分一致时对应左右人物与说话人。不检测视线或身份，运动也可能误判。[PeopleReframe](../../src/VideoCreator.Core/Planning/PeopleReframe.cs)规划一至两人的画面及较长发言时的推近；证据不足、三人以上、屏幕素材或画中画等保留所有人或原画面。使用 0.8 秒平滑过渡及基于画质的放大上限；[TelopLayout](../../src/VideoCreator.Core/Rendering/TelopLayout.cs)将人脸投影到调整后的画面。设置仅用于新生成，请在预览中确认构图及说话人对应关系。
+
 **设计边界**：AI 建议区间和文案，Renderer 从已确定计划与素材生成视频。不能仅靠 LLM 提示保证质量约束。源音频含义与权利的最终判断仍由用户承担。
 
 ## 3. 数据模型与持久化
@@ -140,7 +142,7 @@ dotnet test --project tests\VideoCreator.Tests
 | 组成部分 | 位置 | 作用 |
 |---|---|---|
 | 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 将音频解码一次并判定。周期性失真通过“32 个采样位置各自二阶差分大小”的偏差发现，削波通过满幅连续段发现，中断通过完全为 0 的连续段发现。结果缓存为 `audio-health.v1.json` |
-| 修复 | `audio-repair/vcrepair`（Python） | 依次进行损坏位置插值、Sidon（东京大学，MIT）处理和时间偏移校正。时间偏移校正使用 python-soxr。PyPI 没有 Windows ARM64 版本，因此随附从源代码构建的 ARM64 版本（`audio-repair/wheels`，可用 `scripts/build-soxr-arm64.ps1` 重新构建），并在安装前校验 SHA-256。对周期性失真，用同一说话人的正常音频追加训练小型修正网络，仅在保留音频确认有改善时使用 |
+| 修复 | `audio-repair/vcrepair`（Python） | 依次进行中断范围测量（包括完全为 0 的部分前后比周围声音低 10 dB 以上的部分）、损坏位置与短中断的插值、长中断的填补（另一支麦克风的同样声音，或前后人声的延续加周围的声音）、Sidon（东京大学，MIT）处理、时间偏移校正，以及修复后检查（若仍有低落部分则重新填补）。时间偏移校正使用 python-soxr。PyPI 没有 Windows ARM64 版本，因此随附从源代码构建的 ARM64 版本（`audio-repair/wheels`，可用 `scripts/build-soxr-arm64.ps1` 重新构建），并在安装前校验 SHA-256。对周期性失真，用同一说话人的正常音频追加训练小型修正网络，仅在保留音频确认有改善时使用 |
 | 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v1/` 中生成带有修复后音频（FLAC）的工作副本，将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成 |
 | 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 准备专用的 Python 3.12 和 PyTorch。Windows 会检查 CUDA 驱动和 GPU 兼容性：x64 选择兼容的 CUDA 12.8 / 12.4 / 11.8 版本，ARM64 在支持时选择原生 CUDA 13.4 版本；不支持 ARM64 原生版本时，通过模拟运行兼容的 x64 GPU 版本。没有可用的兼容 CUDA GPU 时使用 CPU 版本。环境按设备和版本隔离，并验证发布文件的 SHA-256 和模型运行设备 |
 

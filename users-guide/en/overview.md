@@ -153,7 +153,7 @@ Configure the `VideoCreator` section of `src/VideoCreator.App/appsettings.json`.
 
 | Key | Default | Description |
 |---|---|---|
-| `Asr:Provider` / `Model` | `azure` / `MAI-Transcribe-2` | Captions use Speech on the same Microsoft Foundry resource as `Llm:Endpoint` |
+| `Asr:Provider` / `Model` | `azure` / `MAI-Transcribe-2.5` | Captions use Speech on the same Microsoft Foundry resource as `Llm:Endpoint` |
 | `Llm:Provider` | `azure-openai` | `azure-openai` / `copilot` / `none` (also selectable in Settings) |
 | `Llm:Endpoint` / `Deployment` | — / `gpt-chat-latest` | `https://<resource>.cognitiveservices.azure.com/openai/v1` |
 | `Llm:SingleCallCharBudget` | 12000 | Longer transcripts are signal-filtered and split (NFR-COST-03); increase for quality |

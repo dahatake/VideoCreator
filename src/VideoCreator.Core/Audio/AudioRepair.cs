@@ -13,10 +13,11 @@ namespace VideoCreator.Audio;
 
 public sealed record AudioRepairProgress(double Fraction, string Message);
 
-/// <summary>A gap in the sound that the repair could not fill for certain (or filled from the other microphone): worth a listen.</summary>
+/// <summary>A gap in the sound that is still silent after the repair and its check: worth a listen.</summary>
 public sealed record AudioRepairReview(int Channel, double T0, double DurationMs, string Handling);
 
-public sealed record AudioRepairOutcome(string Output, double Seconds, string Device, bool AdapterUsed, string? AdapterNote, IReadOnlyList<AudioRepairReview> Review);
+/// <param name="Filled">Inaudible stretches (the zeros and the fades around them) whose sound is now estimated: from the other microphone, or the voice on both sides over the room tone.</param>
+public sealed record AudioRepairOutcome(string Output, double Seconds, string Device, bool AdapterUsed, string? AdapterNote, IReadOnlyList<AudioRepairReview> Review, IReadOnlyList<AudioGap>? Filled = null);
 
 public sealed class AudioRepairOptions
 {
@@ -42,8 +43,9 @@ public interface IAudioRepairer
 
 public static class AudioRepair
 {
-    /// <summary>Bumped when the repair changes what it produces: working copies of older versions are made again.</summary>
-    public const int Version = 1;
+    /// <summary>Bumped when the repair changes what it produces: working copies of older versions are made again.
+    /// 2: a gap is the whole inaudible stretch around the zeros (the recorder's fades included) and every one is filled, then checked on the result.</summary>
+    public const int Version = 2;
 
     public static string WorkDir(string baseCacheDir) => Path.Combine(baseCacheDir, $"audio-repair-v{Version}");
 
@@ -136,7 +138,9 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
     public string EnvDir => Path.Combine(root, _runtime.Value.EnvName);
     // Raised when an existing environment lacks packages the worker now needs (2: python-soxr on Windows ARM64).
     const int SetupRevision = 2;
-    internal string ReadyFile => Path.Combine(root, $"ready-v{AudioRepair.Version}.{SetupRevision}-{_runtime.Value.EnvName}-{_runtime.Value.TorchVersion ?? "default"}.json");
+    // The environment's own version, apart from AudioRepair.Version: a new repair does not need the 3 GB of packages fetched again.
+    const int EnvVersion = 1;
+    internal string ReadyFile => Path.Combine(root, $"ready-v{EnvVersion}.{SetupRevision}-{_runtime.Value.EnvName}-{_runtime.Value.TorchVersion ?? "default"}.json");
     public string PythonPath => !string.IsNullOrWhiteSpace(options.PythonExe) ? options.PythonExe
         : Path.Combine(EnvDir, OperatingSystem.IsWindows() ? "Scripts" : "bin", OperatingSystem.IsWindows() ? "python.exe" : "python");
     bool Configured => !string.IsNullOrWhiteSpace(options.PythonExe);
@@ -455,10 +459,15 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         if (p.ExitCode != 0 || result is not { } r)
             throw new PipelineException("E-AUDIO-REPAIR", "音声の修復に失敗しました: " + Tail(stderr.ToString().Trim()));
         var review = new List<AudioRepairReview>();
+        var filled = new List<AudioGap>();
         if (r.TryGetProperty("dropouts", out var drops))
             foreach (var d in drops.EnumerateArray())
+            {
                 if (d.TryGetProperty("review", out var rv) && rv.GetBoolean())
                     review.Add(new AudioRepairReview(d.GetProperty("channel").GetInt32(), d.GetProperty("t0").GetDouble(), d.GetProperty("duration_ms").GetDouble(), d.GetProperty("handling").GetString() ?? ""));
+                if (d.TryGetProperty("estimated", out var est) && est.GetBoolean() && d.TryGetProperty("span_t0", out var s0) && d.TryGetProperty("span_t1", out var s1))
+                    filled.Add(new AudioGap(d.GetProperty("channel").GetInt32(), s0.GetDouble(), s1.GetDouble()));
+            }
         bool adapterUsed = false; string? note = null;
         if (r.TryGetProperty("channels", out var chs))
             foreach (var c in chs.EnumerateObject())
@@ -470,7 +479,7 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
                     else if (ad.TryGetProperty("accepted", out var acc) && !acc.GetBoolean()) note = "追加学習は確認用の音声で改善が見られなかったため、使いませんでした";
                 }
             }
-        return new AudioRepairOutcome(r.GetProperty("output").GetString()!, r.GetProperty("seconds").GetProperty("total").GetDouble(), r.TryGetProperty("device", out var dev) ? dev.GetString() ?? "" : "", adapterUsed, note, review);
+        return new AudioRepairOutcome(r.GetProperty("output").GetString()!, r.GetProperty("seconds").GetProperty("total").GetDouble(), r.TryGetProperty("device", out var dev) ? dev.GetString() ?? "" : "", adapterUsed, note, review, filled.Distinct().ToList());
     }
 
     static double Overall(string? stage, double f) => stage switch

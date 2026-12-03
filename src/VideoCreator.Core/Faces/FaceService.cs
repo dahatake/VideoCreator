@@ -194,21 +194,24 @@ public static class FaceTrack
     /// <summary>FFmpeg expression for the crop's left edge as a function of clip time t: the first value before the first key, linear ramps between keys,
     /// the last value after it. Built as a binary search (<see cref="FfExpr.Piecewise"/>): a long pan-and-zoom track has hundreds of keys, and a flat sum of one term
     /// per ramp exceeds FFmpeg's expression depth limit (~96 ramps), which made the whole render fail.</summary>
-    public static string XExpression(IReadOnlyList<TrackPoint> k)
+    public static string XExpression(IReadOnlyList<TrackPoint> k, string time = "t", string format = "0.#", bool smooth = false)
     {
         var IC = CultureInfo.InvariantCulture;
-        if (k.Count == 1) return k[0].X.ToString("0.#", IC);
-        var pieces = new List<string> { k[0].X.ToString("0.#", IC) }; var starts = new List<string>();
+        if (k.Count == 1) return k[0].X.ToString(format, IC);
+        var pieces = new List<string> { k[0].X.ToString(format, IC) }; var starts = new List<string>();
         for (int i = 0; i + 1 < k.Count; i++)
         {
             double t0 = k[i].T, t1 = k[i + 1].T;
             if (t1 <= t0) continue;
             starts.Add(t0.ToString("0.###", IC));
-            pieces.Add($"({k[i].X.ToString("0.#", IC)}+({(k[i + 1].X - k[i].X).ToString("0.#", IC)})*(t-{t0.ToString("0.###", IC)})/{(t1 - t0).ToString("0.###", IC)})");
+            string u = $"(({time}-{t0.ToString("0.###", IC)})/{(t1 - t0).ToString("0.###", IC)})";
+            string progress = smooth ? $"(pow({u},2)*(3-2*{u}))" : u;
+            string value = k[i].X.ToString(format, IC);
+            pieces.Add(k[i].X == k[i + 1].X ? value : $"({value}+({(k[i + 1].X - k[i].X).ToString(format, IC)})*{progress})");
         }
         starts.Add(k[^1].T.ToString("0.###", IC));
-        pieces.Add(k[^1].X.ToString("0.#", IC));
-        return FfExpr.Piecewise(pieces, starts);
+        pieces.Add(k[^1].X.ToString(format, IC));
+        return FfExpr.Piecewise(pieces, starts, time);
     }
 
     /// <summary>Expected crop-left at clip time t (used by QA S-05 to know where the face is on the output).</summary>

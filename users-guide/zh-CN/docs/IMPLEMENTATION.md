@@ -269,9 +269,9 @@ v1.1实现了v1.0未实现项目。v1.1补充中，上次列为未验证／未�
 
 | 范围 | 状态 |
 |---|---|
-| 全离线转写 | 没有，字幕必需，所以始终使用Azure语音识别（默认MAI-Transcribe-2，不支持的区域用标准模型），声音发Azure |
+| 全离线转写 | 没有，字幕必需，所以始终使用Azure语音识别（默认MAI-Transcribe-2.5，不支持的区域用标准模型），声音发Azure |
 | 真实笑声精度 | 只合成声验证，无真实笑掌声精度评价，缺评估数据 |
-| 自动相机分配 | 仅各机独立麦，按脸位置分配未实现 |
+| 自动相机分配 | 仅各机独立麦；按脸位置分配切换相机未实现，与横屏聚焦人物在同一视频中区分两人的功能不同 |
 | 拟声吐槽趣味 | 拟声规则、吐槽AI且需批，趣味用户目视判 |
 | 循环SSIM | 仅LLM评价，PRD允许二选一 |
 | QG01～04实素材质量 | 未通过，用户计划以后做不算完成；必要数据校正见PRD§15.6 |
@@ -280,13 +280,13 @@ v1.1实现了v1.0未实现项目。v1.1补充中，上次列为未验证／未�
 
 | 资源 | 内容 |
 |---|---|
-| 资源组 | rg-videocreator-jpe，Japan East |
-| AI Services | videocreator-mai-9709，S0，自定义域，local auth禁用；同时提供聊天、嵌入、图像和字幕 |
+| 资源组 | rg-videocreator-speech，Southeast Asia |
+| AI Services | videocreator-speech-0e93，S0，自定义域，local auth禁用；同时提供聊天、嵌入、图像和字幕 |
 | 部署 | gpt-chat-latest，2026-10-07 Preview，GlobalStandard，100K TPM，自动升新默认版 |
 | 角色 | 用户Cognitive Services User和Cognitive Services OpenAI User |
 | 预算 | videocreator-monthly每月100000账单币种，实际80%与预测100%邮件 |
 
-不再需要时可`az group delete -n rg-videocreator-jpe`删除。
+不再需要时可`az group delete -n rg-videocreator-speech`删除。
 
 ## 9. 上下集（指定长度的系列）
 
@@ -746,6 +746,8 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
 - 事前QaRepair.Assess在取存修撤响应逐指摘不执行而判断，给QaItem.repair及不能原因note。S01/02/08字幕走与实际同词级LocalOk，任一候选过才rule；H10/11规则重跑全QA确认；仅LLM配置才ai。advice.fixable及remaining含按因余数，零则repair none。S01从词时算发言X字秒、用尽空隙仍Y、标准Z，说明不改词最长仍超。
   - UI只≥1可修项有“修此项，N件目标”，可修先、不可折叠含原因N；零显不能自动无按钮。顶部显项目数件数，零禁。
   - 真实12条各520～570字幕P3/P4无LLM，事前实际一致S02 66/66、S08 3/3、H11 9/9、S01 346/359=96%；前修占空隙会使后不修。未预判但修一件。GET最大0.52秒。旧S02两计划46/23均0，新66/76。
+- 在“2 自动编辑分析”中，每个编辑计划生成后、预览渲染前，对所有检查项运行 `QaRepair.RunAsync`。通过的修正写入 EditPlan provenance；作业警告显示修复及剩余数量。AI 修改的字幕等仍保持未批准状态。为处理之后手动编辑产生的问题，保留确认修改页中的修复按钮。
+- 场景概要句长度（`SceneDescriptionPlanner`）：给 AI 的标准为全角换算 36 字（目标 32 字）。重试 3 次仍超出时，在通过其他检查（敬体、与依据发言核对等）的方案中采用最短者，上限为能以可读大小完整显示的长度（`HardMaxDescriptionWidth` = 45 字），并在候选提示中留下“缩小字号完整显示”。超过上限仍按原来方式失败，并显示实测字数。场景卡片不小于标准大小的 70%，超出部分移到第 3 行（`JapaneseText.WrapThreeLines`）；单行标题则缩小字号直至适合安全区宽度。手动编辑的上限同为 45 字。
 - POST /api/editplans/{id}/qa/repair可check_ids筛，面板修此项。[QaRepair.cs](../../../src/VideoCreator.Core/Qa/QaRepair.cs)顺：
   1. 规则候选由轻至重，重QA取首过：H10屏蔽；H11重关联，即句含别人词亦以区间最短连续词按人专名数字、近显示时优先；S01延至下字幕前两帧、末词后0.5秒、首词前0.25，前条余韵可在仍可读内让；S08首助移前；S01/02/08邻并、边词移、词界分二，优先间文节再均长，后半新ID从其首词发时；合移分后亦延。  不跨说话人剪或>0.6间，原间标点以全角空格分。**规则下字幕的词与顺序不变**（AI 校对见下一步）。例外：即使显示最长时间仍无法读完的仅附和、迟疑字幕（はい、うん、えっと等，仅日语）按字幕制作惯例不显示（`Enabled=false`，保留文字与词ID，不删除）。
     2. 配置LLM Foundry/Copilot修规则未能修的字幕（S01/02/08）、装饰卡H07/11/S09及长强调S02。字幕可纠正识别错误并整理迟疑、重复后缩短。先硬再时间，每次1000、每批25、并四，某请求失败其他仍用，超上限的余再按续；过快字幕也可与同一说话人的相邻字幕合为一条缩短（夹在中间的他人附和不显示）；被拒的方案附原因再请求一次，AI修改后再跑规则；修好的字幕会改变前后空隙，故一次执行最多重复两遍（`Passes`）；送文字前后转写，按钮下显目标。
@@ -819,7 +821,7 @@ P1/P8无声−6LU，P5主乐0差10，P6−14差18，其他−8/14。旧无场景
 ### 限制
 
 - 权重刻度可解释、显测值，但无标注集评估，不判快乐凄美等情绪，需人重选。
-- 附BtbN master N128532 arm64 AAC192kbps在全静开始再有声会停，128不现；正式192，建议get-tools.ps1考虑固定release，此功能未处理。现在正式音频为 256〜512kbps（按源素材音频码率），附带的 x64 N-129000 在静音开头输入下 192・256・320・512kbps 均未停止。
+- 附带的 FFmpeg（BtbN master 最新版，N-128532，arm64）把 AAC 默认编码方式改成了新的 `nmr`，在完全静音之后才出声的输入上不会结束（持续占用 CPU）。已在 192kbps 立体声和正片范围确认用预览（16kHz 单声道分析音频）上确认。Windows 版获取 master 最新版，因此预览用 AAC 输出（预览、正片范围确认用预览）指定以前的默认值 `-aac_coder twoloop`（`Renderer.AacEncoder`）；这样同样的输入在 16kHz 单声道下也能完成。最终导出（48kHz 立体声、256kbps 以上）保持默认方式：`nmr` 按指定的固定码率输出，而 `twoloop` 在简单声音上会低于指定值（指定 256kbps 时约 240kbps），无法满足 PRD 的“256kbps 以上”。在此条件下，静音开头的输入在 128〜512kbps 下均未停止。
 
 ## 20. 界面、文档与视频多语言
 
@@ -842,8 +844,8 @@ P1/P8无声−6LU，P5主乐0差10，P6−14差18，其他−8/14。旧无场景
 - **连接测试**：用与实际处理相同的严格 JSON 架构调用一次聊天；若填写了嵌入部署名，也调用嵌入。失败根据实际响应分类（`key_rejected`、`entra_rejected`、`forbidden`、`deployment_not_found`、`endpoint_not_found`、`wrong_model_kind`、`no_structured_output`、`rate_limited`、`timeout`、`unreachable`、`bad_reply` 等）。界面按步骤显示是否通过、耗时和对策，提供方的原文折叠显示。
 - **GitHub Copilot**（[CopilotCatalog](../../../src/VideoCreator.Core/Selection/AiConnection.cs)）：以已登录 Copilot CLI 的 GitHub 用户（推荐）或 fine-grained personal access token 认证。从 SDK 获取该账户可用的模型、推理深度（Reasoning Effort）、标准与长上下文（如 200K / 1M）和价格（每百万令牌的点数）并显示。选项随模型变化，模型不接受的推理深度和 Context Size 在服务端同样拒绝。测试时用所选设置实际获取一次回复。
 - **保存**（[AiSettingsStore.cs](../../../src/VideoCreator.App/AiSettingsStore.cs)）：`{DataDir}/ai-settings.json`。优先于 appsettings.json，“删除已保存的连接”后恢复为 appsettings.json 的设置。在 Windows 上，API 密钥和令牌用 DPAPI（CurrentUser、应用专用熵）加密。其他 Windows 用户或其他电脑无法解密，此时要求重新输入。无法使用操作系统加密的环境中，以 `secret_storage_unavailable` 拒绝保存密钥和令牌（PRD NFR-SEC-02）。无密钥认证可以保存。
-- **Azure Speech**（[AzureFastTranscriber.cs](../../../src/VideoCreator.Core/Asr/AzureFastTranscriber.cs)）：Azure 连接只有 Microsoft Foundry 一个，字幕也使用同一资源（`https://<resource>.cognitiveservices.azure.com/`）的 Speech。没有单独的 Speech 连接、选择界面或 API（`/api/settings/ai/speech*` 已删除）。Foundry 连接测试会检查聊天、指定时的嵌入和字幕转写（一秒合成静音）；字幕失败则测试不通过且不保存。不会向 `*.cognitiveservices.azure.com` 以外的主机（如网关）转发凭据，此时 ASR 关闭。模型为 `Asr.Model`（默认 MAI-Transcribe-2；不支持的区域为标准模型）。`Asr.Endpoint` 是用于验证的固定目标覆盖项，通常不设置。旧版本保存的单独 Speech 设置（`speech`、`use_foundry_speech`）加载时被忽略，下次保存时删除。Entra 使用 `https://cognitiveservices.azure.com/.default`，密钥使用 `Ocp-Apim-Subscription-Key`，不同时发送。禁用 LLM 时仍可用，此时目标为启动配置的 `Llm:Endpoint`（[Azure 访问](../azure-access.md)）。
-- **字幕模型（MAI-Transcribe-2）**：由于 spike 24 的 A/B（上表）中 MAI-Transcribe-2 优于标准模型，默认设为 `VideoCreator:Asr:Model = "MAI-Transcribe-2"`（设为 `standard` 则固定为原来的标准模型）。在同一快速转录 API 的定义中附加 `enhancedMode{model, modelOptions{timestamps:"word", transcribeStyle:"verbatim"}}`。逐字（verbatim）符合字幕方针（保留口误和停顿词）。MAI 不接受 `diarization.maxSpeakers`，因此不发送。MAI 的词为单字、长度固定约 80ms，因此 `Parse` 将词结束时间延长到“下一词开始、句子结束、开始+0.3 秒”中的最小值（不缩短）。与静音检测对照，有声区间覆盖率 61%→97%，0.3 秒以上的间隔基本保留。支持的区域为 Central India / East US / North Europe / Southeast Asia / West Europe / West US / West US 2（Japan East 返回 400 "Enhanced mode with model is currently not supported yet."）。首次转录前用一秒合成静音试用 MAI，若返回此 400，则按终结点记住并使用标准模型转录。录音本身被 400/413（2 小时、250MB 上限）拒绝时，也用标准模型重新发送。转录的 `Provider` 为实际使用的模型（`azure-mai-transcribe-2` / `azure-fast-transcription`）。切换到标准模型时会给任务发出警告；改为支持 MAI 的终结点后，用标准模型生成的缓存只重建一次。连接测试各步骤、设置界面的 Speech 栏、“从 Azure 选择”的区域显示，以及 `/api/health` 和 `/api/settings` 的 `asr_model` 都会显示所用模型。`run.cmd --check` 也会诊断 MAI 是否可用。未使用 Azure AI Vision，MAI 也没有图像分析模型，因此没有替换对象。
+- **Azure Speech**（[AzureFastTranscriber.cs](../../../src/VideoCreator.Core/Asr/AzureFastTranscriber.cs)）：Azure 连接只有 Microsoft Foundry 一个，字幕也使用同一资源（`https://<resource>.cognitiveservices.azure.com/`）的 Speech。没有单独的 Speech 连接、选择界面或 API（`/api/settings/ai/speech*` 已删除）。Foundry 连接测试会检查聊天、指定时的嵌入和字幕转写（一秒合成静音）；字幕失败则测试不通过且不保存。不会向 `*.cognitiveservices.azure.com` 以外的主机（如网关）转发凭据，此时 ASR 关闭。模型为 `Asr.Model`（默认 MAI-Transcribe-2.5；不支持的区域为标准模型）。`Asr.Endpoint` 是用于验证的固定目标覆盖项，通常不设置。旧版本保存的单独 Speech 设置（`speech`、`use_foundry_speech`）加载时被忽略，下次保存时删除。Entra 使用 `https://cognitiveservices.azure.com/.default`，密钥使用 `Ocp-Apim-Subscription-Key`，不同时发送。禁用 LLM 时仍可用，此时目标为启动配置的 `Llm:Endpoint`（[Azure 访问](../azure-access.md)）。
+- **字幕模型（MAI-Transcribe-2.5）**：由于 spike 24 的 A/B（上表）中 MAI-Transcribe-2 优于标准模型，默认设为 `VideoCreator:Asr:Model = "MAI-Transcribe-2.5"`（设为 `standard` 则固定为原来的标准模型）。默认值现为 MAI-Transcribe-2.5（同一 API，`enhancedMode.model='MAI-Transcribe-2.5'`，65 种语言，短语列表最多 10,000 个词；来源 learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe；已在 southeastasia 实际连接验证 HTTP 200），原来的 MAI-Transcribe-2 仍可通过 `VideoCreator:Asr:Model` 选择。由于 v2.5 的词时刻尚未在真实语音上验证，保留词结束时间的延长（0.3 秒）。在同一快速转录 API 的定义中附加 `enhancedMode{model, modelOptions{timestamps:"word", transcribeStyle:"verbatim"}}`。逐字（verbatim）符合字幕方针（保留口误和停顿词）。MAI 不接受 `diarization.maxSpeakers`，因此不发送。MAI 的词为单字、长度固定约 80ms，因此 `Parse` 将词结束时间延长到“下一词开始、句子结束、开始+0.3 秒”中的最小值（不缩短）。与静音检测对照，有声区间覆盖率 61%→97%，0.3 秒以上的间隔基本保留。支持的区域为 Central India / Central US / East US / North Europe / Southeast Asia / Sweden Central / West Europe / West US / West US 2（Japan East 返回 400 "Enhanced mode with model is currently not supported yet."）。首次转录前用一秒合成静音试用 MAI，若返回此 400，则按终结点记住并使用标准模型转录。录音本身被 400/413（2 小时、250MB 上限）拒绝时，也用标准模型重新发送。转录的 `Provider` 为实际使用的模型（`azure-mai-transcribe-2-5` / `azure-fast-transcription`）。切换到标准模型时会给任务发出警告；改为支持 MAI 的终结点后，用标准模型生成的缓存只重建一次。连接测试各步骤、设置界面的 Speech 栏、“从 Azure 选择”的区域显示，以及 `/api/health` 和 `/api/settings` 的 `asr_model` 都会显示所用模型。`run.cmd --check` 也会诊断 MAI 是否可用。未使用 Azure AI Vision，MAI 也没有图像分析模型，因此没有替换对象。
 - Speech 身份验证回归验证：身份验证、V12、多语言和 PRD 共 78 项通过。涵盖身份验证头互斥、失败时保留配置、禁止跨主机或端口复用密钥、项目语言、机密不泄露及旧启动配置兼容性。实际 Azure Speech、聊天、嵌入使用已有 Entra 权限账户成功。没有更改密钥策略或 IAM，未验证新共享用户的最小权限。
 - **机密处理**：`GET /api/settings` 不含凭据，只返回 `has_api_key`、`has_token`。密钥栏留空进行测试或保存时使用已保存的密钥，但仅用于保存时的同一主机（不发送到其他主机）。从错误详情中去除令牌。切换到 Entra ID 时删除已保存的密钥。不使用 LLM 模式下不发送 LLM 连接测试（`local_only`），但 Speech 不受限制。
 - API：`POST /api/settings/ai/foundry/test`、`PUT`/`DELETE /api/settings/ai/foundry`、`POST /api/settings/ai/copilot/models`、`POST /api/settings/ai/copilot/test`、`PUT`/`DELETE /api/settings/ai/copilot`（[AiConnectionApi.cs](../../../src/VideoCreator.App/AiConnectionApi.cs)）。测试或保存失败时返回 HTTP 422 及各步骤结果。

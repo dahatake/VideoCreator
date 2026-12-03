@@ -223,10 +223,21 @@ public static class TelopLayout
                     {
                         double a = Math.Clamp((sample.T - c.SrcIn - 0.5) / c.Speed, lo, hi);
                         double b = Math.Clamp((sample.T - c.SrcIn + 0.5) / c.Speed, lo, hi);
-                        var times = new[] { a, b }.Concat((c.Reframe.Track ?? []).Concat(c.Reframe.TrackY ?? []).Where(k => k.T > a && k.T < b).Select(k => k.T));
+                        var times = (c.Reframe.Motion is { Count: > 0 } ? new[] { a, (a + b) / 2, b } : new[] { a, b })
+                            .Concat((c.Reframe.Track ?? []).Concat(c.Reframe.TrackY ?? []).Where(k => k.T > a && k.T < b).Select(k => k.T))
+                            .Concat((c.Reframe.Motion ?? []).Where(k => k.T > a && k.T < b).Select(k => k.T));
                         foreach (var face in sample.Boxes)
                         foreach (double time in times)
-                            result.Add(Project(face, c, source.Media, plan.Canvas, time));
+                        {
+                            var projected = Project(face, c, source.Media, plan.Canvas, time);
+                            if (c.Reframe.Motion is { Count: > 0 })
+                            {
+                                projected = new(Math.Max(0, projected.Left), Math.Max(0, projected.Top),
+                                    Math.Min(plan.Canvas.Width, projected.Right), Math.Min(plan.Canvas.Height, projected.Bottom));
+                                if (projected.Right <= projected.Left || projected.Bottom <= projected.Top) continue;
+                            }
+                            result.Add(projected);
+                        }
                     }
                     // The detector samples at 2 fps: reserve the swept envelope between samples, not just isolated boxes.
                     if (result.Count > first)
@@ -253,8 +264,16 @@ public static class TelopLayout
         var r = clip.Reframe; double w = canvas.Width, h = canvas.Height;
         double x = face.X * media.Width, y = face.Y * media.Height, fw = face.W * media.Width, fh = face.H * media.Height;
         double sx, sy, dx, dy;
-        bool crop = (r.Mode is "face" or "screen") && r.CropW > 0 && r.Track is { Count: > 0 };
-        if (crop)
+        bool movingCrop = r.Mode == "face" && r.Motion is { Count: > 0 };
+        bool crop = movingCrop || (r.Mode is "face" or "screen") && r.CropW > 0 && r.Track is { Count: > 0 };
+        if (movingCrop)
+        {
+            var key = Planning.PeopleReframe.At(r.Motion!, time);
+            x -= key.X; y -= key.Y;
+            sx = w * key.Zoom / media.Width; sy = h * key.Zoom / media.Height;
+            dx = 0; dy = 0;
+        }
+        else if (crop)
         {
             x -= FaceTrack.XAt(r.Track!, time); y -= r.TrackY is { Count: > 0 } ty ? FaceTrack.XAt(ty, time) : r.CropY;
             sx = w / r.CropW; sy = (r.Mode == "screen" ? r.BoxH : h) / r.CropH;

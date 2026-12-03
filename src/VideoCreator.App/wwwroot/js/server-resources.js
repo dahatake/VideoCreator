@@ -188,8 +188,8 @@ export const serverMessages = [
   ['書き起こしは無効です', 'Transcription disabled', '转写已禁用', '받아쓰기 비활성화'],
   ['書き起こしは前回の結果を使います（費用はかかりません）', 'Reusing previous transcript (no charge)', '复用上次转写（不收费）', '이전 받아쓰기 재사용(요금 없음)'],
   ['書き起こしています（Azure AI Speech）', 'Transcribing (Azure AI Speech)', '正在转写（Azure AI Speech）', '받아쓰기 중(Azure AI Speech)'],
-  ['書き起こしています（MAI-Transcribe-2）', 'Transcribing (MAI-Transcribe-2)', '正在转写（MAI-Transcribe-2）', '받아쓰기 중(MAI-Transcribe-2)'],
-  ['Speech の接続先が MAI-Transcribe-2 に対応していない（リージョン外か、録音が 2 時間・250 MB 以上）ため、標準モデルで書き起こしました', 'Transcribed with the standard model because the Speech endpoint could not use MAI-Transcribe-2 (unsupported region, or the recording is 2 hours / 250 MB or more).', '由于 Speech 终结点无法使用 MAI-Transcribe-2（区域不支持，或录音达 2 小时/250 MB 以上），已使用标准模型转写。', 'Speech 엔드포인트에서 MAI-Transcribe-2를 사용할 수 없어(지원되지 않는 지역 또는 2시간·250MB 이상의 녹음) 표준 모델로 받아썼습니다.'],
+  ['書き起こしています（MAI-Transcribe-2.5）', 'Transcribing (MAI-Transcribe-2.5)', '正在转写（MAI-Transcribe-2.5）', '받아쓰기 중(MAI-Transcribe-2.5)'],
+  ['Speech の接続先が MAI-Transcribe-2.5 に対応していない（リージョン外か、録音が 2 時間・250 MB 以上）ため、標準モデルで書き起こしました', 'Transcribed with the standard model because the Speech endpoint could not use MAI-Transcribe-2.5 (unsupported region, or the recording is 2 hours / 250 MB or more).', '由于 Speech 终结点无法使用 MAI-Transcribe-2.5（区域不支持，或录音达 2 小时/250 MB 以上），已使用标准模型转写。', 'Speech 엔드포인트에서 MAI-Transcribe-2.5를 사용할 수 없어(지원되지 않는 지역 또는 2시간·250MB 이상의 녹음) 표준 모델로 받아썼습니다.'],
   ['発話が検出されませんでした', 'No speech detected', '未检测到发言', '발언이 감지되지 않았습니다'],
   ['ショット・音量・無音を解析しています', 'Analyzing shots, volume and silence', '正在分析镜头、音量和静音', '장면·음량·무음 분석 중'],
   ['ショット・音量・無音は前回の解析結果を使います', 'Reusing previous shot, volume and silence analysis', '复用之前的镜头、音量和静音分析', '이전 장면·음량·무음 분석 재사용'],
@@ -201,6 +201,7 @@ export const serverMessages = [
   ['音声の盛り上がりから選んでいます', 'Selecting by audio energy', '正在按音频活跃度选择', '음성 에너지로 선택 중'],
   ['顔の位置を解析しています', 'Analyzing face positions', '正在分析人脸位置', '얼굴 위치 분석 중'],
   ['編集計画を作成しています', 'Creating edit plan', '正在创建编辑计划', '편집 계획 생성 중'],
+  ['自動チェックの修正をしています', 'Automatically repairing issues found by checks', '正在自动修复自动检查问题', '자동 검사 지적 자동 수정 중'],
   ['映像と音声を合成しています', 'Composing video and audio', '正在合成视频和音频', '영상·음성 합성 중'],
   ['映像を書き出し、音量を 2 パスで合わせています', 'Encoding video and normalizing audio in two passes', '正在导出视频并进行两遍音量调整', '영상 내보내기·2패스 음량 정규화 중'],
   ['自動チェック（QA）をしています', 'Running automatic checks (QA)', '正在执行自动检查（QA）', '자동 검사(QA) 실행 중'],
@@ -287,6 +288,7 @@ export const serverMessages = [
 
 // Anchored diagnostic grammars. Captures such as filenames and quoted media words are not translated.
 export const serverPatterns = [
+  [/^シーン (\d+) の概要文は全角換算([\d.]+)字で標準の(\d+)字を超えたため、文字を小さくして全文を表示します$/, ['シーン {0} の概要文は全角換算{1}字で標準の{2}字を超えたため、文字を小さくして全文を表示します', 'The summary of scene {0} is {1} full-width characters, over the standard {2}, so it is shown in full at a smaller size.', '场景 {0} 的概要句为全角换算 {1} 字，超过标准的 {2} 字，因此缩小字号完整显示。', '장면 {0}의 요약문은 전각 기준 {1}자로 표준 {2}자를 넘어, 글자를 줄여 전문을 표시합니다.']],
   [/^全角換算(\d+)字以内で文全体を書き直してください$/, ['全角換算{0}字以内で文全体を書き直してください', 'Rewrite the complete sentence within {0} full-width characters.', '请将完整句子改写为不超过 {0} 个全角字符。', '문장 전체를 전각 기준 {0}자 이내로 다시 작성하세요.']],
   [/^根拠発話にない数字・固有名詞を含んでいます（(.+)）$/, ['根拠発話にない数字・固有名詞を含んでいます（{0}）', 'Contains numbers or proper names absent from the source speech ({0}).', '包含依据发言中没有的数字或专有名词（{0}）。', '근거 발화에 없는 숫자 또는 고유명사가 포함되어 있습니다({0}).']],
   [/^文字が安全領域からはみ出しています（x([\d.-]+)–([\d.-]+), y([\d.-]+)–([\d.-]+)）$/, ['文字が安全領域からはみ出しています（x{0}–{1}, y{2}–{3}）', 'Text exceeds safe area (x{0}–{1}, y{2}–{3})', '文字超出安全区（x{0}～{1}，y{2}～{3}）', '글자가 안전 영역을 벗어남(x{0}~{1}, y{2}~{3})']],
@@ -395,6 +397,7 @@ serverPatterns.push(
   [/^(.+): 音声を自動修復しました（この話者向けの追加学習あり）。修復の前後で字幕と音量を取り直しています$/, ['{0}: 音声を自動修復しました（この話者向けの追加学習あり）。修復の前後で字幕と音量を取り直しています', '{0}: the audio was repaired automatically (with training adapted to this speaker). Captions and loudness are measured again on the repaired audio.', '{0}：已自动修复音频（含针对该说话人的追加训练）。字幕和音量将基于修复后的音频重新处理。', '{0}: 오디오를 자동으로 복구했습니다(이 화자에 맞춘 추가 학습 포함). 복구한 오디오로 자막과 음량을 다시 구합니다.']],
   [/^(.+): 音声を自動修復しました（追加学習なし）。修復の前後で字幕と音量を取り直しています$/, ['{0}: 音声を自動修復しました（追加学習なし）。修復の前後で字幕と音量を取り直しています', '{0}: the audio was repaired automatically (without speaker-specific training). Captions and loudness are measured again on the repaired audio.', '{0}：已自动修复音频（未进行针对说话人的追加训练）。字幕和音量将基于修复后的音频重新处理。', '{0}: 오디오를 자동으로 복구했습니다(화자별 추가 학습 없음). 복구한 오디오로 자막과 음량을 다시 구합니다.']],
   [/^(.+): 自動修復が無効なため、音声をそのまま使います$/, ['{0}: 自動修復が無効なため、音声をそのまま使います', '{0}: automatic repair is switched off, so the audio is used as it is.', '{0}：自动修复已关闭，将按原样使用音频。', '{0}: 자동 복구가 꺼져 있어 오디오를 그대로 사용합니다.']],
+  [/^(.+): 録音が途切れていた(\d+)か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）$/, ['{0}: 録音が途切れていた{1}か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）', '{0}: {1} stretch(es) where the recording dropped out were filled from the voice on both sides and the surrounding sound (the words in them were never recorded, so this sound is estimated).', '{0}：已用前后的人声和周围的声音填补 {1} 处录音中断（中断期间的话语没有被录下，因此是推测的声音）。', '{0}: 녹음이 끊긴 {1}곳을 앞뒤 목소리와 주변 소리로 메웠습니다(끊긴 동안의 말은 녹음되지 않았으므로 추정한 소리입니다).']],
 );
 serverMessages.push(
   ['E-AUDIO-SETUP: 初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復モデル）をこの PC に取得します。音声は PC の外へ送りません。', 'First-time setup: the audio repair components (about 3 GB: PyTorch and the repair model) are downloaded to this PC. Your audio is never sent outside the PC.', '首次需要：将音频修复组件（约 3 GB，包含 PyTorch 和修复模型）下载到此电脑。音频不会发送到电脑之外。', '처음 한 번만: 오디오 복구 구성 요소(약 3 GB, PyTorch와 복구 모델)를 이 PC에 내려받습니다. 오디오는 PC 밖으로 보내지 않습니다.'],

@@ -169,7 +169,7 @@ $config = Get-Content (Join-Path $root 'src\VideoCreator.App\appsettings.json') 
 $vc = $config.VideoCreator
 function Get-Setting([string]$EnvName, $Default) { $e = [Environment]::GetEnvironmentVariable($EnvName); if ($e) { $e } else { $Default } }
 $asrProvider = Get-Setting 'VideoCreator__Asr__Provider' $vc.Asr.Provider
-$asrModel = Get-Setting 'VideoCreator__Asr__Model' $(if ($vc.Asr.PSObject.Properties['Model']) { $vc.Asr.Model } else { 'MAI-Transcribe-2' })
+$asrModel = Get-Setting 'VideoCreator__Asr__Model' $(if ($vc.Asr.PSObject.Properties['Model']) { $vc.Asr.Model } else { 'MAI-Transcribe-2.5' })
 $useMai = $asrModel -and $asrModel -ne 'standard'
 $llmEndpoint = Get-Setting 'VideoCreator__Llm__Endpoint' $vc.Llm.Endpoint
 # Captions use the same Microsoft Foundry resource: its origin is the Speech endpoint (VideoCreator__Asr__Endpoint is a verification-only override).
@@ -328,7 +328,7 @@ else {
                 if (-not $token) { Add-Result $pr.Item WARN 'could not get a token for cognitiveservices.azure.com'; continue }
                 $r = Send-Probe $pr.Kind $token
                 if ($pr.Kind -eq 'speech-mai' -and $r.Code -eq 400 -and $r.Body -match 'Enhanced mode') {
-                    Add-Result $pr.Item WARN 'this region does not serve MAI-Transcribe; the app uses the standard model (MAI regions: centralindia, eastus, northeurope, southeastasia, westeurope, westus, westus2)'
+                    Add-Result $pr.Item WARN 'this region does not serve MAI-Transcribe; the app uses the standard model (MAI regions: centralindia, centralus, eastus, northeurope, southeastasia, swedencentral, westeurope, westus, westus2)'
                     continue
                 }
                 if ($pr.Kind -eq 'speech-mai' -and $r.Code -eq 403) { Add-Result $pr.Item WARN 'HTTP 403 (see Azure Speech above)'; continue }

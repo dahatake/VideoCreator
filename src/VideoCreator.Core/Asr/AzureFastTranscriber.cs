@@ -37,14 +37,14 @@ public sealed record SpeechConnection(string Endpoint, string Auth = "entra", st
 
 /// <summary>
 /// Azure Speech fast transcription using either Entra ID or a resource key. With <c>model</c> = <see cref="MaiModel"/> it calls Microsoft AI's
-/// MAI-Transcribe-2 through the same API (<c>enhancedMode</c>); resources in regions without MAI-Transcribe fall back to the standard model.
+/// MAI-Transcribe-2.5 (or 2 when configured) through the same API (<c>enhancedMode</c>); resources in regions without MAI-Transcribe fall back to the standard model.
 /// </summary>
 public sealed class AzureFastTranscriber : ITranscriber
 {
-    public const string MaiModel = "MAI-Transcribe-2";
-    public const string StandardName = "azure-fast-transcription", MaiName = "azure-mai-transcribe-2";
-    /// <summary>Regions that serve MAI-Transcribe (learn.microsoft.com/azure/ai-services/speech-service/regions, LLM speech tab, 2026-11).</summary>
-    public static readonly IReadOnlyList<string> MaiRegions = ["centralindia", "eastus", "northeurope", "southeastasia", "westeurope", "westus", "westus2"];
+    public const string MaiModel = "MAI-Transcribe-2.5";
+    public const string StandardName = "azure-fast-transcription", MaiName = "azure-mai-transcribe-2-5";
+    /// <summary>Regions that serve MAI-Transcribe-2 and 2.5 (learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe, 2026-12).</summary>
+    public static readonly IReadOnlyList<string> MaiRegions = ["centralindia", "centralus", "eastus", "northeurope", "southeastasia", "swedencentral", "westeurope", "westus", "westus2"];
     /// <summary>MAI word times are onsets with a fixed placeholder length; each word is extended towards the next onset by at most this much.</summary>
     public const double MaiWordHoldSec = 0.3;
 

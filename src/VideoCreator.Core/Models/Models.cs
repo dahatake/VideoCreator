@@ -54,6 +54,8 @@ public sealed record ProjectGenerationSettings
     public bool TodayAgenda { get; init; }
     public SpeakerIntroduction? SpeakerIntroduction { get; init; }
     public string Orientation { get; init; } = "auto";
+    /// <summary>Opt in to people-centred framing for supported landscape conversation videos.</summary>
+    public bool PeopleFocus { get; init; }
     /// <summary>The Shorts template (Preset.Short): off | with (also made, next to <see cref="PresetId"/>) | only (instead of it).</summary>
     public string Short { get; init; } = "off";
     /// <summary>How many short videos to propose (1..<see cref="VideoCreator.Selection.SelectionService.MaxShortCount"/>).</summary>
@@ -184,13 +186,16 @@ public sealed record AudioRepairView
     public DateTimeOffset RepairedAt { get; init; }
     /// <summary>The speaker adaptation was trained, passed its held-out check and was used (otherwise the released Sidon is used as it is).</summary>
     public bool AdapterUsed { get; init; }
-    /// <summary>Gaps that could not be filled for certain (listen to them): "m:ss" and length.</summary>
+    /// <summary>Gaps still silent after the repair and its check (listen to them): "m:ss" and length.</summary>
     public List<string> Review { get; init; } = [];
-    /// <summary>The same gaps as <see cref="Review"/> with their times (recording time, seconds), so the edit can cut them out on request.</summary>
+    /// <summary>Stretches whose sound is estimated (the filled gaps, fades included) and the <see cref="Review"/> gaps, with their times (recording time,
+    /// seconds), so the edit can cut them out on request.</summary>
     public List<AudioGap> Gaps { get; init; } = [];
+    /// <summary>How many of <see cref="Gaps"/> were filled with estimated sound.</summary>
+    public int Filled { get; init; }
 }
 
-/// <summary>A gap the repair could not fill for certain (own time of the recording; channel 0 = left / mono).</summary>
+/// <summary>A gap whose sound is estimated or still missing after the repair (own time of the recording; channel 0 = left / mono).</summary>
 public sealed record AudioGap(int Channel, double T0, double T1)
 {
     public string Id(string assetId) => $"{assetId}:{(long)Math.Round(T0 * 1000, MidpointRounding.AwayFromZero)}";
@@ -489,12 +494,17 @@ public sealed record SeriesInfo
 // ---- EditPlan (PRD §9.3) ----
 public sealed record TrackPoint(double T, double X);
 
+public sealed record ReframeKey(double T, double X, double Y, double Zoom);
+
 public sealed record ReframeSpec
 {
     public string Mode { get; init; } = "blur_bg";   // blur_bg | fit | face | screen
     public int FgOffsetY { get; init; } = -120;
     /// <summary>face / screen mode: crop window (source pixels), left edge over clip time (seconds after the clip start).</summary>
     public List<TrackPoint>? Track { get; init; }
+    /// <summary>Face framing on a landscape canvas: source-pixel crop origin and magnification over clip time.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ReframeKey>? Motion { get; init; }
     public int CropW { get; init; }
     public int CropH { get; init; }
     public int CropY { get; init; }
@@ -727,7 +737,7 @@ public sealed record EditPlan
     public Provenance Provenance { get; init; } = new();
     public SeriesInfo? Series { get; init; }
     public Interval? BodyRange { get; init; }
-    /// <summary>Seconds of <see cref="BodyRange"/> cut out on request (gaps the sound repair could not fill); the body is that much shorter than its range.</summary>
+    /// <summary>Seconds of <see cref="BodyRange"/> cut out on request (stretches where the recording dropped out); the body is that much shorter than its range.</summary>
     public double BodyCutSeconds { get; init; }
     /// <summary>Opening / closing videos and scene-change cards placed between timeline clips. Telops, SFX and chapters stay on the BODY timeline; see Planning.InsertMap.</summary>
     public List<Insert> Inserts { get; init; } = [];
@@ -947,10 +957,12 @@ public sealed record JobOptions
     public SpeakerIntroduction? SpeakerIntroduction { get; init; }
     /// <summary>Output shape: auto (follow the master: landscape → 1920×1080, else 1080×1920) | portrait | landscape. See <see cref="Canvas.For"/>.</summary>
     public string Orientation { get; init; } = "auto";
+    /// <summary>Opt in to people-centred framing for supported landscape conversation videos.</summary>
+    public bool PeopleFocus { get; init; }
     /// <summary>伏せ字: words hidden as ● in every telop/SRT/card, with the dialogue under them replaced by a tone (Planning.Masking).</summary>
     public List<string> MaskWords { get; init; } = [];
     /// <summary>
-    /// Gaps the sound repair could not fill (<see cref="AudioRepairView.Gaps"/>): keep (default, they stay in the video) | all (cut every one out of the edit) |
+    /// Stretches where the recording dropped out (<see cref="AudioRepairView.Gaps"/>): keep (default, they stay in the video with the repair's estimated sound) | all (cut every one out of the edit) |
     /// selected (cut those in <see cref="AudioGapIds"/>). See <see cref="VideoCreator.Audio.AudioGapCuts"/>.
     /// </summary>
     public string AudioGapCut { get; init; } = "keep";

@@ -269,9 +269,9 @@ v1.1에서 v1.0 미구현 항목을 모두 구현했습니다. v1.1 보충에서
 
 | 범위 | 상태 |
 |---|---|
-| 완전 오프라인 전사 | 없음. 자막 필수이므로 항상 Azure 음성 인식(기본 MAI-Transcribe-2, 미지원 지역은 표준 모델) 사용(음성 Azure 전송) |
+| 완전 오프라인 전사 | 없음. 자막 필수이므로 항상 Azure 음성 인식(기본 MAI-Transcribe-2.5, 미지원 지역은 표준 모델) 사용(음성 Azure 전송) |
 | 실제 음성 웃음 정확도 | 합성 확인만. 실제 웃음·박수 녹음 정확도 평가 안 함(평가 데이터 없음) |
-| 화자·카메라 자동 배정 | 별도 마이크일 때만. 얼굴 위치 배정 미구현 |
+| 화자·카메라 자동 배정 | 별도 마이크일 때만. 얼굴 위치에 따른 카메라 전환 배정은 미구현이며, 한 영상 속 두 사람을 구분하는 가로 인물 중심 구도와는 별개 |
 | 의성어·반응의 재미 | 의성어 규칙, 반응 AI 제안(승인제). 재미는 사용자 판단 |
 | 루프 SSIM 평가 | LLM 평가만(PRD는 「또는」) |
 | QG-01~QG-04(실제 원본 품질) | 미통과. 사용자가 나중에 실시할 예정이라고 완료로 취급하지 않음. 데이터·교정 절차 PRD §15.6 |
@@ -280,13 +280,13 @@ v1.1에서 v1.0 미구현 항목을 모두 구현했습니다. v1.1 보충에서
 
 | 리소스 | 내용 |
 |---|---|
-| 리소스 그룹 | `rg-videocreator-jpe`(Japan East) |
-| AI Services | `videocreator-mai-9709`(S0, 사용자 지정 도메인, 로컬 인증 비활성. 채팅·임베딩·이미지·자막을 하나로 제공) |
+| 리소스 그룹 | `rg-videocreator-speech`(Southeast Asia) |
+| AI Services | `videocreator-speech-0e93`(S0, 사용자 지정 도메인, 로컬 인증 비활성. 채팅·임베딩·이미지·자막을 하나로 제공) |
 | 배포 | `gpt-chat-latest`(2026-10-07, Preview, GlobalStandard, 100K TPM, 새 기본 버전으로 자동 업그레이드) |
 | 역할 | 사용자 `Cognitive Services User`, `Cognitive Services OpenAI User` |
 | 예산 | `videocreator-monthly`: 월 100,000(청구 통화), 실제 80%·예측 100% 이메일 알림 |
 
-불필요하면 `az group delete -n rg-videocreator-jpe`로 삭제할 수 있습니다.
+불필요하면 `az group delete -n rg-videocreator-speech`로 삭제할 수 있습니다.
 
 ## 9. 전편·후편(지정 길이 시리즈)
 
@@ -744,6 +744,8 @@ AI 프롬프트도 「직전 행이 완결·질문이며 다음 행이 앞말을
 - 사전 가능 판정(`QaRepair.Assess`, 계획 조회·저장·복구·되돌리기 응답): 실행 없이 개별 지적에 `QaItem.repair`(rule/ai/없음)·불가 이유 `QaItem.note`. S-01/S-02/S-08 자막은 실제 복구 후보를 동일 단어 판정 `LocalOk`에 통과시켜 하나라도 가능하면 rule. H-10/H-11은 전체 QA 재실행으로 검증. AI는 LLM 설정 때만 ai. `advice.fixable` 수정 가능 수·`advice.remaining`(불가N건은 이유별 경고 유지)·가능0이면 `advice.repair=none`. S-01은 전사 시각으로 「발화 X자/초, 앞뒤 여유 전부 써도Y(기준Z)」를 계산해 문구 불변 최대 시간에서도 초과함을 설명.
   - 화면: 가능1건 이상만 「이 항목 복구(N건)」, 가능한 지적 우선·불가는 이유와 접기. 불가 항목은 자동 불가 표시·버튼 없음. 상단 버튼 아래 대상 항목/지적 수·0이면 비활성.
   - 실제12계획·각520~570자막·P3/P4·LLM 없음: 사전-실제 일치 S-02 66/66, S-08 3/3, H-11 9/9, S-01 346/359(96%, 앞 복구가 여유 소모 시 뒤 실패). 사전 미포함인데 수정된1건. 조회 최대0.52초. 이전 S-02는46/23건 계획 모두0건이었으나66/76으로 개선.
+- 「2 자동 편집 분석」에서 각 편집 계획 생성 후 미리 보기 렌더링 전에 모든 검사 항목에 `QaRepair.RunAsync`를 실행합니다. 채택된 수정은 EditPlan provenance에 기록하고, 수정·미수정 건수는 작업 경고에 표시합니다. AI가 수정한 텔롭 등은 기존처럼 미승인 상태입니다. 이후 수동 편집으로 생기는 지적에 대비해 검토 화면의 복구 버튼도 유지합니다.
+- 장면 요약문 길이(`SceneDescriptionPlanner`): AI에 주는 표준은 전각 기준 36자(목표 32자)입니다. 3회 재요청 후에도 넘으면 다른 검사(정중체·근거 발화 대조 등)를 통과한 가장 짧은 안을, 읽을 수 있는 크기로 전문을 표시할 수 있는 상한(`HardMaxDescriptionWidth` = 45자)까지 채택하고 후보 안내에 「글자를 줄여 전문을 표시」를 남깁니다. 상한을 넘으면 기존처럼 실측 글자 수와 함께 실패합니다. 장면 카드는 표준 크기의 70%보다 작게 하지 않고 넘치는 부분을 3번째 줄로 보냅니다(`JapaneseText.WrapThreeLines`). 한 줄 제목은 안전 영역 너비에 맞을 때까지 글자를 줄입니다. 수동 편집 상한도 같은 45자입니다.
 - 자동 복구: `POST /api/editplans/{id}/qa/repair`(`check_ids`로 제한, 개별 버튼). [QaRepair.cs](../../../src/VideoCreator.Core/Qa/QaRepair.cs) 순서:
   1. 규칙(가벼운 후보부터 QA 재실행·첫 통과 채택): H-10 가림, H-11 근거 재연결(문장 묶음에 다른 화자 단어 있어도 구간 내 최단 연속 구절을 화자/고유명사/수치로 대조·표시 시각 가까운 것 우선), S-01 표시 연장(다음 자막2프레임 전·마지막 단어0.5초 후·첫 단어0.25초 전까지, 이전 자막 여운은 읽을 수 있는 범위에서 양보), S-08 행 첫 조사 이전 자막 이동, S-01/S-02/S-08 재구성(이웃 결합·경계 단어 재배정·단어 경계2분할[FR-TEL-02, 쉼/문절 우선·길이 균형, 후반 새id·첫 단어 발화 시각]). 결합/재배정/분할에도 표시 연장. 화자·컷·0.6초 초과 쉼을 넘지 않고 기존 쉼/문장부호 자리는 전각 공백. **규칙에서는 자막 문구·순서 불변**(AI 교정은 다음 2에서). 예외: 최대 표시 시간으로도 읽을 수 없는 맞장구·머뭇거림만의 자막(はい·うん·えっと 등, 일본어만)은 자막 제작 관행대로 표시하지 않음(`Enabled=false`, 문자열·단어 ID 유지, 삭제하지 않음).
   2. AI(설정 LLM=Microsoft Foundry 또는 GitHub Copilot): 규칙으로 못 고친 자막(S-01/S-02/S-08), 연출 텔롭·카드 미등장어/근거/부정(H-07/H-11/S-09)·긴 강조(S-02). 자막은 인식 오류 정정과 머뭇거림·반복 정리로 줄일 수 있음. H 우선·시각순·회당1000건·25건씩 동시4요청(일부 실패도 나머지 사용, 상한 초과분은 재클릭으로 계속). 너무 빠른 자막은 같은 화자의 이웃 자막과 하나로 묶어 줄이는 안도 요청(사이의 다른 화자 맞장구는 표시 안 함). 거부된 안은 이유를 붙여 1회 재요청, AI 수정 뒤 규칙을 다시 적용. 고친 자막이 앞뒤 여유 시간을 바꾸므로 이 과정을 1회 실행에 최대 2번 반복(`Passes`). 문자·앞뒤 전사 전송·대상은 버튼 아래.
@@ -817,7 +819,7 @@ AI 프롬프트도 「직전 행이 완결·질문이며 다음 행이 앞말을
 ### 제약
 
 - 에너지 가중치·척도는 실측을 설명하는 규칙이나 라벨 데이터 평가 안 함. 밝음/애절함 등 감정은 판정하지 않으므로 직접 재선택.
-- 동봉 BtbN master N-128532 arm64 AAC는192kb/s에서 완전무음 후 소리 입력 시 멈춤(128은 안 함). 본출력192이므로 scripts/get-tools.ps1 릴리스 고정 검토(이번 기능 변경 범위 아님). 현재 본출력 음성은 256~512kb/s(원본 음성 비트레이트에 맞춤)이며, 동봉 x64 N-129000은 무음 시작 입력에서 192·256·320·512kb/s 모두 멈추지 않음을 확인.
+- 동봉 FFmpeg(BtbN master 최신판, N-128532, arm64)는 AAC 기본 부호화 방식이 새 `nmr`로 바뀌어, 완전한 무음 뒤에 소리가 시작되는 입력에서 끝나지 않고 CPU를 계속 사용합니다. 192kb/s 스테레오와 본편 범위 확인용 미리보기(16kHz 모노 분석용 음성)에서 확인했습니다. Windows 판은 master 최신판을 받으므로, 미리보기용 AAC 출력(미리보기·본편 범위 확인용 미리보기)에서 이전 기본값 `-aac_coder twoloop`을 지정합니다(`Renderer.AacEncoder`). 이 지정으로 같은 입력이 16kHz 모노에서도 끝납니다. 최종 내보내기(48kHz 스테레오, 256kb/s 이상)는 기본 방식을 유지합니다. `nmr`은 지정한 고정 비트레이트로 출력하지만, `twoloop`은 단순한 소리에서 지정보다 낮아(256kb/s 지정 시 약 240kb/s) PRD의 "256kbps 이상"을 지키지 못하기 때문입니다. 이 조건에서는 무음으로 시작하는 입력도 128~512kb/s 모두 멈추지 않음을 확인했습니다.
 
 ## 20. UI·문서·동영상의 다국어 지원
 
@@ -840,8 +842,8 @@ AI 프롬프트도 「직전 행이 완결·질문이며 다음 행이 앞말을
 - **연결 테스트**: 실제 처리와 같은 엄격한 JSON 스키마로 채팅을 1회 호출하고, 임베딩 배포 이름이 있으면 임베딩도 호출한다. 실패는 실제 응답에서 분류한다(`key_rejected`·`entra_rejected`·`forbidden`·`deployment_not_found`·`endpoint_not_found`·`wrong_model_kind`·`no_structured_output`·`rate_limited`·`timeout`·`unreachable`·`bad_reply` 등). 화면에는 단계별 합격 여부·시간·대처를 표시하고, 공급자의 원문은 접어서 표시한다.
 - **GitHub Copilot**([CopilotCatalog](../../../src/VideoCreator.Core/Selection/AiConnection.cs)): Copilot CLI에 로그인한 GitHub 사용자(권장) 또는 fine-grained personal access token으로 인증한다. SDK에서 해당 계정이 쓸 수 있는 모델, 추론 깊이(Reasoning Effort), 표준·긴 컨텍스트(예: 200K / 1M), 요금(100만 토큰당 크레딧)을 가져와 표시한다. 선택지는 모델마다 달라지며, 모델이 받지 않는 추론 깊이·Context Size는 서버에서도 거부한다. 테스트에서는 선택한 설정으로 실제 응답을 1회 받는다.
 - **저장**([AiSettingsStore.cs](../../../src/VideoCreator.App/AiSettingsStore.cs)): `{DataDir}/ai-settings.json`. appsettings.json보다 우선하며, 「저장한 연결 삭제」로 appsettings.json 설정으로 돌아간다. API 키·토큰은 Windows에서 DPAPI(CurrentUser, 앱 고유 엔트로피)로 암호화한다. 다른 Windows 사용자·다른 PC에서는 복호화할 수 없으며, 그 경우 다시 입력을 요청한다. OS 암호화를 쓸 수 없는 환경에서는 키·토큰 저장을 `secret_storage_unavailable`로 거부한다(PRD NFR-SEC-02). 키 없는 인증은 저장할 수 있다.
-- **Azure Speech**([AzureFastTranscriber.cs](../../../src/VideoCreator.Core/Asr/AzureFastTranscriber.cs)): Azure 연결은 Microsoft Foundry 하나뿐이며 자막도 같은 리소스(`https://<resource>.cognitiveservices.azure.com/`)의 Speech를 쓴다. 별도의 Speech 연결·선택 화면·API는 없다(`/api/settings/ai/speech*` 삭제). Foundry 연결 테스트는 채팅, 지정 시 임베딩, 자막 받아쓰기(합성 무음 1초)를 검증하며 자막이 실패하면 불합격이고 저장하지 않는다. `*.cognitiveservices.azure.com` 이외의 호스트(게이트웨이 등)에는 자격 증명을 전달하지 않으며 이 경우 ASR은 꺼진다. 모델은 `Asr.Model`(기본 MAI-Transcribe-2, 미지원 지역은 표준). `Asr.Endpoint`는 검증용으로 대상을 고정하는 덮어쓰기이며 보통 설정하지 않는다. 이전 버전이 저장한 별도 Speech 설정(`speech`, `use_foundry_speech`)은 읽을 때 무시되고 다음 저장 때 삭제된다. Entra는 `https://cognitiveservices.azure.com/.default`, 키는 `Ocp-Apim-Subscription-Key`를 쓰며 함께 보내지 않는다. LLM 미사용 시에도 이용 가능하며 이때 대상은 시작 설정의 `Llm:Endpoint`이다([Azure 접근 설정](../azure-access.md)).
-- **자막 모델(MAI-Transcribe-2)**: spike 24의 A/B(위 표)에서 MAI-Transcribe-2가 표준 모델보다 우수했으므로 기본값을 `VideoCreator:Asr:Model = "MAI-Transcribe-2"`로 했다(`standard`로 기존 표준 모델 고정). 같은 빠른 전사 API 정의에 `enhancedMode{model, modelOptions{timestamps:"word", transcribeStyle:"verbatim"}}`를 붙인다. 축어(verbatim)는 자막 방침(말 더듬음도 남김)에 맞췄다. MAI는 `diarization.maxSpeakers`를 받지 않으므로 보내지 않는다. MAI의 단어는 1글자·길이 약 80ms 고정값이므로 `Parse`에서 단어 끝을 「다음 단어 시작·문장 끝·시작+0.3초」의 최솟값까지 연장한다(줄이지 않음). 무음 검출과 대조하면 음성 구간 피복은 61%→97%, 0.3초 이상의 간격은 거의 유지된다. 지원 지역은 Central India / East US / North Europe / Southeast Asia / West Europe / West US / West US 2(Japan East는 400 "Enhanced mode with model is currently not supported yet."). 첫 전사 전에 합성 무음 1초로 MAI를 시험하고, 이 400이면 엔드포인트별로 기억하여 표준 모델로 전사한다. 녹음 자체가 400/413(2시간·250MB 상한)으로 거부된 경우에도 표준 모델로 재전송한다. 전사의 `Provider`는 실제로 사용한 모델(`azure-mai-transcribe-2` / `azure-fast-transcription`). 표준 모델로 전환한 경우 작업에 경고를 내고, MAI 지원 엔드포인트로 바꾼 뒤에는 표준 모델로 만든 캐시를 한 번만 다시 만든다. 연결 테스트의 각 단계·설정 화면의 Speech 항목·「Azure에서 선택」의 지역 표시·`/api/health`와 `/api/settings`의 `asr_model`에 사용하는 모델을 표시한다. `run.cmd --check`도 MAI 사용 가능 여부를 진단한다. Azure AI Vision은 사용하지 않으며 MAI에 이미지 분석 모델도 없으므로 대체 대상은 없다.
+- **Azure Speech**([AzureFastTranscriber.cs](../../../src/VideoCreator.Core/Asr/AzureFastTranscriber.cs)): Azure 연결은 Microsoft Foundry 하나뿐이며 자막도 같은 리소스(`https://<resource>.cognitiveservices.azure.com/`)의 Speech를 쓴다. 별도의 Speech 연결·선택 화면·API는 없다(`/api/settings/ai/speech*` 삭제). Foundry 연결 테스트는 채팅, 지정 시 임베딩, 자막 받아쓰기(합성 무음 1초)를 검증하며 자막이 실패하면 불합격이고 저장하지 않는다. `*.cognitiveservices.azure.com` 이외의 호스트(게이트웨이 등)에는 자격 증명을 전달하지 않으며 이 경우 ASR은 꺼진다. 모델은 `Asr.Model`(기본 MAI-Transcribe-2.5, 미지원 지역은 표준). `Asr.Endpoint`는 검증용으로 대상을 고정하는 덮어쓰기이며 보통 설정하지 않는다. 이전 버전이 저장한 별도 Speech 설정(`speech`, `use_foundry_speech`)은 읽을 때 무시되고 다음 저장 때 삭제된다. Entra는 `https://cognitiveservices.azure.com/.default`, 키는 `Ocp-Apim-Subscription-Key`를 쓰며 함께 보내지 않는다. LLM 미사용 시에도 이용 가능하며 이때 대상은 시작 설정의 `Llm:Endpoint`이다([Azure 접근 설정](../azure-access.md)).
+- **자막 모델(MAI-Transcribe-2.5)**: spike 24의 A/B(위 표)에서 MAI-Transcribe-2가 표준 모델보다 우수했으므로 기본값을 `VideoCreator:Asr:Model = "MAI-Transcribe-2.5"`로 했다(`standard`로 기존 표준 모델 고정). 기본값은 현재 MAI-Transcribe-2.5(같은 API에서 `enhancedMode.model='MAI-Transcribe-2.5'`, 65개 언어, 구문 목록은 최대 10,000단어. 출처 learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe. southeastasia에서 실제 접속 HTTP 200 확인)이며, 기존 MAI-Transcribe-2도 `VideoCreator:Asr:Model`로 선택할 수 있다. v2.5의 단어 시각은 실제 음성으로 검증하지 않았으므로 단어 끝 연장(0.3초)은 유지한다. 같은 빠른 전사 API 정의에 `enhancedMode{model, modelOptions{timestamps:"word", transcribeStyle:"verbatim"}}`를 붙인다. 축어(verbatim)는 자막 방침(말 더듬음도 남김)에 맞췄다. MAI는 `diarization.maxSpeakers`를 받지 않으므로 보내지 않는다. MAI의 단어는 1글자·길이 약 80ms 고정값이므로 `Parse`에서 단어 끝을 「다음 단어 시작·문장 끝·시작+0.3초」의 최솟값까지 연장한다(줄이지 않음). 무음 검출과 대조하면 음성 구간 피복은 61%→97%, 0.3초 이상의 간격은 거의 유지된다. 지원 지역은 Central India / Central US / East US / North Europe / Southeast Asia / Sweden Central / West Europe / West US / West US 2(Japan East는 400 "Enhanced mode with model is currently not supported yet."). 첫 전사 전에 합성 무음 1초로 MAI를 시험하고, 이 400이면 엔드포인트별로 기억하여 표준 모델로 전사한다. 녹음 자체가 400/413(2시간·250MB 상한)으로 거부된 경우에도 표준 모델로 재전송한다. 전사의 `Provider`는 실제로 사용한 모델(`azure-mai-transcribe-2-5` / `azure-fast-transcription`). 표준 모델로 전환한 경우 작업에 경고를 내고, MAI 지원 엔드포인트로 바꾼 뒤에는 표준 모델로 만든 캐시를 한 번만 다시 만든다. 연결 테스트의 각 단계·설정 화면의 Speech 항목·「Azure에서 선택」의 지역 표시·`/api/health`와 `/api/settings`의 `asr_model`에 사용하는 모델을 표시한다. `run.cmd --check`도 MAI 사용 가능 여부를 진단한다. Azure AI Vision은 사용하지 않으며 MAI에 이미지 분석 모델도 없으므로 대체 대상은 없다.
 - Speech 인증 추가 회귀 검증: 인증·V12·다국어·PRD 78건 통과. 인증 헤더 배타성, 실패 시 저장 유지, 다른 호스트·포트의 키 재사용 거부, 프로젝트 언어, 비밀 비공개, 기존 시작 설정 호환성을 확인했다. 실제 Azure Speech·채팅·임베딩은 기존 Entra 권한 계정으로 성공했다. 키 정책·IAM은 변경하지 않았으며 새 공유 사용자의 최소 권한은 검증하지 않았다.
 - **비밀 처리**: `GET /api/settings`는 자격 증명을 포함하지 않고 `has_api_key`·`has_token`만 반환한다. 키 칸을 비운 채 테스트·저장하면 저장된 키를 쓰지만, 저장했을 때와 같은 호스트에만 사용한다(다른 호스트로 보내지 않음). 오류 세부 정보에서 토큰을 제거한다. Entra ID로 바꾸면 저장된 키를 삭제한다. LLM 미사용 모드에서는 LLM 연결 테스트도 보내지 않는다(`local_only`). Speech는 제외한다.
 - API: `POST /api/settings/ai/foundry/test`, `PUT`/`DELETE /api/settings/ai/foundry`, `POST /api/settings/ai/copilot/models`, `POST /api/settings/ai/copilot/test`, `PUT`/`DELETE /api/settings/ai/copilot`([AiConnectionApi.cs](../../../src/VideoCreator.App/AiConnectionApi.cs)). 테스트 또는 저장 실패는 HTTP 422로 단계별 결과를 반환한다.

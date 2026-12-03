@@ -42,6 +42,7 @@
 | Only “signal-based” candidates | LLM unconfigured/unavailable/invalid responses; fallback keeps running but does not understand content |
 | Quiet important scene absent | Choose Full text. Without AI, volume dominates; consider AI settings/another pattern |
 | `E-SOL-INFEASIBLE` | No feasible range; try more speech/longer footage or another pattern |
+| `E-TELOP-SUMMARY`, scene summary could not be generated | An AI connection is required. Invalid summaries, including overlength text, receive up to two targeted repairs (three attempts including the initial generation), with the previous text, measured width and validation reason sent to AI for failed scenes only. The limit remains 36 full-width-equivalent characters, including punctuation. If generation still fails, check the scene number, measurements and validation reason shown; configure a missing connection or check the transcript and range when source speech is absent, then regenerate. Truncated subtitles and templates never count as success. Series generation also preserves this error instead of replacing it with the duration-related `E-SOL-INFEASIBLE` |
 | P7/P10 fails | Check simultaneous sources, audio, roles, sync; distinguish screen/presenter for P10 |
 | Series fails | Check speech source, supported pattern, count/duration; review within-topic split warnings |
 | “Preview is outdated” | Plan changes are saved; refresh preview before judging |
@@ -92,13 +93,13 @@ When you add a video, a sound check runs in the background (about a minute even 
 |---|---|---|
 | Distortion (periodic) | After a wireless microphone loses its link, one channel's sound is damaged in a regular pattern (rough, gritty voice) | The damaged samples are interpolated and the audio goes through the Sidon repair model. Training adapted to this speaker is run on the healthy part and used only when it is shown to help |
 | Distortion (clipping) | The sound was too loud and the waveform is flattened at full scale | Repaired with Sidon |
-| Dropout (missing sound) | Complete silence of 10 ms or more | Short ones are interpolated. Longer ones in the middle of speech are filled from the other microphone, which also picked up the same voice |
+| Dropout (missing sound) | Complete silence of 10 ms or more | The inaudible stretch is measured, including the fades a wireless receiver puts around the silence. Short ones are interpolated. Longer ones are filled from the other microphone when it picked up the same voice, or, when both dropped out, from the voice on both sides and the surrounding sound (room tone). The result is measured again, and anything still far below the surrounding sound is filled again |
 
 Nothing else is needed from you. **Just press Generate**: repair, then captions and loudness are measured again, then automatic editing.
 
 - The first time only, the repair components (about 3 GB: PyTorch and the repair model) are downloaded to this PC. Your audio is never sent outside the PC. If your network or company rules prevent the download, ask your administrator and include the warning.
 - Time: about 20 minutes for a 37-minute two-person recording with a GPU. Much longer without one.
-- Dropouts that could not be repaired for certain (for example silence on both channels) are listed with their times in the generation warnings. Listen to them. In the generation settings, “Gaps the repair could not fill” lets you keep them (default), cut all of them out, or cut only the ones you select. Removed parts are closed up, and captions and telops follow the shortened timeline. The list appears after the first generation has repaired the sound.
+- The words in a stretch where both channels dropped out were never recorded, so the filled sound is estimated (the generation result says how many stretches were filled). Only a stretch that is still silent after the final check is listed with its time in the warnings. In the generation settings, “Stretches where the recording dropped out” lets you keep them (default), cut all of them out, or cut only the ones you select. Removed parts are closed up, and captions and telops follow the shortened timeline. The list appears after the first generation has repaired the sound.
 - The original video file is not changed. The repaired audio goes into a working copy (picture unchanged) that the app makes in its own folder.
 - To switch automatic repair off, set `VideoCreator:AudioRepair:Enabled` to `false` in the settings file (the warning still appears, and the audio is used as it is).
 

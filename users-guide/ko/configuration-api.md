@@ -25,7 +25,7 @@ UI 표시 언어는 브라우저의 언어 선택으로 저장합니다. 동영�
 | FfmpegBin / FontsDir / PresetsDir | 미지정 시 저장소 상위의 tools 등 탐색 |
 | FaceModel / UpscaleModel | 미지정 시 tools의 UltraFace / Real-ESRGAN 모델 |
 | LocalOnly | `false`. `true`이면 LLM 미사용 고정. ASR은 중지하지 않음 |
-| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2`. Provider가 azure이고 Microsoft Foundry 연결이 있으면 ASR 활성(전송 대상·인증은 Foundry와 동일, 별도 Endpoint 설정 없음. `Asr.Endpoint`는 검증용으로 대상을 고정하는 덮어쓰기이며 보통 설정하지 않음). 실제 전사 언어에는 프로젝트의 `language`(동영상 언어)를 우선 사용 |
+| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`. Provider가 azure이고 Microsoft Foundry 연결이 있으면 ASR 활성(전송 대상·인증은 Foundry와 동일, 별도 Endpoint 설정 없음. `Asr.Endpoint`는 검증용으로 대상을 고정하는 덮어쓰기이며 보통 설정하지 않음). 실제 전사 언어에는 프로젝트의 `language`(동영상 언어)를 우선 사용 |
 | Llm.TenantId | 미지정 시 Azure Identity 기본값. Entra ID 테넌트이며 화면에 저장한 연결이 우선 |
 | Llm.Provider | `azure-openai`. `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 빈 값 / `gpt-chat-latest`. 본인 배포 이름 설정 |
@@ -46,7 +46,7 @@ dotnet run --project src\VideoCreator.App -c Release
 
 ## 설정의 수명
 
-- MAI-Transcribe-2는 별도 모델 배포가 아니라 [지원 지역의 Speech 리소스](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)를 통해 사용합니다. 자막은 Microsoft Foundry와 같은 리소스의 Speech를 쓰므로 별도 연결 설정은 없습니다(모델은 `Asr.Model`). Foundry의 연결 테스트와 저장에서 자막 받아쓰기도 확인하고 응답한 모델을 표시합니다. 미지원 지역에서는 표준 모델로 전환되므로 테스트 결과의 모델을 확인하세요. 사용량 기반 요금이며 Azure 예산 알림은 지출의 하드 상한이 아닙니다.
+- MAI-Transcribe-2.5는 별도 모델 배포가 아니라 [지원 지역의 Speech 리소스](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)를 통해 사용합니다. 자막은 Microsoft Foundry와 같은 리소스의 Speech를 쓰므로 별도 연결 설정은 없습니다(모델은 `Asr.Model`). Foundry의 연결 테스트와 저장에서 자막 받아쓰기도 확인하고 응답한 모델을 표시합니다. 미지원 지역에서는 표준 모델로 전환되므로 테스트 결과의 모델을 확인하세요. 사용량 기반 요금이며 Azure 예산 알림은 지출의 하드 상한이 아닙니다.
 - LLM 방식 및 Foundry/Copilot 연결은 `DataDir/ai-settings.json`에 저장되어 재시작 후에도 시작 설정보다 우선합니다. 연결은 테스트 통과 후 저장하며 삭제하면 시작 설정으로 돌아갑니다. 이전 버전에서 따로 저장한 Speech 연결은 사용되지 않고 다음 저장 때 삭제됩니다. 키·토큰은 Windows DPAPI로 암호화하고 미지원 OS에서는 비밀 저장을 거부합니다.
 - 화면에서 바꾼 프로젝트 저장 위치는 Store의 setting에 영구 저장됩니다. 시작 설정보다 우선합니다.
 - 화면에서 선택한 패턴·생성 옵션은 프로젝트별로 Store에 저장하고 재시작 후에도 복원합니다. 생성 시 Job.Options에도 기록합니다.

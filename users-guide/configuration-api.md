@@ -23,7 +23,7 @@ UIの表示言語はブラウザーの言語切り替えで保存します。動
 | FfmpegBin / FontsDir / PresetsDir | 未指定ならリポジトリ上位のtools等を探索 |
 | FaceModel / UpscaleModel | 未指定ならtoolsのUltraFace / Real-ESRGANモデル |
 | LocalOnly | `false`。`true`ならLLMを使わないことを固定。ASRは停止しない |
-| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2`。Providerがazureで、Microsoft Foundry の接続があるとASR有効（送信先・認証は Foundry と同じ。別のEndpoint設定はなし。`Asr.Endpoint` は検証用に送信先を固定する上書きで、通常は設定しません）。アプリからの生成ではプロジェクトの `language` が Locale より優先されます |
+| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`。Providerがazureで、Microsoft Foundry の接続があるとASR有効（送信先・認証は Foundry と同じ。別のEndpoint設定はなし。`Asr.Endpoint` は検証用に送信先を固定する上書きで、通常は設定しません）。アプリからの生成ではプロジェクトの `language` が Locale より優先されます |
 | Llm.TenantId | 未指定ならAzure Identityの既定。Entra IDで使うテナント。画面に保存した接続の設定が優先 |
 | Llm.Provider | `azure-openai`。`azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 空 / `gpt-chat-latest`。自分のデプロイ名を設定 |
@@ -44,7 +44,7 @@ dotnet run --project src\VideoCreator.App -c Release
 
 ## 設定の寿命
 
-- MAI-Transcribe-2 は個別のモデルデプロイではなく、[対応リージョンの Speech リソース](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)から利用します。字幕は Microsoft Foundry と同じリソースの Speech を使うため、別の接続設定はありません（モデルは `Asr.Model`）。Foundry の「接続テスト」「テストして保存」で字幕の書き起こしも確認し、使われたモデル名を表示します。非対応リージョンでは標準モデルへ切り替わるため、テスト結果のモデル名を確認してください。従量課金で、Azure の予算アラートは利用額のハード上限ではありません。
+- MAI-Transcribe-2.5 は個別のモデルデプロイではなく、[対応リージョンの Speech リソース](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)から利用します。字幕は Microsoft Foundry と同じリソースの Speech を使うため、別の接続設定はありません（モデルは `Asr.Model`）。Foundry の「接続テスト」「テストして保存」で字幕の書き起こしも確認し、使われたモデル名を表示します。非対応リージョンでは標準モデルへ切り替わるため、テスト結果のモデル名を確認してください。従量課金で、Azure の予算アラートは利用額のハード上限ではありません。
 - LLM方式・Foundry／Copilotの画面設定は `DataDir/ai-settings.json` に保存され、再起動後も起動設定より優先。接続情報はテスト合格後に保存。保存した接続を削除すると起動設定へ戻ります。旧版で保存した個別の Speech 接続は使われず、次の保存で消えます。キー・トークンはWindows DPAPIで暗号化し、非対応OSでは保存を拒否します。
 - プロジェクト保存先の画面変更はStoreのsettingに永続化。起動設定より優先。
 - パターン・生成オプションの画面選択はプロジェクトごとにStoreへ保存し、再起動後も復元。生成時にはJob.Optionsにも記録。

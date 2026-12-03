@@ -47,6 +47,8 @@ App과 Tests는 `net10.0-windows`, Core는 `net10.0`입니다. [App csproj](../.
 7. **편집**: PlanEditor 등으로 계획 갱신, 이력 저장, 계획 QA 재실행. 미리 보기는 명시적으로 업데이트합니다. 계획이 바뀌면 후보 승인 지문이 일치하지 않습니다.
 8. **최종 출력**: 계획의 하드 QA를 먼저 확인합니다. 1080×1920 합성, 음량 조절, 최종 QA 후 모든 하드 결과가 pass일 때만 게시용 출력을 확정하고 SRT·ASS·계획·썸네일·메타데이터를 만듭니다.
 
+가로 영상의 「인물 중심으로 확대」는 기본 꺼짐입니다. [SpeakerFaceAnalysis](../../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)는 안정적인 두 얼굴 위치와 여러 긴 발화의 입 주변 움직임을 로컬에서 비교하여 충분히 일치할 때만 좌우와 화자를 연결합니다. 시선이나 신원은 감지하지 않으며 움직임을 잘못 판별할 수 있습니다. [PeopleReframe](../../src/VideoCreator.Core/Planning/PeopleReframe.cs)는 한두 사람의 구도와 긴 발화 중 확대를 계획하고, 근거 부족·세 명 이상·화면 자료·PiP 등은 모두 또는 원래 구도를 유지합니다. 0.8초의 부드러운 전환과 화질 기반 확대 한도를 사용하며 [TelopLayout](../../src/VideoCreator.Core/Rendering/TelopLayout.cs)은 변경된 구도에 얼굴을 투영합니다. 설정은 새 생성에만 적용되므로 미리보기에서 구도와 화자 대응을 확인하세요.
+
 **설계 경계**: AI는 구간·문안을 제안합니다. Renderer는 확정된 계획과 원본으로 영상을 만듭니다. LLM 프롬프트만으로 품질 제약을 보장하지 않습니다. 원음 의미와 권리의 최종 판단은 사용자에게 남깁니다.
 
 ## 3. 데이터 모델과 영구 저장
@@ -140,7 +142,7 @@ dotnet test --project tests\VideoCreator.Tests
 | 구성 요소 | 위치 | 역할 |
 |---|---|---|
 | 판정 | `VideoCreator.Core/Audio/AudioHealth.cs` | 오디오를 한 번 디코딩해 판정합니다. 주기적 왜곡은 “32개 샘플 위치별 2차 차분 크기”의 편차로, 클리핑은 최대 진폭 연속 구간으로, 음 끊김은 완전한 0의 연속으로 찾습니다. 결과는 `audio-health.v1.json`에 캐시합니다 |
-| 복구 | `audio-repair/vcrepair`(Python) | 손상된 위치 보간, Sidon(도쿄대학, MIT), 시간 어긋남 보정 순으로 처리합니다. 시간 어긋남 보정에는 python-soxr를 사용합니다. PyPI에 Windows ARM64 빌드가 없어 소스에서 빌드한 ARM64 빌드(`audio-repair/wheels`, `scripts/build-soxr-arm64.ps1`로 다시 생성)를 포함하며, 설치 전에 SHA-256을 확인합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 작은 보정 망을 추가 학습하고 개선이 확인된 경우에만 사용합니다 |
+| 복구 | `audio-repair/vcrepair`(Python) | 음 끊김 구간 측정(완전한 0 앞뒤로 주변 소리보다 10 dB 이상 작은 부분까지 포함), 손상된 위치와 짧은 음 끊김 보간, 긴 음 끊김 메우기(다른 마이크의 같은 목소리, 또는 앞뒤 목소리의 연장과 주변 소리), Sidon(도쿄대학, MIT), 시간 어긋남 보정, 복구 후 확인(떨어진 부분이 남으면 다시 메움) 순으로 처리합니다. 시간 어긋남 보정에는 python-soxr를 사용합니다. PyPI에 Windows ARM64 빌드가 없어 소스에서 빌드한 ARM64 빌드(`audio-repair/wheels`, `scripts/build-soxr-arm64.ps1`로 다시 생성)를 포함하며, 설치 전에 SHA-256을 확인합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 작은 보정 망을 추가 학습하고 개선이 확인된 경우에만 사용합니다 |
 | 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v1/`에 만들어 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
 | 준비 | `PythonAudioRepairer` | 처음 사용할 때 uv로 전용 Python 3.12와 PyTorch를 준비합니다. Windows에서 CUDA 드라이버와 GPU 호환성을 확인하여 x64는 호환되는 CUDA 12.8 / 12.4 / 11.8 버전을, ARM64는 지원 시 네이티브 CUDA 13.4 버전을 선택합니다. ARM64 네이티브 버전이 호환되지 않으면 호환되는 x64 GPU 버전을 에뮬레이션으로 실행합니다. 사용 가능한 CUDA GPU가 없으면 CPU 버전을 사용합니다. 장치·버전별로 환경을 분리하고 SHA-256과 모델 실행 장치를 확인합니다 |
 

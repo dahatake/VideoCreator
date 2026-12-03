@@ -459,7 +459,7 @@ public sealed class AiConnectionTests : IDisposable
         Assert.Equal(AzureFastTranscriber.MaiName, asr.Name);
         Assert.Equal(AzureFastTranscriber.MaiName, (await asr.ProbeAsync(TestContext.Current.CancellationToken)).Provider);
         var body = Assert.Single(handler.Bodies);
-        Assert.Contains("\"enhancedMode\":{\"enabled\":true,\"model\":\"MAI-Transcribe-2\",\"modelOptions\":{\"timestamps\":\"word\",\"transcribeStyle\":\"verbatim\"}}", body);
+        Assert.Contains("\"enhancedMode\":{\"enabled\":true,\"model\":\"MAI-Transcribe-2.5\",\"modelOptions\":{\"timestamps\":\"word\",\"transcribeStyle\":\"verbatim\"}}", body);
         Assert.DoesNotContain("maxSpeakers", body);   // MAI rejects it with 400
         Assert.Contains("\"diarization\":{\"enabled\":true}", body);
     }

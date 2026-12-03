@@ -14,7 +14,7 @@ const settings = {
   llm_provider: 'azure-openai', local_only: false, copilot_cli: null, asr_configured: true,
   azure_configured: true, azure_deployment: 'gpt-chat-latest', secret_protection: 'dpapi',
   transmission: { llm_disabled: false, asr_endpoint: 'https://shared.cognitiveservices.azure.com', authentication: 'Microsoft Entra ID', llm_destination: 'https://shared.cognitiveservices.azure.com' },
-  speech: { model: 'MAI-Transcribe-2', mai_regions: ['southeastasia'] },
+  speech: { model: 'MAI-Transcribe-2.5', mai_regions: ['southeastasia'] },
   foundry: configured,
   copilot: { source: 'config', auth: 'user' },
 };
@@ -29,7 +29,7 @@ try {
     }
     const body = request.postDataJSON();
     sent.push({ method: request.method(), body });
-    const test = { ok: true, steps: [{ id: 'chat', ok: true, ms: 10 }, { id: 'speech', ok: true, ms: 10, model: 'MAI-Transcribe-2' }], diagnosis: null, endpoint };
+    const test = { ok: true, steps: [{ id: 'chat', ok: true, ms: 10 }, { id: 'speech', ok: true, ms: 10, model: 'MAI-Transcribe-2.5' }], diagnosis: null, endpoint };
     if (request.method() === 'POST') return route.fulfill({ json: test });
     settings.foundry = { source: 'app', endpoint, deployment: body.deployment, auth: body.auth, tenant_id: body.tenant_id, has_api_key: body.auth === 'key', tested_at: new Date().toISOString() };
     return route.fulfill({ json: { test, foundry: settings.foundry } });

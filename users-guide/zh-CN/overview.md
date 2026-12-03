@@ -157,7 +157,7 @@ dotnet run --project src/VideoCreator.App -c Release
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `Asr:Provider` / `Model` | `azure` / `MAI-Transcribe-2` | 字幕使用与 `Llm:Endpoint` 相同的 Microsoft Foundry 资源的 Speech |
+| `Asr:Provider` / `Model` | `azure` / `MAI-Transcribe-2.5` | 字幕使用与 `Llm:Endpoint` 相同的 Microsoft Foundry 资源的 Speech |
 | `Llm:Provider` | `azure-openai` | `azure-openai` / `copilot` / `none`，也可在设置切换 |
 | `Llm:Endpoint` / `Deployment` | — / `gpt-chat-latest` | `https://<resource>.cognitiveservices.azure.com/openai/v1` |
 | `Llm:SingleCallCharBudget` | 12000 | 超出则信号筛选分块（NFR-COST-03），质量优先可增大 |

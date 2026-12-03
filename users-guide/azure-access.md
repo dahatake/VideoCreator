@@ -14,13 +14,13 @@ Storage、Azure SQL は必要ありません。素材・SQLite・描画・顔検
 
 | 用途 | 必要なもの | Entra ID で利用するロール |
 |---|---|---|
-| 字幕の書き起こし（必須） | Azure AI Services / Speech、S0、カスタムサブドメイン。MAI-Transcribe-2 を使うには対応リージョン（下記）。それ以外のリージョンは標準モデル | Cognitive Services Speech User |
+| 字幕の書き起こし（必須） | Azure AI Services / Speech、S0、カスタムサブドメイン。MAI-Transcribe-2.5 を使うには対応リージョン（下記）。それ以外のリージョンは標準モデル | Cognitive Services Speech User |
 | AI 選定・テロップ・投稿文等 | Azure AI Services / Azure OpenAI、Structured Outputs 対応のチャットデプロイ | Cognitive Services OpenAI User |
 | 意味ベースの話題分割 | 同リソースの埋め込みデプロイ（未設定なら語彙ベース） | Cognitive Services OpenAI User |
 
-字幕の書き起こしは、既定で Microsoft の音声認識モデル **MAI-Transcribe-2** を使います。
+字幕の書き起こしは、既定で Microsoft の音声認識モデル **MAI-Transcribe-2.5** を使います。
 Azure Speech の Fast Transcription API に `enhancedMode` を付けて呼ぶため、デプロイの作成は不要です。
-MAI-Transcribe-2 が使えるリージョンは Central India、East US、North Europe、Southeast Asia、
+MAI-Transcribe-2.5 が使えるリージョンは Central India、Central US、East US、North Europe、Southeast Asia、Sweden Central、
 West Europe、West US、West US 2 です（2026-11 時点。Japan East は未対応）。
 対応外のリージョンや、2 時間・250 MB 以上の録音では、自動で標準モデルに切り替え、
 接続テスト・設定画面・ジョブの警告にその旨を表示します。標準モデルに固定するには
@@ -35,11 +35,11 @@ Foundry のプロジェクト、Video Indexer、Event Grid、追加のマネー�
 - サブスクリプション: `dahatake Internal Subscription`
   (`0e930937-43f5-484d-ba9e-1dd1151cf7ba`)
 - テナント: `16b3c013-d300-468d-ac64-7eda0820b6d3`
-- リソースグループ: `rg-videocreator-jpe`
-- リソース（1つだけ）: `videocreator-mai-9709`（AIServices / S0 / Southeast Asia）。
-  チャット・埋め込み・画像生成・字幕（MAI-Transcribe-2）をすべてこの1つで賄います。
+- リソースグループ: `rg-videocreator-speech`
+- リソース（1つだけ）: `videocreator-speech-0e93`（AIServices / S0 / Southeast Asia）。
+  チャット・埋め込み・画像生成・字幕（MAI-Transcribe-2.5）をすべてこの1つで賄います。
   以前の `videocreator-ai-40800` は削除し、purge も済ませました。
-- Foundry / Speech の送信先: `https://videocreator-mai-9709.cognitiveservices.azure.com/`
+- Foundry / Speech の送信先: `https://videocreator-speech-0e93.cognitiveservices.azure.com/`
 - チャット: `gpt-chat-latest`
 - 埋め込み: `text-embedding-3-large`
 - Viva Engage 画像: `FLUX-1.1-pro`
@@ -154,7 +154,7 @@ az login --tenant 16b3c013-d300-468d-ac64-7eda0820b6d3
    選ばなかった方式の入力欄は隠れます。続けて、エンドポイント、チャット・埋め込み・Viva Engage 画像の
    デプロイ名、テナント ID を入力します。**接続テスト**で確認し、**テストして保存**します。
 2. 接続テストはチャット・埋め込み・字幕の書き起こし（Speech）を確認します。
-   字幕の書き起こしに失敗すると保存できません。MAI-Transcribe-2 の対応リージョン外では標準モデルになります。
+   字幕の書き起こしに失敗すると保存できません。MAI-Transcribe-2.5 の対応リージョン外では標準モデルになります。
 3. 旧版で個別に保存した Speech 接続は使われず、次に設定を保存したときに消えます。
 
 #### Azure から選ぶ（エンドポイント・デプロイ名を入力しない）
@@ -215,8 +215,8 @@ OS 暗号化を実装していない環境ではキーの保存を拒否しま�
 - 保存後に開始する処理から適用されます。処理中のジョブの接続は切り替えません。
 - Speech のテストは、生成と同じ Fast Transcription API に **合成した1秒の無音**
   を送ります。利用者の音声は送りません。字幕生成と同じ認証・経路の疎通検証であり、
-  実動画の認識精度の保証ではありません。結果には使うモデル（MAI-Transcribe-2 か標準）を表示します。
-- 「標準モデルで書き起こします」と出る場合は、そのリソースのリージョンが MAI-Transcribe-2 に
+  実動画の認識精度の保証ではありません。結果には使うモデル（MAI-Transcribe-2.5 か標準）を表示します。
+- 「標準モデルで書き起こします」と出る場合は、そのリソースのリージョンが MAI-Transcribe-2.5 に
   対応していません。**Azure から選択** の一覧にも対応の有無を表示します。
 - Foundry はチャットの厳密な JSON Schema 応答と、指定時には埋め込みをテストします。
 - LLM 不使用でも Speech は必要です。Speech の接続テスト・保存はこのモードでもできます。
@@ -233,5 +233,5 @@ OS 暗号化を実装していない環境ではキーの保存を拒否しま�
 公式根拠:
 [Speech RBAC](https://learn.microsoft.com/azure/ai-services/speech-service/role-based-access-control) /
 [Fast Transcription](https://learn.microsoft.com/azure/ai-services/speech-service/fast-transcription-create) /
-[MAI-Transcribe-2](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
+[MAI-Transcribe-2.5](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
 [Azure OpenAI RBAC](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/role-based-access-control)。

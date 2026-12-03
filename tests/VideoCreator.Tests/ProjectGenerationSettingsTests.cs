@@ -71,6 +71,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
             scene_descriptions = true,
             program_name = "  Hubらじお ",
             today_agenda = true,
+            people_focus = true,
             make_engage_image = true,
             engage_image_deployment = "engage-gpt-image",
             mask_words = new[] { "秘密の語" },
@@ -96,6 +97,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         Assert.True(saved.SceneDescriptions);
         Assert.Equal("Hubらじお", saved.ProgramName);
         Assert.True(saved.TodayAgenda);
+        Assert.True(saved.PeopleFocus);
         Assert.True(saved.MakeEngageImage);
         Assert.Equal("engage-gpt-image", saved.EngageImageDeployment);
         Assert.Equal(["秘密の語"], saved.MaskWords);

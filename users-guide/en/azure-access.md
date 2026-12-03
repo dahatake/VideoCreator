@@ -15,13 +15,13 @@ Azure service to provision.
 
 | Purpose | Requirement | Entra ID role |
 |---|---|---|
-| Caption transcription (required) | Azure AI Services / Speech, S0, custom subdomain. MAI-Transcribe-2 requires a supported region (below); other regions use the standard model | Cognitive Services Speech User |
+| Caption transcription (required) | Azure AI Services / Speech, S0, custom subdomain. MAI-Transcribe-2.5 requires a supported region (below); other regions use the standard model | Cognitive Services Speech User |
 | AI selection, telops, post copy | Azure AI Services / Azure OpenAI with a Structured Outputs-capable chat deployment | Cognitive Services OpenAI User |
 | Semantic topic boundaries | Embedding deployment in the same resource; vocabulary-based detection if unset | Cognitive Services OpenAI User |
 
-Caption transcription uses Microsoft's speech recognition model **MAI-Transcribe-2** by default.
+Caption transcription uses Microsoft's speech recognition model **MAI-Transcribe-2.5** by default.
 It calls the Azure Speech Fast Transcription API with `enhancedMode`, so no deployment is needed.
-MAI-Transcribe-2 is available in Central India, East US, North Europe, Southeast Asia,
+MAI-Transcribe-2.5 is available in Central India, Central US, East US, North Europe, Southeast Asia, Sweden Central,
 West Europe, West US and West US 2 (as of 2026-11; Japan East is not supported).
 In unsupported regions, or for recordings of 2 hours / 250 MB or more, the app automatically
 switches to the standard model and says so in the connection test, settings screen and job warnings.
@@ -36,11 +36,11 @@ the current execution path. Existing resources do not need to be deleted.
 - Subscription: `dahatake Internal Subscription`
   (`0e930937-43f5-484d-ba9e-1dd1151cf7ba`)
 - Tenant: `16b3c013-d300-468d-ac64-7eda0820b6d3`
-- Resource group: `rg-videocreator-jpe`
-- Resource (the only one): `videocreator-mai-9709` (AIServices / S0 / Southeast Asia).
-  It serves chat, embeddings, image generation and captions (MAI-Transcribe-2).
+- Resource group: `rg-videocreator-speech`
+- Resource (the only one): `videocreator-speech-0e93` (AIServices / S0 / Southeast Asia).
+  It serves chat, embeddings, image generation and captions (MAI-Transcribe-2.5).
   The former `videocreator-ai-40800` was deleted and purged.
-- Foundry / Speech destination: `https://videocreator-mai-9709.cognitiveservices.azure.com/`
+- Foundry / Speech destination: `https://videocreator-speech-0e93.cognitiveservices.azure.com/`
 - Chat deployment: `gpt-chat-latest`
 - Embeddings: `text-embedding-3-large`
 - Viva Engage image: `FLUX-1.1-pro`
@@ -153,7 +153,7 @@ Captions (Azure Speech) use the same resource; there is no separate Speech conne
    image deployment names and the tenant ID.
 2. Use **Test connection**, then **Test and save**. The test checks chat, embeddings and caption
    transcription (Speech); a connection whose caption transcription fails is not saved. Outside the
-   MAI-Transcribe-2 regions the standard model is used. Testing alone does not save.
+   MAI-Transcribe-2.5 regions the standard model is used. Testing alone does not save.
 3. A separate Speech connection saved by an older version is ignored and removed on the next save.
 
 #### Choose from Azure (no typing of endpoints or deployment names)
@@ -214,9 +214,9 @@ does not automatically fall back to another authentication method.**
 - Speech testing sends **one second of synthetic silence** through the same fast
   transcription API as generation; it does not send user audio. This verifies
   authentication/connectivity, not recognition accuracy on real media. The result shows
-  which model will be used (MAI-Transcribe-2 or standard).
+  which model will be used (MAI-Transcribe-2.5 or standard).
 - If you see "Transcribing with the standard model", the resource's region does not support
-  MAI-Transcribe-2. The **Select from Azure** list also shows whether each region is supported.
+  MAI-Transcribe-2.5. The **Select from Azure** list also shows whether each region is supported.
 - Foundry testing checks strict JSON Schema chat output and the embedding
   deployment when specified.
 - LLM-disabled mode still needs Speech. Speech tests and saves remain enabled.
@@ -232,5 +232,5 @@ does not automatically fall back to another authentication method.**
 Official references:
 [Speech RBAC](https://learn.microsoft.com/azure/ai-services/speech-service/role-based-access-control) /
 [Fast transcription](https://learn.microsoft.com/azure/ai-services/speech-service/fast-transcription-create) /
-[MAI-Transcribe-2](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
+[MAI-Transcribe-2.5](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
 [Azure OpenAI RBAC](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/role-based-access-control).

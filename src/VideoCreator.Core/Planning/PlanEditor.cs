@@ -223,8 +223,8 @@ public static partial class PlanEditor
         var oldTelop = plan.Telops.FirstOrDefault(t => t.Id == target);
         if (oldTelop?.SummarySource != null)
         {
-            if (text.Length == 0 || JapaneseText.DisplayWidth(text) > SceneDescriptionPlanner.MaxDescriptionWidth)
-                throw new ArgumentException($"概要文は空にせず、全角換算{SceneDescriptionPlanner.MaxDescriptionWidth}字以内にしてください");
+            if (text.Length == 0 || JapaneseText.DisplayWidth(text) > SceneDescriptionPlanner.HardMaxDescriptionWidth)
+                throw new ArgumentException($"概要文は空にせず、全角換算{SceneDescriptionPlanner.HardMaxDescriptionWidth}字以内にしてください");
         }
         else if (text.Length > MaxTelopLength) throw new ArgumentException($"テロップは{MaxTelopLength}文字以内にしてください");
         var old = oldTelop?.Text;

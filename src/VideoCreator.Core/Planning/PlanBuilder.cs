@@ -10,7 +10,8 @@ public sealed record PlanRequest(
     IReadOnlyList<SourceAsset> Assets, SourceAsset Master, string ProjectId, Job Job,
     IReadOnlyDictionary<string, List<FaceSample>> Faces, BgmTrack? Bgm, IHighlightSelector? Llm,
     IReadOnlyList<Interval>? OverrideSegments = null, IReadOnlyList<Interval>? Bursts = null, SeriesPart? Part = null, BrandKit? Kit = null, ScreenContext? Screen = null,
-    IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null, IReadOnlyList<SourceAsset>? IntroductionAssets = null);
+    IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null, IReadOnlyList<SourceAsset>? IntroductionAssets = null,
+    IReadOnlyDictionary<string, SpeakerFaceMap>? SpeakerFaces = null);
 
 /// <summary>Candidate → EditPlan. Dispatches on preset.Planner, then reframes, adds telops, BGM and SFX (PRD FR-SOL, FR-SWT, FR-SPD, FR-BGM, FR-AUD).</summary>
 public static class PlanBuilder
@@ -46,7 +47,7 @@ public static class PlanBuilder
         bool keepBody = window != null && !p.Short && r.Part == null;
         if (window != null && segs.Any(s => s.T0 < window.Range.T0 || s.T1 > window.Range.T1 || s.Length < 0.1))
             throw new PlanException("E-TRIM-RANGE", "編集区間は保存した本編範囲内にしてください。");
-        // gaps the sound repair could not fill, when the user chose to cut them
+        // stretches where the recording dropped out (filled with estimated sound by the repair), when the user chose to cut them
         var uncutSegs = segs;
         var gapCuts = VideoCreator.Audio.AudioGapCuts.Resolve(master, r.Job.Options.AudioGapCut, r.Job.Options.AudioGapIds);
         if (gapCuts.Count > 0)
@@ -55,7 +56,7 @@ public static class PlanBuilder
             var applied = VideoCreator.Audio.AudioGapCuts.Applied(segs, gapCuts);
             if (applied.Count > 0 && cutSegs.Sum(x => x.Length) < segs.Sum(x => x.Length) - 1e-6)
             {
-                notes.Add($"修復できなかった音切れ {applied.Count} か所を編集から除きました");
+                notes.Add($"録音が途切れていた {applied.Count} か所を編集から除きました");
                 segs = cutSegs;
             }
         }
@@ -378,7 +379,7 @@ public static class PlanBuilder
                 {
                     ClipId = $"{c.ClipId}_{k + 1}", SrcIn = Math.Round(s0, 3), SrcOut = Math.Round(s0 + (m1 - m0), 3), AudioIn = Math.Round(m0, 3),
                     TransitionSec = k == 0 ? c.TransitionSec : 0,
-                    Reframe = c.Reframe with { Track = Shift(c.Reframe.Track), TrackY = Shift(c.Reframe.TrackY) },
+                    Reframe = c.Reframe with { Track = Shift(c.Reframe.Track), TrackY = Shift(c.Reframe.TrackY), Motion = PeopleReframe.Shift(c.Reframe.Motion, dt) },
                     Pip = c.Pip is { } pip && byId.TryGetValue(pip.AssetId, out var pa) ? pip with { SrcIn = Math.Round(pa.CameraTime(m0, masterId), 3) } : c.Pip,
                     Panels = c.Panels?.Select(x => byId.TryGetValue(x.AssetId, out var xa) ? x with { SrcIn = Math.Round(xa.CameraTime(m0, masterId), 3) } : x).ToList(),
                 });
@@ -422,8 +423,13 @@ public static class PlanBuilder
 
     static List<Clip> ApplyFaces(List<Clip> clips, PlanRequest r, Canvas canvas, List<string> notes)
     {
-        // face-follow crops a landscape source to 9:16; a landscape canvas shows the whole frame instead
-        if (r.Preset.Reframe != "auto" || r.Faces.Count == 0 || canvas.IsLandscape) return clips;
+        if (r.Preset.Reframe != "auto") return clips;
+        if (canvas.IsLandscape)
+        {
+            if (!r.Job.Options.PeopleFocus || r.Preset.Planner != "speech") return clips;
+            return PeopleReframe.Apply(clips, r.Assets, r.Transcript, r.Faces, r.SpeakerFaces, canvas, notes);
+        }
+        if (r.Faces.Count == 0) return clips;
         var byId = r.Assets.ToDictionary(a => a.Id);
         int followed = 0, eligible = 0; var reasons = new HashSet<string>();
         var res = new List<Clip>();

@@ -113,6 +113,7 @@ Regular output keeps the entire saved body, without internal cuts or speed chang
 | Component | Meaning/caution |
 |---|---|
 | Output orientation | Match the input (default; landscape video → landscape 1920×1080, portrait → portrait 1080×1920) / Portrait 9:16 (1080×1920) / Landscape 16:9 (1920×1080). **To make a vertical short from a landscape video, choose “Portrait 9:16”.** Use opening/closing assets that match the orientation |
+| Focus on people (landscape) | Enable under Output orientation (off by default). In landscape conversation patterns, enlarge one or two stably detected people; when there is sufficient evidence linking two positions to speakers, smoothly move in on the speaker during a long turn and return. If uncertain, keep both people or the original framing; three or more people, screen footage and PiP are not reframed. Gaze and identity are not detected. Enlargement is limited by image quality, so a bust shot is not guaranteed. The setting affects the next generation, not existing candidates or exports. Review framing and speaker correspondence in the preview |
 | Divide into series | Off: highlights; on: whole source into consecutive parts |
 | By count | 2–20; balance lengths at topic boundaries |
 | By duration | 1–60 min, 0.5 min step; approximate, not identical |
@@ -241,18 +242,27 @@ Per-video review screen of step “3 Review & edit” (`#/ep/{id}`). Header butt
 
 ![Review/edit](../images/screen-review.svg)
 
+The screen uses the same layout as video editing apps: the monitor (preview) and the inspector on top, a full-width timeline below them, and the detailed lists (Audio/BGM, automatic checks, captions and transitions, AI analysis results) further down.
+
+Long timelines initially show about 60 seconds (short videos fit entirely). Choose 10 / 30 / 60 / 300 seconds or Fit in “View span”; − / +, the slider and Ctrl+wheel also zoom. Within the timeline, `+` / `-` zoom and `\` fits the full length. Zoom anchors on the visible playhead; Ctrl+wheel anchors on the pointer. Drag the center of the bottom overview bar to pan the view without seeking, or its edges to zoom. You can also click the bar, focus it and use ←→ / Home / End, or focus either edge and use ←→. Shift+wheel and horizontal scrolling pan too. The visible start/end timecodes appear above the tracks. Dense captions, findings and sound effects occupy separate rows based on their actual displayed widths. Extra rows scroll vertically inside the timeline; track names stay fixed when panning horizontally.
+
 | Component | Meaning/action |
 |---|---|
+| Monitor and playback | Preview video with previous edit point / play-pause / next edit point and a timecode (hours:minutes:seconds:frames). Always linked to the timeline playhead (red line) |
+| Timeline | On the time axis of the exported video, from the top: markers (check findings: red = fail, orange = warning; today's topics and STEP positions) / T2 titles / T1 captions / V2 inset / V1 video (cuts, opening, cards, closing) / A1 speech (transcript words of the used ranges, coloured per speaker) / A2 BGM (music per scene; dark areas are where the BGM is lowered, height = depth) / A3 sound effects. Shown at their exported positions, after the opening and cards have pushed later content back. Overlapping telops get their own rows, hidden ones are hatched, unapproved AI text has a yellow corner mark, items with findings a red or orange top line. A telop across a card shows the card as a hatched gap. An unused card is a dotted mark |
+| Timeline actions | Click or drag the ruler to move the playhead. Click a block to select it (and move there). Drag the left or right edge of a caption or title to change when it shows, or its middle to move it (saved back in body seconds; never shorter than 0.3 s). Snap (on by default) aligns to cuts, speech boundaries, other telops and the playhead; hold Alt while dragging to turn it off. Zoom with − / + / the slider / Ctrl+wheel; “Fit” shows the whole length. Cut points and lengths do not change (they stay as the automatic edit plan made them) |
+| Timeline keys | On the ruler: ←→ one frame, Shift+←→ one second, ↑↓ previous/next edit point, Home/End start/end, Space play/pause. On a block: ←→ previous/next on the track, ↑↓ track above/below, Alt+←→ move a telop by 0.1 s, Alt+Shift+←→ change its end by 0.1 s |
+| Inspector | The selected block and the edits available for it. Telop: text, start/end (body seconds), approve, show, width and speed, evidence, the check findings for it, “Show in the list”. Card: text, approve, use/do not use. Cut: source and source range, speed, framing, inset, scene change. BGM: track, level, rationale. Sound effect: level, delete |
 | Update preview | Rerender after edits; do not judge old preview |
 | Duration/main/total/cut/caption counts | Plan data; total includes enabled inserts |
 | Captions/transitions | One final-time-ordered table for text/opening/transition/reaction cards/closing. Top switches bulk-enable captions/emphasis/headings/onomatopoeia/reactions/opening/transition cards/closing; reactions include overlays and cards |
 | Opening/card rows | Position/duration/text/enabled. Card text ≤20 chars. Freeze full-screen: similar-aspect images fill; others fit over blurred copy |
 | Approve all reactions/cards | Bulk approval is at the top left of the captions and transitions panel; each row's approval and visibility controls are in the leftmost column. Read AI text yourself. Manually rewritten card text is recorded as human-authored |
-| Cuts (video/speed) | Source/duration/speed/face tracking/screen zoom/inset; not general timeline editing |
-| BGM/SFX | Audio/BGM chooses none/per-scene/whole track, speech-to-BGM difference 10–30 LU (10 LU approximate intelligibility floor), nonspeech BGM. Per scene: times, energy/measurements, track (auto/none possible), −12–+6 dB, rationale. Band shows track flow/ducking (height = reduction); blue playback line. Update preview measures actual speech difference (S-15). P5 track locked to beat cuts; volume editable |
+| Cuts (video/speed) | List of source/duration/speed/face tracking/screen zoom/inset. Edits that move cut points or lengths (general timeline editing) are not available |
+| BGM/SFX | Audio/BGM chooses none/per-scene/whole track, speech-to-BGM difference 10–30 LU (10 LU approximate intelligibility floor), nonspeech BGM. Per scene: times, energy/measurements, track (auto/none possible), −12–+6 dB, rationale. The timeline's BGM track shows the music flow and ducking (height of the dark areas = reduction). Update preview measures actual speech difference (S-15). P5 track locked to beat cuts; volume editable |
 | Correct transcript | Words within used range; times unchanged, captions regenerated; manual caption edits may be overwritten |
 | Start/end one sentence earlier/later | Short boundaries; source/duration limits may prevent |
-| Automatic checks | Left of the captions and transitions panel, or above it on narrower screens. Immediate plan QA, not final loudness/resolution |
+| Automatic checks | Left of the captions and transitions panel, or above it on narrower screens. Immediate plan QA, not final loudness/resolution. Findings are also marked on the timeline; pressing a marker or a finding's time selects that item on the timeline |
 | Approve/revoke check review | Save/revoke review record/time |
 | Bulk check approval | Approve performed checks and all captions, cards and ticker items, including disabled items; refresh existing candidate approval. Excludes unrun checks |
 | Approve and export this content | Single video; approve current then export (size follows the output orientation) |

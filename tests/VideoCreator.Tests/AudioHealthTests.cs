@@ -362,7 +362,8 @@ public sealed class AudioHealthTests : IDisposable
             var raw = Path.Combine(workDir, "repaired.f32");
             await Fixtures.Ff!.RunFfmpegCheckedAsync([.. AudioHealth.DecodeArgs(source, 2), "-af", "volume=0.5", "-f", "f32le", "-c:a", "pcm_f32le", raw], ct);
             progress?.Report(new AudioRepairProgress(0.5, "half way"));
-            return new AudioRepairOutcome(raw, 1, "cpu", true, null, [new AudioRepairReview(0, 13.2, 190, "could-not-fill")]);
+            return new AudioRepairOutcome(raw, 1, "cpu", true, null, [new AudioRepairReview(0, 13.2, 190, "could-not-fill")],
+                [new AudioGap(0, 13.1, 13.42), new AudioGap(1, 20.0, 20.3)]);
         }
     }
 
@@ -413,9 +414,12 @@ public sealed class AudioHealthTests : IDisposable
         Assert.Contains(job.Warnings, w => w == "E-AUDIO-SETUP: 初回のみ準備します。");
         Assert.Contains(job.Warnings, w => w.Contains("音声を自動修復しました（この話者向けの追加学習あり）"));
         Assert.Contains(job.Warnings, w => w == "E-AUDIO-REVIEW: 修復しきれていない音切れが1か所あります。聞いて確認してください: L 0:13 (190 ms)");
+        Assert.Contains(job.Warnings, w => w == "damaged.mkv: 録音が途切れていた2か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）");
 
         var used = store.Get<SourceAsset>(Kinds.Asset, asset.Id)!;
         Assert.NotNull(used.AudioRepair);
+        Assert.Equal(2, used.AudioRepair!.Filled);
+        Assert.Equal([new AudioGap(0, 13.1, 13.42), new AudioGap(1, 20.0, 20.3)], used.AudioRepair.Gaps);   // the review gap lies inside a filled stretch: listed once
         Assert.Equal(src, used.OriginalPath);
         Assert.NotEqual(src, used.Path);
         Assert.EndsWith(".mkv", used.Path);
@@ -443,6 +447,14 @@ public sealed class AudioHealthTests : IDisposable
         await runner.RenderAsync(plan, preview: true, Ct);
         Assert.Equal(2, repairer.Calls);
         Assert.True(File.Exists(used.Path));
+
+        // a working copy made by an older repair is not reused: its gaps would come back as they were
+        var stale = store.Get<SourceAsset>(Kinds.Asset, asset.Id)!;
+        store.Put(Kinds.Asset, stale.Id, project.Id, stale with { AudioRepair = stale.AudioRepair! with { Version = AudioRepair.Version - 1 } });
+        var third = await runner.GenerateAsync(Job("job3"), new SyncProgress<JobUpdate>(_ => { }), Ct);
+        Assert.Equal(JobStatus.Ready, third.Status);
+        Assert.Equal(3, repairer.Calls);
+        Assert.Equal(AudioRepair.Version, store.Get<SourceAsset>(Kinds.Asset, asset.Id)!.AudioRepair!.Version);
     }
 
     [Fact]

@@ -183,7 +183,7 @@ jobs:
             echo "2. Download only the executable for your OS / CPU and start it. The UI opens at http://127.0.0.1:8765/ (another free port if 8765 is taken);"
             echo "   keep the console open, press Ctrl+C there to stop. Starting it again while it runs opens the running one."
             echo "3. In the app: **Settings > AI connections > Microsoft Foundry > Choose from Azure**, pick your resource and choose **Test and save**."
-            echo "   Captions use Speech on the same resource. Ready when the header shows \`Transcription: MAI-Transcribe-2\` (or the standard model)."
+            echo "   Captions use Speech on the same resource. Ready when the header shows \`Transcription: MAI-Transcribe-2.5\` (or the standard model)."
             echo
             echo "Administrators can instead put \`appsettings.json\` next to the executable and set \`VideoCreator:Llm:Endpoint\`"
             echo "(\`https://<resource>.cognitiveservices.azure.com/openai/v1\`) and \`Llm:Deployment\`, or use environment variables such as"

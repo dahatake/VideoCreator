@@ -15,7 +15,7 @@ PC에서 영상을 선택하고 편집 패턴을 지정한 뒤 후보를 확인�
 - **Windows 10/11(x64) 또는 Windows 11(ARM64) PC, 인터넷, 저장 공간**: 회사의 설치 규정을 따르세요. Apple Silicon용 macOS 버전도 있습니다([상세 개요](overview.md#단일-실행-파일windows--macos)).
 - **관리자의 인계**: 사용할 Microsoft Foundry 리소스 이름(필요하면 테넌트 ID), 사용 역할 부여, 비용 담당자, 문의처를 확인하세요. 접속 주소를 모르면 추측하지 말고 관리자에게 요청합니다.
 
-> **로컬 앱도 완전한 오프라인은 아닙니다.** 일반적으로 음성을 Azure Speech(기본 모델은 MAI-Transcribe-2)로 보내고, AI를 사용하면 전사문도 설정된 서비스로 보냅니다. LLM을 꺼도 Speech 통신은 남습니다. 키·토큰을 문서나 문의에 붙여 넣지 마세요.
+> **로컬 앱도 완전한 오프라인은 아닙니다.** 일반적으로 음성을 Azure Speech(기본 모델은 MAI-Transcribe-2.5)로 보내고, AI를 사용하면 전사문도 설정된 서비스로 보냅니다. LLM을 꺼도 Speech 통신은 남습니다. 키·토큰을 문서나 문의에 붙여 넣지 마세요.
 
 ## 설치하기(3단계)
 
@@ -23,7 +23,7 @@ PC에서 영상을 선택하고 편집 패턴을 지정한 뒤 후보를 확인�
 
 1. 터미널에서 `winget install -e --id Microsoft.AzureCLI`를 실행하고 **터미널을 다시 연 뒤** `az login`으로 로그인합니다.
 2. [최신 릴리스](https://github.com/dahatake/VideoCreator/releases/latest)에서 `VideoCreator.exe`(ARM64 PC는 `VideoCreator-<버전>-win-arm64.exe`)를 다운로드하고 더블 클릭합니다. SmartScreen이 표시되면 **추가 정보** → **실행**.
-3. 열린 브라우저에서 **설정** → **AI 연결** → **Azure에서 선택**으로 리소스를 선택하고 **테스트 후 저장**을 누릅니다. 화면 위쪽이 `받아쓰기: MAI-Transcribe-2`처럼 바뀌면 준비 완료입니다.
+3. 열린 브라우저에서 **설정** → **AI 연결** → **Azure에서 선택**으로 리소스를 선택하고 **테스트 후 저장**을 누릅니다. 화면 위쪽이 `받아쓰기: MAI-Transcribe-2.5`처럼 바뀌면 준비 완료입니다.
 
 소스에서 실행하는 개발자는 저장소의 `run.cmd`를 더블 클릭하면 설정 스크립트가 필요한 도구를 설치합니다([빠른 시작의 부록](quickstart.md#부록-소스-버전runcmd으로-실행하기)).
 

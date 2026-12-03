@@ -80,7 +80,7 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
    1. Leave **Authentication** as **Microsoft Entra ID (recommended)**.
    2. Choose **Choose from Azure** and select the resource your administrator told you. The endpoint is filled in, and you can pick the chat, embedding, and image deployment names from the suggestions. If your administrator did not specify them, the suggestions shown are fine. If the resource is not listed, ask your administrator for the endpoint (`https://<resource-name>.cognitiveservices.azure.com/`) and the chat model's deployment name, and type them in.
    3. Choose **Test and save**. Settings are saved only when the chat, embedding, and subtitle transcription tests all pass.
-4. Close Settings. When the top of the screen changes to something like `Transcription: MAI-Transcribe-2 · Selection: Microsoft Foundry (<deployment name>)`, you are ready. Depending on the resource's region, transcription may use the standard model.
+4. Close Settings. When the top of the screen changes to something like `Transcription: MAI-Transcribe-2.5 · Selection: Microsoft Foundry (<deployment name>)`, you are ready. Depending on the resource's region, transcription may use the standard model.
 
 - Before you connect, Settings shows “Unavailable: Microsoft Foundry is not connected yet. Choose your resource under “AI connections” below, then choose “Test and save”.” It disappears once you save with the steps above. Packaged editions 1.2.2 and earlier show “Run scripts/setup.ps1.” instead; that message is meant for the source edition, and the same steps above resolve it.
 - The connection test sends one second of synthesized silence and a short text, so small metered charges may occur. Your videos are not sent.

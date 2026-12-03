@@ -14,13 +14,13 @@ GitHub Copilot 是可选的替代方案，不是需要配置的 Azure 服务。
 
 | 用途 | 必要配置 | Entra ID 使用角色 |
 |---|---|---|
-| 字幕转录（必需） | Azure AI Services / Speech，S0，自定义子域名。使用 MAI-Transcribe-2 需要受支持的区域（见下文），其他区域使用标准模型 | Cognitive Services Speech User |
+| 字幕转录（必需） | Azure AI Services / Speech，S0，自定义子域名。使用 MAI-Transcribe-2.5 需要受支持的区域（见下文），其他区域使用标准模型 | Cognitive Services Speech User |
 | AI 筛选、字幕特效、帖子文案 | Azure AI Services / Azure OpenAI，支持 Structured Outputs 的聊天部署 | Cognitive Services OpenAI User |
 | 基于语义的话题分段 | 同一资源中的嵌入部署，未设置时使用词汇检测 | Cognitive Services OpenAI User |
 
-字幕转录默认使用 Microsoft 的语音识别模型 **MAI-Transcribe-2**。
+字幕转录默认使用 Microsoft 的语音识别模型 **MAI-Transcribe-2.5**。
 它通过为 Azure Speech 的快速转录 API 附加 `enhancedMode` 来调用，因此无需创建部署。
-可使用 MAI-Transcribe-2 的区域为 Central India、East US、North Europe、Southeast Asia、
+可使用 MAI-Transcribe-2.5 的区域为 Central India、Central US、East US、North Europe、Southeast Asia、Sweden Central、
 West Europe、West US、West US 2（截至 2026-11；Japan East 不支持）。
 在不受支持的区域，或录音达到 2 小时 / 250 MB 以上时，会自动切换为标准模型，
 并在连接测试、设置界面和任务警告中提示。若要固定使用标准模型，请将
@@ -34,11 +34,11 @@ West Europe、West US、West US 2（截至 2026-11；Japan East 不支持）。
 - 订阅：`dahatake Internal Subscription`
   (`0e930937-43f5-484d-ba9e-1dd1151cf7ba`)
 - 租户：`16b3c013-d300-468d-ac64-7eda0820b6d3`
-- 资源组：`rg-videocreator-jpe`
-- 资源（唯一）：`videocreator-mai-9709`（AIServices / S0 / Southeast Asia）。
-  聊天、嵌入、图像生成和字幕（MAI-Transcribe-2）全部由它提供。
+- 资源组：`rg-videocreator-speech`
+- 资源（唯一）：`videocreator-speech-0e93`（AIServices / S0 / Southeast Asia）。
+  聊天、嵌入、图像生成和字幕（MAI-Transcribe-2.5）全部由它提供。
   原 `videocreator-ai-40800` 已删除并 purge。
-- Foundry / Speech 目标：`https://videocreator-mai-9709.cognitiveservices.azure.com/`
+- Foundry / Speech 目标：`https://videocreator-speech-0e93.cognitiveservices.azure.com/`
 - 聊天部署：`gpt-chat-latest`
 - 嵌入部署：`text-embedding-3-large`
 
@@ -138,7 +138,7 @@ az login --tenant 16b3c013-d300-468d-ac64-7eda0820b6d3
 1. **Microsoft Foundry**：先选择认证方式（**Microsoft Entra ID** 或 **API 密钥**），
    未选方式的输入项会隐藏。然后输入终结点、聊天 / 嵌入 / Viva Engage 图像部署名称和租户 ID。
 2. 选择 **测试连接**，成功后选择 **测试并保存**。测试会检查聊天、嵌入和字幕转写（Speech），
-   字幕转写失败时不会保存。不在 MAI-Transcribe-2 支持区域时使用标准模型。仅测试不会保存。
+   字幕转写失败时不会保存。不在 MAI-Transcribe-2.5 支持区域时使用标准模型。仅测试不会保存。
 3. 旧版本单独保存的 Speech 连接不再使用，并在下次保存时删除。
 
 #### 从 Azure 选择（无需输入终结点和部署名称）
@@ -188,8 +188,8 @@ Microsoft Foundry 资源并进行选择（租户 ID 为空时使用默认登录�
 - 变更仅对之后启动的操作生效，不切换正在运行的任务。
 - Speech 测试通过与生成相同的快速转录 API 发送 **一秒合成静音**，不会发送
   用户音频。这是身份验证和连通性测试，不保证真实视频的语音识别准确率。结果会显示所用模型
-  （MAI-Transcribe-2 或标准模型）。
-- 如果显示“将使用标准模型转录”，说明该资源所在区域不支持 MAI-Transcribe-2。
+  （MAI-Transcribe-2.5 或标准模型）。
+- 如果显示“将使用标准模型转录”，说明该资源所在区域不支持 MAI-Transcribe-2.5。
   **从 Azure 选择** 列表中也会显示是否支持。
 - Foundry 测试严格 JSON Schema 聊天输出；若指定嵌入部署，也会测试嵌入。
 - 即使禁用 LLM，Speech 仍然必需，所以 Speech 测试和保存保持可用。
@@ -205,5 +205,5 @@ Microsoft Foundry 资源并进行选择（租户 ID 为空时使用默认登录�
 官方依据：
 [Speech RBAC](https://learn.microsoft.com/azure/ai-services/speech-service/role-based-access-control) /
 [快速转录](https://learn.microsoft.com/azure/ai-services/speech-service/fast-transcription-create) /
-[MAI-Transcribe-2](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
+[MAI-Transcribe-2.5](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
 [Azure OpenAI RBAC](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/role-based-access-control)。

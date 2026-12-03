@@ -49,7 +49,7 @@ public class AnalysisEditTests
         Assert.Equal("結論", p.TodayAgenda![1].Title);
         Assert.Equal("新番組", p.ProgramName);
         Assert.Equal(["Copilot", "Azure"], p.ProperNouns);
-        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(Plan(), [new PlanOp("set_chapter_title", "agenda:0", new string('あ', 41))]));
+        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(Plan(), [new PlanOp("set_chapter_title", "agenda:0", new string('あ', SceneDescriptionPlanner.HardMaxDescriptionWidth + 1))]));
         Assert.Throws<ArgumentException>(() => PlanEditor.Apply(Plan(), [new PlanOp("set_chapter_title", "agenda:0", " ")]));
         Assert.Throws<KeyNotFoundException>(() => PlanEditor.Apply(Plan(), [new PlanOp("set_chapter_title", "agenda:9", "x")]));
         Assert.Throws<KeyNotFoundException>(() => PlanEditor.Apply(Plan(), [new PlanOp("set_chapter_title", "series:0", "x")]));

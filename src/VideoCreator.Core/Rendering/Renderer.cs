@@ -352,7 +352,7 @@ public sealed partial class Renderer(FFmpeg ff)
     /// <summary>One clip (or a one-frame freeze of it) reframed to the canvas: face crop, punch-in, fit, blurred background or the screen layout. <paramref name="post"/> runs before the output label.
     /// <paramref name="pipHead"/>: the PiP asset's trimmed stream for <see cref="Clip.Pip"/> (null = no inset, e.g. a freeze frame).
     /// <paramref name="panelHeads"/>: one trimmed stream per split-screen box of <see cref="Clip.Panels"/> (null = the clip's own picture only).</summary>
-    static void AppendVideo(StringBuilder g, string head, Clip c, int W, int H, bool half, string id, string label, string post = "", string? pipHead = null, string[]? panelHeads = null)
+    static void AppendVideo(StringBuilder g, string head, Clip c, int W, int H, int fps, bool half, string id, string label, string post = "", string? pipHead = null, string[]? panelHeads = null)
     {
         if (c.Panels is { Count: > 0 } panels && panelHeads?.Length == panels.Count)
         {
@@ -377,7 +377,7 @@ public sealed partial class Renderer(FFmpeg ff)
         if (c.Pip is { Shape: "rectangle" } inset && pipHead != null)
         {
             int S(int v) => half ? (v / 2) & ~1 : v;
-            AppendVideo(g, head, c with { Pip = null }, W, H, half, id, $"pb{id}");
+            AppendVideo(g, head, c with { Pip = null }, W, H, fps, half, id, $"pb{id}");
             string crop = inset.CropW > 0 && inset.CropH > 0 ? $",crop={inset.CropW}:{inset.CropH}:{inset.CropX}:{inset.CropY}" : "";
             g.Append($"{pipHead}{crop},scale={S(inset.Width)}:{S(inset.Height)}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1[pi{id}];");
             g.Append($"[pb{id}][pi{id}]overlay={S(inset.X)}+({S(inset.Width)}-w)/2:{S(inset.Y)}+({S(inset.Height)}-h)/2:shortest=1,setsar=1{post}[{label}];");
@@ -390,7 +390,16 @@ public sealed partial class Renderer(FFmpeg ff)
             AppendScreen(g, c, W, H, half, id, label, post, pipHead);
             return;
         }
-        if (c.Reframe.Mode == "face" && c.Reframe.Track is { Count: > 0 } track)
+        if (c.Reframe.Mode == "face" && c.Reframe.Motion is { Count: > 0 } motion)
+        {
+            string time = $"on/{fps}";
+            string Expr(Func<ReframeKey, double> value) =>
+                FaceTrack.XExpression(motion.Select(k => new TrackPoint(k.T, value(k))).ToList(), time, "0.####", smooth: true);
+            g.Append($",zoompan=z='{Expr(k => k.Zoom)}':x='{Expr(k => k.X)}':y='{Expr(k => k.Y)}':d=1:s={W}x{H}:fps={fps},setsar=1");
+            if (zoom) g.Append($",scale=iw*{F(c.Zoom)}:ih*{F(c.Zoom)},crop={W}:{H}");
+            g.Append($"{post}[{label}];");
+        }
+        else if (c.Reframe.Mode == "face" && c.Reframe.Track is { Count: > 0 } track)
         {
             g.Append($",crop={c.Reframe.CropW}:{c.Reframe.CropH}:x='{FaceTrack.XExpression(track)}':y={c.Reframe.CropY},scale={W}:{H}:flags=lanczos,setsar=1");
             if (zoom) g.Append($",scale=iw*{F(c.Zoom)}:ih*{F(c.Zoom)},crop={W}:{H}");
@@ -481,8 +490,9 @@ public sealed partial class Renderer(FFmpeg ff)
             double at = prev >= 0 ? Math.Max(c.SrcIn, c.SrcOut - (ins.Bgm != null ? c.Speed / fps : 0.1)) : c.SrcIn;
             List<TrackPoint>? Hold(List<TrackPoint>? tr) => tr is { Count: > 0 }
                 ? [new TrackPoint(0, FaceTrack.XAt(tr, prev >= 0 ? c.Length : 0))] : tr;
-            var still = c with { Reframe = c.Reframe with { Track = Hold(c.Reframe.Track), TrackY = Hold(c.Reframe.TrackY) } };
-            AppendVideo(g, $"[{k}:v]trim=start={F(at - off)}:end={F(at + 0.1 - off)},setpts=PTS-STARTPTS,fps={fps},trim=end_frame=1", still, W, H, half, $"z{j}", bg,
+            var motion = c.Reframe.Motion is { Count: > 0 } keys ? new List<ReframeKey> { PeopleReframe.At(keys, prev >= 0 ? c.Length : 0) with { T = 0 } } : c.Reframe.Motion;
+            var still = c with { Reframe = c.Reframe with { Track = Hold(c.Reframe.Track), TrackY = Hold(c.Reframe.TrackY), Motion = motion } };
+            AppendVideo(g, $"[{k}:v]trim=start={F(at - off)}:end={F(at + 0.1 - off)},setpts=PTS-STARTPTS,fps={fps},trim=end_frame=1", still, W, H, fps, half, $"z{j}", bg,
                 $",eq=saturation=0.55:brightness=-0.06,tpad=stop_mode=clone:stop_duration={D}{fix}");
         }
         if (ins.Path != null)
@@ -651,7 +661,7 @@ public sealed partial class Renderer(FFmpeg ff)
             string[]? panelHeads = null;
             if (c.Panels is { Count: > 0 } pns && inp.Panels.Count > i && inp.Panels[i].Count == pns.Count)
                 panelHeads = pns.Select((pn, n) => $"[{inp.Panels[i][n].Index}:v]trim=start={F(pn.SrcIn - inp.Panels[i][n].Offset)}:end={F(pn.SrcIn + (c.SrcOut - c.SrcIn) + ext * c.Speed - inp.Panels[i][n].Offset)},setpts=(PTS-STARTPTS)/{F(c.Speed)},fps={fps}").ToArray();
-            AppendVideo(g, $"[{k}:v]trim=start={F(c.SrcIn - off)}:end={F(c.SrcOut + ext * c.Speed - off)},setpts=(PTS-STARTPTS)/{F(c.Speed)},fps={fps}", c, W, H, half, i.ToString(IC), $"v{i}",
+            AppendVideo(g, $"[{k}:v]trim=start={F(c.SrcIn - off)}:end={F(c.SrcOut + ext * c.Speed - off)},setpts=(PTS-STARTPTS)/{F(c.Speed)},fps={fps}", c, W, H, fps, half, i.ToString(IC), $"v{i}",
                 Frames(frames[s] + extFrames), pipHead, panelHeads);
             vlabel.Add($"v{i}"); fadeFrames.Add(s > 0 && seq[s - 1].Insert == null ? (int)Math.Round(c.TransitionSec * fps) : 0);
             labels.Append($"[v{i}][a{i}]");
@@ -724,13 +734,22 @@ public sealed partial class Renderer(FFmpeg ff)
     /// </summary>
     public static int FinalAudioKbps(long sourceBps) => (int)Math.Clamp(Math.Ceiling(Math.Max(0, sourceBps) / 32000.0) * 32, 256, 512);
 
+    /// <summary>
+    /// FFmpeg's native AAC encoder with the two-loop coder, its long-standing default, for previews. FFmpeg master (N-128532, 2026-11) made the new "nmr"
+    /// coder the default, and it never finishes (one core at 100 %) on some low-rate inputs, e.g. 16 kHz mono that starts silent; the unpinned Windows build
+    /// picks that up. Final renders (48 kHz stereo, ≥ 256 kb/s) keep the default: its constant bit rate delivers the promised kb/s, which two-loop undershoots.
+    /// </summary>
+    public static readonly string[] AacEncoder = ["-c:a", "aac", "-aac_coder", "twoloop"];
+
     /// <summary>Audio stream of a rendered MP4: lossless 24-bit FLAC, or AAC-LC at <paramref name="Kbps"/>; stereo at <paramref name="SampleRate"/>.</summary>
     public sealed record AudioFormat(bool Lossless, int SampleRate, int Kbps)
     {
-        public static readonly AudioFormat Preview = new(false, 48000, 128);
+        public static readonly AudioFormat Preview = new(false, 48000, 128) { TwoLoop = true };
+        /// <summary>Encode with <see cref="AacEncoder"/> instead of FFmpeg's default AAC coder.</summary>
+        public bool TwoLoop { get; init; }
         public string[] Args => Lossless
             ? ["-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", "-ar", $"{SampleRate}"]
-            : ["-c:a", "aac", "-b:a", $"{Kbps}k", "-ar", $"{SampleRate}"];
+            : [.. TwoLoop ? AacEncoder : ["-c:a", "aac"], "-b:a", $"{Kbps}k", "-ar", $"{SampleRate}"];
     }
 
     static bool LosslessCodec(string codec) => codec.StartsWith("pcm_", StringComparison.Ordinal)

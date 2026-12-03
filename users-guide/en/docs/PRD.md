@@ -87,7 +87,7 @@
 
 | ID | Excluded | Reason |
 |---|---|---|
-| NG-1 | Multitrack/keyframes/grading timeline | No advanced editing; not competing with professional NLE |
+| NG-1 | Full timeline editing (cutting/rearranging, multitrack compositing, keyframes, grading). The review timeline only shows the AI plan on the output time axis and changes nothing beyond the existing edits (telop text/timing/approval/visibility, scene changes, BGM/SFX levels, etc.) | No advanced editing; not competing with professional NLE |
 | NG-2 | Synthesized voice/face saying unspoken words | Ethics/disclosure R§2/5.7 |
 | NG-3 | Downloading others' videos/URL clipping | Terms/copyright R§1.3/5.7 |
 | NG-4 | Automatic social posting in v1.0 | API/account risk; reconsider v2 |
@@ -217,7 +217,7 @@ Only official/internal mandatory constraints may become hard H checks. External 
 | ID | Dependency | Use | Alternative |
 |---|---|---|---|
 | D-1 | Bundled FFmpeg≥7.x win-x64/arm64/macOS/Linux | Decode/analyze/render/encode | None |
-| D-2 | Speech recognition: Azure AI Speech Fast Transcription API (word times, diarization). Default model is Microsoft Foundry **MAI-Transcribe-2**, which won the comparison (spike 24); standard model in unsupported regions | ASR | Local faster-whisper |
+| D-2 | Speech recognition: Azure AI Speech Fast Transcription API (word times, diarization). Default model is Microsoft Foundry **MAI-Transcribe-2.5**, which won the comparison (spike 24); standard model in unsupported regions | ASR | Local faster-whisper |
 | D-3 | Foundry schema-output model | Highlights/text shortening | Local OpenAI-compatible LLM Could |
 | D-4 | PySceneDetect AdaptiveDetector | Shots | FFmpeg select scene |
 | D-5 | MediaPipe-like face detector | Should tracking | Must blur |
@@ -361,7 +361,7 @@ IDs `FR-<area>-<sequence>`; M Must/S Should/C Could.
 | FR-ASR-01 | Generate transcripts with start/end times for every word, or Japanese morpheme/string unit. | M | R§5.3-1 |
 | FR-ASR-02 | Diarize up to four speakers and attach a speaker ID to every utterance. | M | R§3.6 |
 | FR-ASR-03 | Reestimate sentence boundaries for Japanese transcripts lacking punctuation, using rules or an LLM. | M | R§5.3-1 |
-| FR-ASR-04 | Allow switching ASR providers through configuration: Azure AI Speech or faster-whisper. On Azure, the model (MAI-Transcribe-2 / standard) can also be chosen, and the model actually used is shown in the connection test and jobs. | M | AP-4/D-2 |
+| FR-ASR-04 | Allow switching ASR providers through configuration: Azure AI Speech or faster-whisper. On Azure, the model (MAI-Transcribe-2.5 / standard) can also be chosen, and the model actually used is shown in the connection test and jobs. | M | AP-4/D-2 |
 | FR-ASR-05 | Let users register a terminology dictionary of proper/product names, used for ASR phrase lists and telop matching. | S | US-09 |
 | FR-ASR-06 | Display the transcript as editable UI text so users can correct recognition errors manually. | S | US-03 |
 | FR-ASR-07 | Confirm proper nouns shown in captions (products, models, companies) by web search through the AI connection and correct them, e.g. “おーぱす” → “Opus”, “エムエーアイ” → “MAI” in a generative-AI talk. Keep only fixes that have a source page the search really returned, whose misheard form exists in the transcript, and that are one name of at most 30 characters. Word IDs and times do not change; the misheard form, corrected spelling and source URL are recorded with the transcript and in the job notice. Search terms are names and the topic only, never sentences. Not run in local-only mode (US-11). | S | US-09, FR-TEL-02 |
@@ -495,7 +495,7 @@ Types: ①verbatim speech,②emphasis,③reaction/inner voice,④context heading
 |---|---|---|---|
 | FR-REV-01 | Show candidate preview,four scores,reason,and staged QA statuses:pass/warn/fail/not_run. | M | US-02 |
 | FR-REV-02 | Allow inline telop editing;immediately recalculate plan checks for CPS,length,safe areas,unsupported tokens,and grounding. | M | US-03 |
-| FR-REV-03 | Adjust start/end by one sentence forward/backward,without a frame-level timeline. | S | NG-1 |
+| FR-REV-03 | Adjust start/end by one sentence forward/backward; no timeline editing that moves segment or cut boundaries frame by frame. | S | NG-1 |
 | FR-REV-04 | Toggle individual telops or entire types on/off. | M | US-07 |
 | FR-REV-05 | Disable export while any reaction remains unapproved. | S | R§5.7 |
 | FR-REV-06 | For names/numbers in②④⑥,display linked original speech,speaker,and source times side by side for human review. | M | G-5/US-09 |
@@ -507,6 +507,7 @@ Types: ①verbatim speech,②emphasis,③reaction/inner voice,④context heading
 | FR-REV-12 | **Unrepairable reasons:** show a reason per finding, grouped under “N cannot be repaired automatically,” with counts per reason. For S-01 use transcript-word times: “Speech X characters/second; even extending through surrounding available time gives Y, limit Z,” demonstrating that the longest verbatim display still exceeds the limit. Leave warnings and never delete words merely to reduce counts. | M | TEL-02/REV-09/11 |
 | FR-REV-13 | **Per-video review order:** for ≥2 Job videos, per-video review in “3 Review & edit” is individual. (1) Show previous/next/selector, “Video i/N,” and every status. (2) Primary “Approve and go to next video (name)” approves only current video, then finds next unapproved, wrapping but excluding current. (3) Reload immediately after approval so approvals elsewhere do not cause revisits; if all others approved, show “Approve and export from the list” and return to the candidate list to batch-export (FR-EXP-05). (4) Offer “Approve and return to the list”; individual early export is secondary. (5) Do not duplicate current-hash approval. (6) Disable all approval buttons on hard plan failure. (7) Single-video primary remains “Approve this content and export.” | S | US-13/REV-07 |
 | FR-REV-14 | **Approval/export progress:** for ≥2 Job videos, candidate/series lists and the deliverables list show “Approved n/N · Exported m/N,” and unreviewed/approved/reapproval required/exporting/exported states. Link first unapproved; the candidate list also links the deliverables list (with exported count). Step bar Review & edit goes to the candidate list; Deliverables goes to the deliverables list. Editing after approval marks reapproval required and excludes it from approved count. | S | US-13/REV-07 |
+| FR-REV-15 | **Timeline view:** the per-video review screen uses an NLE layout (preview monitor and inspector on top, a full-width timeline below). On the output time axis (inserts such as the opening and cards push later content back) it shows tracks for markers (check findings, chapters), titles, captions, inset, video (cuts and inserts), speech (transcript words of the used ranges), BGM (music per scene and ducking) and sound effects, with the playhead synced both ways with the preview. Selecting a block shows it and its existing edits in the inspector. Only telop timing can be changed directly on the timeline (dragging an edge or the whole block, also by keyboard); cut points and lengths never change | S | US-03, FR-REV-08, NG-1 |
 
 ---
 

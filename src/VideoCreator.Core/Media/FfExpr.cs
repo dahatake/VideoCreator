@@ -23,16 +23,16 @@ public static class FfExpr
     /// Piecewise function of t: <paramref name="pieces"/>[0] before <paramref name="starts"/>[0], pieces[i] from starts[i-1] (inclusive) to starts[i],
     /// the last piece from the last start on. A binary search of if(lt(t,…)) — depth and per-frame cost grow with log2 of the count, and if() evaluates only the branch it takes.
     /// </summary>
-    public static string Piecewise(IReadOnlyList<string> pieces, IReadOnlyList<string> starts)
+    public static string Piecewise(IReadOnlyList<string> pieces, IReadOnlyList<string> starts, string time = "t")
     {
         if (pieces.Count != starts.Count + 1) throw new ArgumentException("one more piece than starts expected");
-        return Piecewise(pieces, starts, 0, pieces.Count);
+        return Piecewise(pieces, starts, 0, pieces.Count, time);
     }
 
-    static string Piecewise(IReadOnlyList<string> p, IReadOnlyList<string> s, int lo, int hi)
+    static string Piecewise(IReadOnlyList<string> p, IReadOnlyList<string> s, int lo, int hi, string time)
     {
         if (hi - lo == 1) return p[lo];
         int mid = (lo + hi) / 2;
-        return $"if(lt(t,{s[mid - 1]}),{Piecewise(p, s, lo, mid)},{Piecewise(p, s, mid, hi)})";
+        return $"if(lt({time},{s[mid - 1]}),{Piecewise(p, s, lo, mid, time)},{Piecewise(p, s, mid, hi, time)})";
     }
 }

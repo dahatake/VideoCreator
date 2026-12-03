@@ -4,7 +4,8 @@ using VideoCreator.Planning;
 namespace VideoCreator.Audio;
 
 /// <summary>
-/// Gaps the sound repair could not fill (<see cref="AudioRepairView.Gaps"/>) can be cut out of the edit. The user chooses per project:
+/// Stretches where the recording dropped out (<see cref="AudioRepairView.Gaps"/>: filled with estimated sound by the repair, or still silent) can be cut out
+/// of the edit. The user chooses per project:
 /// keep them all (default), cut them all, or cut selected ones (<see cref="JobOptions.AudioGapIds"/>). Only the audio master's gaps count,
 /// because only its sound is heard.
 /// </summary>

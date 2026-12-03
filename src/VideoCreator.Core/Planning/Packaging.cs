@@ -306,7 +306,7 @@ public static class InsertPlanner
                 {
                     ClipId = c.ClipId + "s", SrcIn = src, TransitionSec = 0,
                     AudioIn = c.AudioIn is double a ? a + rel * c.Speed : null,
-                    Reframe = c.Reframe with { Track = Shift(c.Reframe.Track), TrackY = Shift(c.Reframe.TrackY) },
+                    Reframe = c.Reframe with { Track = Shift(c.Reframe.Track), TrackY = Shift(c.Reframe.TrackY), Motion = PeopleReframe.Shift(c.Reframe.Motion, rel) },
                     Pip = c.Pip is { } pip ? pip with { SrcIn = pip.SrcIn + rel * c.Speed } : null,
                     Panels = c.Panels?.Select(x => x with { SrcIn = x.SrcIn + rel * c.Speed }).ToList(),
                 });

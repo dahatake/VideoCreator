@@ -6,7 +6,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
-from . import adapt, arfill, dropouts, keepset, timing
+from . import adapt, arfill, conceal, dropouts, keepset, timing
 from .audioio import SR, decode, db, emit, open_f32, progress
 
 CHUNK = 20 * SR
@@ -65,54 +65,76 @@ def run(job):
         keep, table = keepset.search(src, channels, s["channel"], s)
         s["keep"] = keep
         s["keep_table"] = table
-    # 2. interpolate the untrusted samples and every gap
-    gaps = {c: [] for c in range(channels)}
+    # 2. the whole inaudible stretch of every gap (the zeros and the fades around them), measured against the room tone
+    zeros = {c: [] for c in range(channels)}
     for d in drops:
-        g0 = int(round(d["t0"] * SR)); gaps[d["channel"]].append((g0, g0 + int(round(d["duration_ms"] * SR / 1000))))
+        g0 = int(round(d["t0"] * SR)); zeros[d["channel"]].append((g0, g0 + int(round(d["duration_ms"] * SR / 1000))))
+    spans = {c: [] for c in range(channels)}
+    seen = {c: 0 for c in range(channels)}
+    for i, d in enumerate(drops):
+        if i % 20 == 0:
+            progress("interpolate", 0.0, f"音切れの範囲を測っています（{i + 1}/{len(drops)}）")
+        c = d["channel"]; g0, g1 = zeros[c][seen[c]]; seen[c] += 1
+        floor, _ = conceal.room(x[:, c], g0, g1, zeros[c])
+        m0, m1 = conceal.muted_span(x[:, c], g0, g1, floor)
+        spans[c].append([m0, m1, [d]])
+    for c in spans:
+        merged = []
+        for s in sorted(spans[c], key=lambda s: s[0]):
+            if merged and s[0] <= merged[-1][1] + conceal.WIN:
+                merged[-1][1] = max(merged[-1][1], s[1]); merged[-1][2] += s[2]
+            else:
+                merged.append(s)
+        spans[c] = merged
+    short = {c: [(s[0], s[1]) for s in spans[c] if s[1] - s[0] <= dropouts.SHORT_MS * SR // 1000] for c in spans}
+
+    # 3. interpolate the untrusted samples and the short gaps
     jobs = []
     for c in range(channels):
-        if not gaps[c] and not any(s["channel"] == c and s["kind"] == "periodic" for s in segments):
+        if not short[c] and not any(s["channel"] == c and s["kind"] == "periodic" for s in segments):
             continue
-        lo = min([int(s["t0"] * SR) for s in segments if s["channel"] == c and s["kind"] == "periodic"] + [g[0] for g in gaps[c]] + [n])
-        hi = max([int(s["t1"] * SR) for s in segments if s["channel"] == c and s["kind"] == "periodic"] + [g[1] for g in gaps[c]] + [0])
+        lo = min([int(s["t0"] * SR) for s in segments if s["channel"] == c and s["kind"] == "periodic"] + [g[0] for g in short[c]] + [n])
+        hi = max([int(s["t1"] * SR) for s in segments if s["channel"] == c and s["kind"] == "periodic"] + [g[1] for g in short[c]] + [0])
         for st in range(lo // CHUNK * CHUNK, min(n, hi), CHUNK):
-            jobs.append((src, channels, c, st, min(n, st + CHUNK), n, segments, gaps[c]))
+            jobs.append((src, channels, c, st, min(n, st + CHUNK), n, segments, short[c]))
     workers = max(1, (os.cpu_count() or 2) - 1)
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        for i, (c, st, y) in enumerate(pool.map(_ar_chunk, jobs)):
-            out[st:st + len(y), c] = y
-            if i % 5 == 0:
-                progress("interpolate", i / max(1, len(jobs)), "壊れたサンプルと音切れを補間しています")
+    if jobs:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            for i, (c, st, y) in enumerate(pool.map(_ar_chunk, jobs)):
+                out[st:st + len(y), c] = y
+                if i % 5 == 0:
+                    progress("interpolate", i / max(1, len(jobs)), "壊れたサンプルと音切れを補間しています")
     out.flush()
 
-    # 3. longer gaps inside speech: the other microphone's recording of the same voice
-    for d in drops:
-        c = d["channel"]; g0 = int(round(d["t0"] * SR)); g1 = g0 + int(round(d["duration_ms"] * SR / 1000))
-        entry = {"channel": c, "t0": d["t0"], "duration_ms": d["duration_ms"], "handling": "interpolated"}
-        if d["duration_ms"] > dropouts.SHORT_MS:
-            filled = False
-            damaged_src = channels == 2 and any(s["channel"] == 1 - c and s["kind"] == "periodic" and s["t0"] <= d["t0"] <= s["t1"] for s in segments)
-            if d["speech_context"] and channels == 2 and d["other_channel_alive"] and not damaged_src:
-                a, b = max(0, g0 - 6 * SR), min(n, g1 + 6 * SR)
-                tgt = np.array(out[a:b, c], dtype=np.float64); other = np.array(out[a:b, 1 - c], dtype=np.float64)
-                r = dropouts.crossfill(tgt, other, g0 - a, g1 - a)
-                if r is not None and r[1] >= 2.0:
-                    out[max(0, g0 - 480):g1 + 480, c] = r[0].astype(np.float32)[max(0, 480 - g0):]
-                    entry.update(handling="filled-from-other-microphone", fit_db=round(r[1], 1))
-                    filled = True
-            if not filled:
-                # every gap is filled: continue the voice from both sides across it
-                a, b = max(0, g0 - 4096), min(n, g1 + 4096)
-                seg = np.array(out[a:b, c], dtype=np.float64)
-                if dropouts.bridge(seg, g0 - a, g1 - a):
-                    out[g0:g1, c] = seg[g0 - a:g1 - a].astype(np.float32)
-                    entry.update(handling="bridged")
-                else:
-                    entry.update(handling="no-sound-around", review=True)
-        result["dropouts"].append(entry)
+    # 4. longer stretches: the other microphone's recording of the same voice when it kept sound, otherwise concealment
+    for c in range(channels):
+        for k, (m0, m1, ds) in enumerate(spans[c]):
+            handling, fit = "interpolated", None
+            if m1 - m0 > dropouts.SHORT_MS * SR // 1000:
+                handling = "concealed"
+                alive = channels == 2 and all(d["other_channel_alive"] for d in ds)
+                damaged_src = channels == 2 and any(s["channel"] == 1 - c and s["kind"] == "periodic" and s["t0"] * SR <= m1 and m0 <= s["t1"] * SR for s in segments)
+                floor, quiet = conceal.room(out[:, c], m0, m1, zeros[c])
+                if alive and not damaged_src and m0 >= 480 and m1 + 480 <= n:
+                    a, b = max(0, m0 - 6 * SR), min(n, m1 + 6 * SR)
+                    tgt = np.array(out[a:b, c], dtype=np.float64); other = np.array(out[a:b, 1 - c], dtype=np.float64)
+                    r = dropouts.crossfill(tgt, other, m0 - a, m1 - a)
+                    if r is not None and r[1] >= 2.0 and conceal.holes(r[0], 480, len(r[0]) - 480, floor) == 0:
+                        out[m0 - 480:m1 + 480, c] = r[0].astype(np.float32)
+                        handling, fit = "filled-from-other-microphone", round(r[1], 1)
+                if handling == "concealed":
+                    out[m0:m1, c] = conceal.fill(out[:, c], m0, m1, floor, quiet, seed=1000 * c + k).astype(np.float32)
+            for d in ds:
+                entry = {"channel": c, "t0": d["t0"], "duration_ms": d["duration_ms"], "span_t0": round(m0 / SR, 3), "span_t1": round(m1 / SR, 3), "handling": handling}
+                if handling != "interpolated":
+                    entry["estimated"] = True
+                if fit is not None:
+                    entry["fit_db"] = fit
+                result["dropouts"].append(entry)
+    result["dropouts"].sort(key=lambda e: (e["t0"], e["channel"]))
     out.flush()
 
-    # 4. Sidon, with the speaker adaptation when the damage is the periodic kind
+    # 5. Sidon, with the speaker adaptation when the damage is the periodic kind
     damaged = sorted({s["channel"] for s in segments})
     if damaged:
         from .sidon import Sidon
@@ -145,6 +167,48 @@ def run(job):
             info["timing"] = {"offset_samples": round(off, 1), "drift_samples_per_minute": round(drift, 2)}
             info["adapter_used"] = bool(adapter_path)
             result["channels"][str(c)] = info
+
+    # 6. the check on what is written: no stretch around a gap (nor any other run of exact zeros) may stay far below the room tone. What does is
+    # concealed again; only what still fails after that is left for a listen.
+    progress("restore", 1.0, "修復した音声に音切れが残っていないか確かめています")
+    check = {"spans": 0, "refilled": 0, "remaining": 0, "other_zero_runs": 0}
+    entries = {(e["channel"], e["t0"]): e for e in result["dropouts"]}
+    for c in range(channels):
+        col = out[:, c]
+        known = [(m0, m1) for m0, m1, _ in spans[c]]
+        todo = [(m0, m1, ds) for m0, m1, ds in spans[c]]
+        z = np.concatenate([[0], (np.asarray(col) == 0).astype(np.int8), [0]])
+        dz = np.diff(z)
+        for s0, s1 in zip(np.flatnonzero(dz == 1), np.flatnonzero(dz == -1)):
+            if s1 - s0 >= conceal.BLK and not any(s0 < k1 and k0 < s1 for k0, k1 in known):
+                floor, _ = conceal.room(col, int(s0), int(s1), known)
+                if floor is None:
+                    continue
+                m0, m1 = conceal.muted_span(col, int(s0), int(s1), floor)
+                todo.append((m0, m1, [{"channel": c, "t0": round(s0 / SR, 3), "duration_ms": round((s1 - s0) * 1000 / SR, 1), "new": True}]))
+                check["other_zero_runs"] += 1
+        for k, (m0, m1, ds) in enumerate(todo):
+            check["spans"] += 1
+            floor, quiet = conceal.room(col, m0, m1, known)
+            # Sidon quietens low-level sound further: the stretch is measured again on what is written
+            m0, m1 = conceal.muted_span(col, m0, m1, floor)
+            if not conceal.holes(col, m0, m1, floor):
+                continue
+            out[m0:m1, c] = conceal.fill(col, m0, m1, floor, quiet, seed=7000 + 1000 * c + k).astype(np.float32)
+            check["refilled"] += 1
+            failed = conceal.holes(col, m0, m1, floor) > 0
+            check["remaining"] += failed
+            for d in ds:
+                e = entries.get((c, d["t0"]))
+                if e is None:
+                    e = {"channel": c, "t0": d["t0"], "duration_ms": d["duration_ms"], "found_after_repair": True}
+                    result["dropouts"].append(e)
+                e.update(handling="concealed", estimated=True, span_t0=round(min(m0 / SR, e.get("span_t0", m0 / SR)), 3), span_t1=round(max(m1 / SR, e.get("span_t1", 0)), 3))
+                if failed:
+                    e.update(handling="could-not-fill", review=True)
+    out.flush()
+    result["check"] = check
+    result["dropouts"].sort(key=lambda e: (e["t0"], e["channel"]))
     result["seconds"]["total"] = round(time.time() - t_start, 1)
     result["samples"] = int(n)
     result["output"] = out_path

@@ -14,13 +14,13 @@ Storage, Azure SQL을 만들 필요가 없습니다. 미디어·SQLite·렌더�
 
 | 용도 | 필요한 항목 | Entra ID 이용 역할 |
 |---|---|---|
-| 자막 받아쓰기(필수) | Azure AI Services / Speech, S0, 사용자 지정 하위 도메인. MAI-Transcribe-2를 사용하려면 지원 지역(아래) 필요. 그 밖의 지역은 표준 모델 | Cognitive Services Speech User |
+| 자막 받아쓰기(필수) | Azure AI Services / Speech, S0, 사용자 지정 하위 도메인. MAI-Transcribe-2.5를 사용하려면 지원 지역(아래) 필요. 그 밖의 지역은 표준 모델 | Cognitive Services Speech User |
 | AI 선정·텔롭·게시글 | Azure AI Services / Azure OpenAI, Structured Outputs 지원 채팅 배포 | Cognitive Services OpenAI User |
 | 의미 기반 주제 분할 | 같은 리소스의 임베딩 배포(미설정 시 어휘 기반) | Cognitive Services OpenAI User |
 
-자막 받아쓰기는 기본적으로 Microsoft의 음성 인식 모델 **MAI-Transcribe-2**를 사용합니다.
+자막 받아쓰기는 기본적으로 Microsoft의 음성 인식 모델 **MAI-Transcribe-2.5**를 사용합니다.
 Azure Speech의 빠른 전사 API에 `enhancedMode`를 붙여 호출하므로 배포를 만들 필요가 없습니다.
-MAI-Transcribe-2를 사용할 수 있는 지역은 Central India, East US, North Europe, Southeast Asia,
+MAI-Transcribe-2.5를 사용할 수 있는 지역은 Central India, Central US, East US, North Europe, Southeast Asia, Sweden Central,
 West Europe, West US, West US 2입니다(2026-11 기준. Japan East는 미지원).
 지원되지 않는 지역이나 2시간·250MB 이상의 녹음에서는 자동으로 표준 모델로 전환하고,
 연결 테스트·설정 화면·작업 경고에 그 사실을 표시합니다. 표준 모델로 고정하려면
@@ -35,11 +35,11 @@ Foundry 프로젝트·Video Indexer·Event Grid·추가 관리 ID는 현재 앱 
 - 구독: `dahatake Internal Subscription`
   (`0e930937-43f5-484d-ba9e-1dd1151cf7ba`)
 - 테넌트: `16b3c013-d300-468d-ac64-7eda0820b6d3`
-- 리소스 그룹: `rg-videocreator-jpe`
-- 리소스(하나뿐): `videocreator-mai-9709`(AIServices / S0 / Southeast Asia).
-  채팅·임베딩·이미지 생성·자막(MAI-Transcribe-2)을 모두 이 리소스가 처리합니다.
+- 리소스 그룹: `rg-videocreator-speech`
+- 리소스(하나뿐): `videocreator-speech-0e93`(AIServices / S0 / Southeast Asia).
+  채팅·임베딩·이미지 생성·자막(MAI-Transcribe-2.5)을 모두 이 리소스가 처리합니다.
   이전의 `videocreator-ai-40800`은 삭제하고 purge했습니다.
-- Foundry / Speech 대상: `https://videocreator-mai-9709.cognitiveservices.azure.com/`
+- Foundry / Speech 대상: `https://videocreator-speech-0e93.cognitiveservices.azure.com/`
 - 채팅 배포: `gpt-chat-latest`
 - 임베딩 배포: `text-embedding-3-large`
 
@@ -141,7 +141,7 @@ az login --tenant 16b3c013-d300-468d-ac64-7eda0820b6d3
 1. **Microsoft Foundry**: 먼저 인증 방식(**Microsoft Entra ID** 또는 **API 키**)을 선택합니다.
    선택하지 않은 방식의 입력란은 숨겨집니다. 이어서 엔드포인트, 채팅·임베딩·Viva Engage 이미지 배포 이름, 테넌트 ID를 입력합니다.
 2. **연결 테스트**, 이상이 없으면 **테스트 후 저장**을 선택합니다. 테스트는 채팅·임베딩·자막 받아쓰기(Speech)를 확인하며,
-   자막 받아쓰기에 실패하면 저장되지 않습니다. MAI-Transcribe-2 지원 지역 밖에서는 표준 모델을 씁니다. 테스트만 하면 저장하지 않습니다.
+   자막 받아쓰기에 실패하면 저장되지 않습니다. MAI-Transcribe-2.5 지원 지역 밖에서는 표준 모델을 씁니다. 테스트만 하면 저장하지 않습니다.
 3. 이전 버전에서 따로 저장한 Speech 연결은 사용되지 않으며 다음 저장 때 삭제됩니다.
 
 #### Azure에서 선택(엔드포인트·배포 이름 입력 없이)
@@ -195,8 +195,8 @@ Entra 암호나 클라이언트 비밀을 앱에 입력하지 않습니다. 백�
 - 변경은 다음에 시작하는 작업부터 적용됩니다. 이미 실행 중인 작업의 연결은 바꾸지 않습니다.
 - Speech 테스트는 생성과 같은 빠른 전사 API로 **1초의 합성 무음**을 전송합니다.
   사용자 음성은 보내지 않습니다. 인증·연결 검증이며 실제 음성 인식 정확도를 보증하지 않습니다.
-  결과에는 사용할 모델(MAI-Transcribe-2 또는 표준)을 표시합니다.
-- 「표준 모델로 받아씁니다」라고 표시되면 해당 리소스의 지역이 MAI-Transcribe-2를
+  결과에는 사용할 모델(MAI-Transcribe-2.5 또는 표준)을 표시합니다.
+- 「표준 모델로 받아씁니다」라고 표시되면 해당 리소스의 지역이 MAI-Transcribe-2.5를
   지원하지 않습니다. **Azure에서 선택** 목록에도 지원 여부를 표시합니다.
 - Foundry는 엄격한 JSON Schema 채팅 응답 및 지정한 경우 임베딩 배포를 검증합니다.
 - LLM 미사용 모드에서도 Speech가 필요하므로 Speech 테스트·저장을 사용할 수 있습니다.
@@ -212,5 +212,5 @@ Entra 암호나 클라이언트 비밀을 앱에 입력하지 않습니다. 백�
 공식 근거:
 [Speech RBAC](https://learn.microsoft.com/azure/ai-services/speech-service/role-based-access-control) /
 [빠른 전사](https://learn.microsoft.com/azure/ai-services/speech-service/fast-transcription-create) /
-[MAI-Transcribe-2](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
+[MAI-Transcribe-2.5](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe) /
 [Azure OpenAI RBAC](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/role-based-access-control).

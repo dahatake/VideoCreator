@@ -45,6 +45,8 @@ AppとTestsは `net10.0-windows`、Coreは `net10.0`。[Appのcsproj](../src/Vid
 7. **編集**：PlanEditor等で計画を更新、履歴保存、計画QA再実行。プレビューは明示更新。計画変更で候補承認の指紋が不一致になる。
 8. **最終出力**：計画のハードQAを先に確認。1080×1920で合成、音量調整、最終QA。すべてのハード結果がpassの場合だけ公開用出力を確定し、SRT・ASS・計画・サムネイル・メタデータを作る。
 
+横動画の「人物を中心に寄せる」は既定オフです。[SpeakerFaceAnalysis](../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)は安定した2人の位置と複数の長い発話の口元の動きをローカルで比較し、十分に一致するときだけ話者と左右を対応付けます。視線や身元は検出せず、動きには誤判定の可能性があります。[PeopleReframe](../src/VideoCreator.Core/Planning/PeopleReframe.cs)は1〜2人の画角と長い発話中の寄りを計画し、根拠不足・3人以上・画面素材・PiPなどでは全員または元の画角を維持します。0.8秒の滑らかな遷移と画質に基づく拡大上限を用い、[TelopLayout](../src/VideoCreator.Core/Rendering/TelopLayout.cs)は変更後の画角に顔を投影します。設定は新しい生成にのみ反映され、映り方と話者の対応はプレビューで確認してください。
+
 **設計上の境界**：AIは区間・文案を提案します。Rendererは確定した計画と素材から映像を作ります。LLMのプロンプトだけで品質制約を保証しません。元音声の意味や権利の最終判断は利用者に残します。
 
 ## 3. データモデルと永続化
@@ -138,7 +140,7 @@ dotnet test --project tests\VideoCreator.Tests
 | 部品 | 場所 | 役割 |
 |---|---|---|
 | 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 音声を1回デコードして判定します。周期的な歪みは「32サンプルの各位置の2階差分の大きさ」の偏り、頭打ちは満幅の連続、音切れは完全な0の連続で見つけます。結果は `audio-health.v1.json` にキャッシュします |
-| 修復 | `audio-repair/vcrepair`（Python） | 壊れた位置の補間、Sidon（東京大学、MIT）、時間ずれの補正の順に処理します。時間ずれの補正には python-soxr を使います。PyPI に Windows ARM64 版がないため、ソースからビルドした ARM64 版（`audio-repair/wheels`、`scripts/build-soxr-arm64.ps1` で再作成）を同梱し、導入前に SHA-256 を確認します。周期的な歪みでは同じ話者の健全な音声で小さな補正網を追加学習し、改善が確認できたときだけ使います |
+| 修復 | `audio-repair/vcrepair`（Python） | 音切れの範囲の測定（完全な0の前後で、周りの音より10 dB以上小さい部分まで含めます）、壊れた位置と短い音切れの補間、長い音切れの穴埋め（もう片方のマイクの同じ声、または前後の声の続きと周りの音）、Sidon（東京大学、MIT）、時間ずれの補正、修復後の確認（落ち込みが残れば埋め直します）の順に処理します。時間ずれの補正には python-soxr を使います。PyPI に Windows ARM64 版がないため、ソースからビルドした ARM64 版（`audio-repair/wheels`、`scripts/build-soxr-arm64.ps1` で再作成）を同梱し、導入前に SHA-256 を確認します。周期的な歪みでは同じ話者の健全な音声で小さな補正網を追加学習し、改善が確認できたときだけ使います |
 | 統合 | `PipelineRunner.AudioRepairAsync` | 生成の最初（解析の前）に呼びます。映像はそのまま複製し、修復した音声（FLAC）を載せた作業用コピーを `cache/<sha>/audio-repair-v1/` に作って素材の `Path` を差し替えます。元の `OriginalPath` は残ります。書き起こし・音量・笑いは修復後の音声でやり直します |
 | 準備 | `PythonAudioRepairer` | 初回に uv で専用の Python 3.12 と PyTorch を用意します。Windows では CUDA ドライバーと GPU の対応を確認し、x64 は対応する CUDA 12.8 / 12.4 / 11.8 版、ARM64 は対応時にネイティブ CUDA 13.4 版を選びます。ARM64 でネイティブ版に対応しない場合は、対応する x64 GPU 版を互換実行します。利用できる CUDA GPU がなければ CPU 版を使います。GPU・CPU とバージョンごとに環境を分け、配布物の SHA-256 とモデルの実行デバイスを確認します |
 

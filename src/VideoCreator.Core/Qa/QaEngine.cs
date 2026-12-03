@@ -28,6 +28,7 @@ public sealed class QaEngine(FFmpeg ff)
         a.AssetId == b.AssetId && Math.Abs(b.SrcIn - a.SrcOut) < 0.02 && Math.Abs(b.MasterIn - a.MasterOut) < 0.02 && a.Speed == b.Speed && a.Zoom == b.Zoom
         && b.TransitionSec <= 0 && a.Reframe.Mode == b.Reframe.Mode && a.Reframe.FgScale == b.Reframe.FgScale && a.Reframe.FgOffsetY == b.Reframe.FgOffsetY
         && a.Reframe.CropW == 0 && b.Reframe.CropW == 0 && a.Reframe.Image == null && b.Reframe.Image == null
+        && SameMotion(a, b)
         && (a.Pip, b.Pip) switch
         {
             (null, null) => true,
@@ -43,6 +44,14 @@ public sealed class QaEngine(FFmpeg ff)
                 && x.First.CropX == x.Second.CropX && x.First.CropY == x.Second.CropY),
             _ => false,
         };
+
+    static bool SameMotion(Clip a, Clip b)
+    {
+        if (a.Reframe.Motion is not { Count: > 0 } first) return b.Reframe.Motion is not { Count: > 0 };
+        if (b.Reframe.Motion is not { Count: > 0 } second) return false;
+        var x = PeopleReframe.At(first, a.Length); var y = PeopleReframe.At(second, 0);
+        return Math.Abs(x.X - y.X) < 0.1 && Math.Abs(x.Y - y.Y) < 0.1 && Math.Abs(x.Zoom - y.Zoom) < 0.0001;
+    }
 
     /// <summary>Checks that need no rendered file (also used for instant re-evaluation after edits, AT-09).</summary>
     public static List<QaResult> PlanChecks(QaContext ctx)

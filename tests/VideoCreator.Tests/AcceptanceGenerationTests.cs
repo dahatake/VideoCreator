@@ -1,6 +1,7 @@
 using VideoCreator.Asr;
 using VideoCreator.Models;
 using VideoCreator.Pipeline;
+using VideoCreator.Selection;
 using VideoCreator.Storage;
 
 namespace VideoCreator.Tests;
@@ -30,7 +31,8 @@ public sealed class AcceptanceGenerationTests : IDisposable
         var asr = new FixedTranscriber(duration);
         var runner = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = Path.Combine(_root, "data"), Asr = asr });
         var job = new Job { Id = "job", ProjectId = project.Id, PresetIds = ["P4"], Options = new JobOptions { Bgm = "none", Sfx = false } };
-        var progress = new VideoCreator.Media.SyncProgress<JobUpdate>(_ => { });
+        var updates = new List<JobUpdate>();
+        var progress = new VideoCreator.Media.SyncProgress<JobUpdate>(updates.Add);
         if (!feasible)
         {
             var ex = await Assert.ThrowsAsync<PipelineException>(() => runner.GenerateAsync(job, progress, Ct));
@@ -50,6 +52,7 @@ public sealed class AcceptanceGenerationTests : IDisposable
         Assert.NotNull(candidate.PreviewRenderId);
         Assert.Equal(1, asr.Calls);
         Assert.True(File.Exists(store.Get<Render>(Kinds.Render, candidate.PreviewRenderId!)!.Path));
+        Assert.Contains(updates, u => u.Stage == JobStatus.Planning && u.Step?.StartsWith("自動チェックの修正をしています", StringComparison.Ordinal) == true);
     }
 
     [Fact]
@@ -68,7 +71,8 @@ public sealed class AcceptanceGenerationTests : IDisposable
         store.Put(Kinds.Project, project.Id, null, project);
         store.Put(Kinds.Asset, asset.Id, project.Id, asset);
         store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
-        var runner = new PipelineRunner(new() { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, Asr = new FixedTranscriber(150) });
+        // Headline telops must be grounded AI summaries (E-TELOP-SUMMARY without AI), so the series needs a summary-capable model.
+        var runner = new PipelineRunner(new() { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, Asr = new FixedTranscriber(150), Llm = new SummarySelector() });
         var options = new JobOptions { Bgm = "none", Sfx = false, BodyTrim = new(asset.Id, 10.25, 139.75), Parts = 2, ShortCount = 1 };
         var progress = new VideoCreator.Media.SyncProgress<JobUpdate>(_ => { });
         var series = await runner.GenerateAsync(new Job { Id = "series", ProjectId = project.Id, PresetIds = ["P4"], Options = options }, progress, Ct);
@@ -97,6 +101,61 @@ public sealed class AcceptanceGenerationTests : IDisposable
         Assert.Null(shortPlan.Series);
         Assert.False(shortPlan.Canvas.IsLandscape);
         Assert.InRange(shortPlan.Duration, Fixtures.Presets["P12"].Target.Min, Fixtures.Presets["P12"].Target.Max);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Generation_preserves_summary_errors_instead_of_reporting_no_feasible_ranges(bool series, bool partial)
+    {
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        Directory.CreateDirectory(_root);
+        var src = Path.Combine(_root, "summary-source.mp4");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=10:d=150",
+            "-f", "lavfi", "-i", "sine=f=330:d=150", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", src], Ct);
+        var data = Path.Combine(_root, "data");
+        using var store = new Store(Path.Combine(data, "db.sqlite"));
+        var project = new Project { Id = "p_summary", Name = "Summary failure", Directory = Path.Combine(_root, "project") };
+        var asset = new SourceAsset { Id = "main", ProjectId = project.Id, Path = src, Sha256 = new string('c', 64),
+            Role = AssetRole.Main, Media = Fixtures.Landscape(150) with { Width = 160, Height = 90, Fps = 10 } };
+        store.Put(Kinds.Project, project.Id, null, project);
+        store.Put(Kinds.Asset, asset.Id, project.Id, asset);
+        store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
+        var runner = new PipelineRunner(new() { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data,
+            Asr = new FixedTranscriber(150), Llm = partial ? new FailingFirstSummarySelector() : null });
+        var job = new Job { Id = "summary", ProjectId = project.Id, PresetIds = ["P4"],
+            Options = new() { Bgm = "none", Sfx = false, BodyTrim = new(asset.Id, 0, 150), Parts = series ? 2 : null, SceneDescriptions = true } };
+
+        var error = await Assert.ThrowsAsync<PipelineException>(() =>
+            runner.GenerateAsync(job, new VideoCreator.Media.SyncProgress<JobUpdate>(_ => { }), Ct));
+
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+        Assert.Contains(partial ? "全角換算" : "AI 接続が必要", error.Message);
+        Assert.DoesNotContain("条件を満たす区間が見つかりませんでした", error.Message);
+        Assert.Equal(partial ? 1 : 0, store.List<Candidate>(Kinds.Candidate, job.Id).Count);
+        Assert.Empty(store.List<Render>(Kinds.Render));
+    }
+
+    sealed class FailingFirstSummarySelector : IHighlightSelector
+    {
+        int _calls;
+        public string Name => "test";
+        public string Model => "test";
+        public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
+        {
+            if (schemaName != "scene_descriptions") return Task.FromResult("{}");
+            if (++_calls > 3) return Task.FromResult(SummarySelector.Response(user));
+            using var input = System.Text.Json.JsonDocument.Parse(user.Split("\n次の不適合")[0]);
+            return Task.FromResult(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                items = input.RootElement.EnumerateArray().Select(i => new
+                {
+                    index = i.GetProperty("index").GetInt32(), text = new string('広', 37) + "です。",
+                }),
+            }));
+        }
     }
 
     sealed class FixedTranscriber(double duration) : ITranscriber

@@ -94,6 +94,21 @@ try {
     throw e;
   }
 
+  const peopleFocus = page.locator('#peopleFocus');
+  assert.equal(await peopleFocus.evaluate(el => el.checked), false, 'people framing is off by default');
+  const focusSaved = value => page.waitForResponse(r => r.url().endsWith('/generation-settings')
+    && r.request().method() === 'PUT' && r.request().postDataJSON()?.people_focus === value && r.ok());
+  let savedFocus = focusSaved(true);
+  await peopleFocus.press('Space');
+  await savedFocus;
+  assert.equal(project.generation_settings.people_focus, true);
+  await page.reload();
+  await peopleFocus.waitFor();
+  assert.equal(await peopleFocus.evaluate(el => el.checked), true, 'people framing survives reload');
+  savedFocus = focusSaved(false);
+  await peopleFocus.press('Space');
+  await savedFocus;
+
   const thirdStep = page.locator('#steps .step').nth(1);
   assert.equal(await thirdStep.textContent(), '2自動編集の分析');
   await page.setViewportSize({ width: 375, height: 800 });

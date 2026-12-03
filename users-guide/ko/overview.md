@@ -155,7 +155,7 @@ dotnet run --project src/VideoCreator.App -c Release
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `Asr:Provider` / `Model` | `azure` / `MAI-Transcribe-2` | 자막은 `Llm:Endpoint`와 같은 Microsoft Foundry 리소스의 Speech를 사용합니다 |
+| `Asr:Provider` / `Model` | `azure` / `MAI-Transcribe-2.5` | 자막은 `Llm:Endpoint`와 같은 Microsoft Foundry 리소스의 Speech를 사용합니다 |
 | `Llm:Provider` | `azure-openai` | `azure-openai` / `copilot` / `none`(화면 설정 전환 가능) |
 | `Llm:Endpoint` / `Deployment` | — / `gpt-chat-latest` | `https://<resource>.cognitiveservices.azure.com/openai/v1` |
 | `Llm:SingleCallCharBudget` | 12000 | 초과 전사는 신호 필터링·분할(NFR-COST-03). 품질 우선 시 증가 |

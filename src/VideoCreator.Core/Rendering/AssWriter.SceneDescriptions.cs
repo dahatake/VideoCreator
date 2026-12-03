@@ -60,15 +60,22 @@ public static partial class AssWriter
                 .Where(s => !string.IsNullOrEmpty(s)));
             text = Escape(JapaneseText.KinsokuSafe(text));
             int Fit(string value, int font) => FitFontSize(value, font, 0, fitWidth, 0, language: plan.Language, marginL: 0, minFontPx: 1);
-            List<string> Wrap(string value, int font) =>
-                CaptionText.WrapLines(value, fitWidth / (font * GlyphRatio), 2, plan.Language, plan.ProperNouns);
+            List<string> Wrap(string value, int font, int maxLines = 2)
+            {
+                double perLine = fitWidth / (font * GlyphRatio);
+                var two = CaptionText.WrapLines(value, perLine, 2, plan.Language, plan.ProperNouns);
+                if (maxLines < 3 || two.Max(JapaneseText.DisplayWidth) <= perLine) return two;
+                if (plan.Language is "ja-JP" or "zh-CN") return JapaneseText.WrapThreeLines(value, perLine - 1, plan.ProperNouns);
+                var widest = two.IndexOf(two.MaxBy(JapaneseText.DisplayWidth)!);
+                return [.. two[..widest], .. CaptionText.WrapLines(two[widest], perLine, 2, plan.Language, plan.ProperNouns), .. two[(widest + 1)..]];
+            }
             var lines = Fit(text, card.TitleFont) < card.TitleFont ? Wrap(text, card.TitleFont) : [text];
             int titlePx = lines.Min(line => Fit(line, card.TitleFont));
             int minTitle = Math.Max(1, (int)Math.Round(card.TitleFont * 0.7));
             if (titlePx < minTitle)
             {
-                // Preserve the entire summary, including its predicate, even in older or manually edited plans.
-                lines = Wrap(text, minTitle);
+                // Preserve the entire summary, including its predicate: a long one takes a third line before the text gets smaller than the readable minimum.
+                lines = Wrap(text, minTitle, 3);
                 titlePx = lines.Min(line => Fit(line, card.TitleFont));
             }
 

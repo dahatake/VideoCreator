@@ -10,7 +10,7 @@ page.on('pageerror', e => errors.push(e.message));
 const settings = {
   llm_provider: 'none', local_only: false, copilot_cli: null, asr_configured: false, azure_configured: false, secret_protection: 'dpapi',
   transmission: { llm_disabled: false },
-  speech: { model: 'MAI-Transcribe-2', mai_regions: ['eastus'] },
+  speech: { model: 'MAI-Transcribe-2.5', mai_regions: ['eastus'] },
   foundry: { source: 'none', auth: 'key' },
   copilot: { source: 'config', auth: 'user' },
 };
@@ -54,7 +54,7 @@ try {
   await page.route('**/api/settings/ai/foundry/test', route => {
     calls.push(['test', route.request().postDataJSON()]);
     return speechProbeOk
-      ? route.fulfill({ json: { ok: true, steps: [{ id: 'chat', ok: true, ms: 1 }, { id: 'speech', ok: true, ms: 1, model: 'MAI-Transcribe-2' }] } })
+      ? route.fulfill({ json: { ok: true, steps: [{ id: 'chat', ok: true, ms: 1 }, { id: 'speech', ok: true, ms: 1, model: 'MAI-Transcribe-2.5' }] } })
       : route.fulfill({ json: { ok: false, steps: [{ id: 'chat', ok: true, ms: 1 }, { id: 'speech', ok: false, ms: 1, diagnosis: { code: 'speech_forbidden' } }], diagnosis: { code: 'speech_forbidden' } } });
   });
   await page.route('**/api/settings/ai/foundry', route => {
@@ -140,7 +140,7 @@ try {
   saveFoundry = true;
   await page.locator('#fSave').click();
   await page.locator('#aiFlash').getByText(/Microsoft Foundry の接続を保存/).waitFor();
-  assert.match(await page.locator('#aiFlash').innerText(), /対応リージョン/, 'a region without MAI-Transcribe-2 is explained');
+  assert.match(await page.locator('#aiFlash').innerText(), /対応リージョン/, 'a region without MAI-Transcribe-2.5 is explained');
   assert.equal(await page.locator('#sPick').count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS: Azure picker (single Foundry connection), visibility, persistence, and caption speech check.');

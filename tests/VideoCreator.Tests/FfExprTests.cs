@@ -1,6 +1,7 @@
 using VideoCreator.Faces;
 using VideoCreator.Media;
 using VideoCreator.Models;
+using VideoCreator.Planning;
 
 namespace VideoCreator.Tests;
 
@@ -43,6 +44,17 @@ public class FfExprTests
         Assert.Equal((int)Math.Round(dur * rate), v.Length);
         for (int n = 0; n < v.Length; n++)
             Assert.True(Math.Abs(v[n] - FaceTrack.XAt(keys, n / (double)rate)) < 0.05, $"t={n / (double)rate}: ffmpeg {v[n]} vs XAt {FaceTrack.XAt(keys, n / (double)rate)}");
+    }
+
+    [Fact]
+    public async Task Smooth_expression_matches_the_planned_motion_even_after_a_mid_ramp_split()
+    {
+        var keys = new List<ReframeKey> { new(0, 10, 20, 1), new(1, 10, 20, 1), new(2, 220, 100, 2.25), new(4, 220, 100, 2.25), new(5, 10, 20, 1) };
+        var shifted = PeopleReframe.Shift(keys, 1.4)!;
+        var expr = FaceTrack.XExpression(shifted.Select(k => new TrackPoint(k.T, k.Zoom)).ToList(), "t", "0.####", smooth: true);
+        var values = await Evaluate(expr, 30, 4);
+        for (int i = 0; i < values.Length; i++)
+            Assert.InRange(Math.Abs(values[i] - PeopleReframe.At(keys, 1.4 + i / 30.0).Zoom), 0, 0.0002);
     }
 
     [Fact] // bleep gates and the H-05 frame select are sums of one term per item

@@ -426,7 +426,7 @@ public static class Api
                 if (!Canvas.Orientations.Contains(settings.Orientation))
                     return Error(422, "E-VALIDATION", "出力の向きは auto / portrait / landscape のどれかを指定してください");
                 if (!Audio.AudioGapCuts.Modes.Contains(settings.AudioGapCut) || settings.AudioGapIds is not { Count: <= 500 })
-                    return Error(422, "E-VALIDATION", "修復できなかった音切れの扱いは keep / all / selected のどれかを指定してください");
+                    return Error(422, "E-VALIDATION", "録音が途切れていた箇所の扱いは keep / all / selected のどれかを指定してください");
                 if (settings.EngageImageDeployment is null || settings.EngageImageDeployment.Length > 200)
                     return Error(422, "E-VALIDATION", "画像デプロイ名は200文字以内で入力してください");
                 if (settings.ProgramName is null || settings.ProgramName.Trim().Length > JobOptions.MaxProgramName)
@@ -1537,7 +1537,7 @@ public static class Api
         if (!Planning.TsukkomiPlacement.Styles.Contains(options.TsukkomiStyle)) return Error(422, "E-VALIDATION", "ツッコミの見せ方は auto / telop / card のどれかを指定してください");
         if (!Canvas.Orientations.Contains(options.Orientation)) return Error(422, "E-VALIDATION", "出力の向きは auto / portrait / landscape のどれかを指定してください");
         if (!Audio.AudioGapCuts.Modes.Contains(options.AudioGapCut) || options.AudioGapIds is not { Count: <= 500 })
-            return Error(422, "E-VALIDATION", "修復できなかった音切れの扱いは keep / all / selected のどれかを指定してください");
+            return Error(422, "E-VALIDATION", "録音が途切れていた箇所の扱いは keep / all / selected のどれかを指定してください");
         options = options with { AudioGapIds = options.AudioGapIds.Distinct().ToList() };
         if (options.MaskWords.Count > Planning.Masking.MaxWords || options.MaskWords.Any(w => w.Trim().Length > Planning.Masking.MaxWordLength))
             return Error(422, "E-VALIDATION", $"伏せる語は {Planning.Masking.MaxWords} 語まで、1語 {Planning.Masking.MaxWordLength} 文字までです");

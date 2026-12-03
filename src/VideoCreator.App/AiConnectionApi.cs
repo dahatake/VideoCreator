@@ -15,7 +15,7 @@ public static class AiConnectionApi
     public sealed record FoundryRequest(string? Endpoint, string? Deployment, string? EmbeddingDeployment, string? ImageDeployment, string? Auth, string? TenantId, string? ApiKey);
     /// <summary>Empty <c>github_token</c> = keep the saved token. Null model / effort / tier = the runtime's default.</summary>
     public sealed record CopilotRequest(string? Auth, [property: System.Text.Json.Serialization.JsonPropertyName("github_token")] string? GitHubToken, string? Model = null, string? ReasoningEffort = null, string? ContextTier = null);
-    /// <summary>Model: for the speech step, which transcription model answered ("MAI-Transcribe-2" or "standard").</summary>
+    /// <summary>Model: for the speech step, which transcription model answered ("MAI-Transcribe-2.5" or "standard").</summary>
     public sealed record Step(string Id, bool Ok, long Ms, AiDiagnosis? Diagnosis = null, string? Model = null);
     public sealed record TestResult(bool Ok, IReadOnlyList<Step> Steps, AiDiagnosis? Diagnosis, string? Endpoint = null, string? Login = null);
     /// <summary>Lists resources in the given (or default) tenant; <c>account_id</c> selects whose deployments to list.</summary>

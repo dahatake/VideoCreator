@@ -25,7 +25,7 @@ Use the `VideoCreator` section of [appsettings.json](../../src/VideoCreator.App/
 | FfmpegBin / FontsDir / PresetsDir | If unset, searches ancestor repository tools etc. |
 | FaceModel / UpscaleModel | If unset, tools UltraFace / Real-ESRGAN |
 | LocalOnly | `false`; `true` forces LLM off, not ASR |
-| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2`; ASR is enabled when the provider is azure and a Microsoft Foundry connection exists (same destination and sign-in as Foundry; there is no separate endpoint setting. `Asr.Endpoint` is a verification-only override that pins the destination and is not set normally). For app generation, project `language` overrides Locale. |
+| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`; ASR is enabled when the provider is azure and a Microsoft Foundry connection exists (same destination and sign-in as Foundry; there is no separate endpoint setting. `Asr.Endpoint` is a verification-only override that pins the destination and is not set normally). For app generation, project `language` overrides Locale. |
 | Llm.TenantId | Azure Identity default if unset; tenant for Entra ID. The UI-saved connection takes precedence |
 | Llm.Provider | `azure-openai`: `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | Empty / `gpt-chat-latest`; use your deployment name |
@@ -46,7 +46,7 @@ Variables apply to that PowerShell process and its children; reset in a new term
 
 ## Setting lifetimes
 
-- MAI-Transcribe-2 is used through a [Speech resource in a supported region](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe), not a separate model deployment. Captions use the Speech of the same Microsoft Foundry resource, so there is no separate connection setting (the model is `Asr.Model`). The Foundry test and save also check caption transcription and show the model that answered. Unsupported regions fall back to standard, so check the model reported by the test. Billing is usage-based; Azure budget alerts are not hard spending caps.
+- MAI-Transcribe-2.5 is used through a [Speech resource in a supported region](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe), not a separate model deployment. Captions use the Speech of the same Microsoft Foundry resource, so there is no separate connection setting (the model is `Asr.Model`). The Foundry test and save also check caption transcription and show the model that answered. Unsupported regions fall back to standard, so check the model reported by the test. Billing is usage-based; Azure budget alerts are not hard spending caps.
 - UI LLM selection and Foundry/Copilot connections persist in `DataDir/ai-settings.json` across restart and override startup configuration. Connections save only after a passing test; removing one restores startup configuration. A separate Speech connection saved by an older version is ignored and dropped on the next save. Keys/tokens use Windows DPAPI; unsupported OSes refuse secret storage.
 - UI project-location changes persist in Store settings and override startup configuration.
 - Patterns/generation options persist per project, restore after restart, and are recorded in Job.Options on generation.

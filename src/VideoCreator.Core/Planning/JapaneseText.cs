@@ -188,6 +188,34 @@ public static partial class JapaneseText
         return best < 0 ? [text] : [text[..best].TrimEnd(' ', '　'), text[best..].TrimStart(' ', '　')];
     }
 
+    /// <summary>Like <see cref="WrapLines"/> but into up to three balanced lines, for text that does not fit two lines at the smallest readable size.</summary>
+    public static List<string> WrapThreeLines(string text, double maxWidth, IReadOnlyList<string>? keep = null)
+    {
+        text = KinsokuSafe(text);
+        if (text.Length < 3 || DisplayWidth(text) <= maxWidth) return [text];
+        var breakCost = new double[text.Length];
+        for (int k = 1; k < text.Length; k++)
+            breakCost[k] = BreakPenalty(text[k - 1], text[k]) + (InsideWord(text[..k], text[k..]) ? 30 : 0);
+        char[] blank = [' ', '　'];
+        List<string>? best = null; double bestCost = double.PositiveInfinity;
+        for (int k1 = 1; k1 < text.Length - 1; k1++)
+        {
+            if (char.IsLowSurrogate(text[k1]) || InsideTerm(text, k1, keep)) continue;
+            for (int k2 = k1 + 1; k2 < text.Length; k2++)
+            {
+                if (char.IsLowSurrogate(text[k2]) || InsideTerm(text, k2, keep)) continue;
+                string a = text[..k1].TrimEnd(blank), b = text[k1..k2].Trim(blank), c = text[k2..].TrimStart(blank);
+                if (a.Length == 0 || b.Length == 0 || c.Length == 0) continue;
+                if (BreakPenalty(a[^1], b[0]) >= Forbidden || BreakPenalty(b[^1], c[0]) >= Forbidden) continue;
+                double wa = DisplayWidth(a), wb = DisplayWidth(b), wc = DisplayWidth(c);
+                double cost = breakCost[k1] + breakCost[k2] + (Math.Abs(wa - wb) + Math.Abs(wb - wc)) * 0.6
+                    + (Math.Max(0, wa - maxWidth) + Math.Max(0, wb - maxWidth) + Math.Max(0, wc - maxWidth)) * 60;
+                if (cost < bestCost) { bestCost = cost; best = [a, b, c]; }
+            }
+        }
+        return best ?? WrapLines(text, maxWidth, 2, keep);
+    }
+
     /// <summary>Text as displayed: marks that would sit at a line start (closing brackets, 、, ！ …) or line end (opening brackets) are dropped from its edges.</summary>
     public static string KinsokuSafe(string text)
     {

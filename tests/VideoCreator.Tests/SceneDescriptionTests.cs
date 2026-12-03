@@ -95,20 +95,112 @@ public class SceneDescriptionTests
         Assert.Equal(1, input.RootElement[0].GetProperty("index").GetInt32());
     }
 
+    [Fact]
+    public async Task Overlength_summaries_are_repaired_with_the_previous_text_and_measured_width()
+    {
+        const string first = "会場がとても広く会場と会場の間を歩いて移動するのに思ったよりも長い時間がかかりました。";
+        const string second = "会場が広く会場間を歩いて移動するのに予想していたよりも長い時間がかかりました。";
+        const string summary = "会場が広く、移動に苦労しました。";
+        var llm = new DescriptionSelector(Response((0, first)), Response((0, second)), Response((0, summary)))
+        {
+            InspectRequest = (call, user) =>
+            {
+                if (call == 1) return;
+                using var input = JsonDocument.Parse(user.Split("\n次の不適合")[0]);
+                var repair = input.RootElement[0];
+                var previous = call == 2 ? first : second;
+                Assert.Equal(previous, repair.GetProperty("previous_text").GetString());
+                Assert.Equal(JapaneseText.DisplayWidth(previous), repair.GetProperty("previous_width").GetDouble());
+                Assert.Equal(36, repair.GetProperty("max_width").GetInt32());
+                Assert.True(repair.GetProperty("target_width").GetInt32() < 36);
+                Assert.Contains("全角換算", repair.GetProperty("problem").GetString());
+                Assert.Contains("移動に苦労しました。", repair.GetProperty("transcript").GetString());
+            },
+        };
+        var notes = new List<string>();
+
+        var result = await Describe(llm, notes);
+
+        Assert.Equal(summary, Assert.Single(result).Title);
+        Assert.Equal(3, llm.Users.Count);
+        Assert.Equal(2, notes.Count);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task Repair_uses_display_width_including_half_width_characters(int extraHalfWidthChars, bool fits)
+    {
+        var text = new string('広', 33) + new string('a', extraHalfWidthChars) + "です。";
+        var tr = Speech() with { Sentences = [new(0, 0, 10, text, 1, 0, 0)] };
+        var llm = new DescriptionSelector(Response((0, text)), Response((0, "会場は広いです。")));
+
+        var result = await SceneDescriptionPlanner.DescribeAsync([new(0, "会場")], Clips(), tr, [], llm, [], CancellationToken.None);
+
+        Assert.Equal(fits ? text : "会場は広いです。", Assert.Single(result).Title);
+        Assert.Equal(fits ? 1 : 2, llm.Users.Count);
+        if (!fits)
+        {
+            using var input = JsonDocument.Parse(llm.Users[1].Split("\n次の不適合")[0]);
+            Assert.Equal(36.5, input.RootElement[0].GetProperty("previous_width").GetDouble());
+        }
+    }
+
+    [Fact]
+    public async Task Persistent_overlength_within_the_readable_limit_is_kept_in_full_with_a_notice()
+    {
+        var text = new string('広', 33) + "a" + "です。";
+        var llm = new DescriptionSelector(Response((0, text)));
+        var notes = new List<string>();
+
+        var result = await Describe(llm, notes);
+
+        Assert.Equal(text, Assert.Single(result).Title);
+        Assert.Equal(3, llm.Users.Count);
+        Assert.Contains(notes, note => note.Contains("36.5") && note.Contains("文字を小さくして"));
+    }
+
+    [Fact]
+    public async Task The_shortest_overlength_answer_is_kept_when_none_fits_the_standard_width()
+    {
+        var shorter = new string('広', 36) + "です。";
+        var llm = new DescriptionSelector(Response((0, new string('広', 40) + "です。")), Response((0, shorter)), Response((0, new string('広', 38) + "です。")));
+
+        var result = await Describe(llm, []);
+
+        Assert.Equal(shorter, Assert.Single(result).Title);
+    }
+
+    [Fact]
+    public async Task Persistent_overlength_beyond_the_readable_limit_fails_with_measurements_instead_of_truncating_the_summary()
+    {
+        var text = new string('広', 47) + "aです。";
+        var llm = new DescriptionSelector(Response((0, text)));
+        var notes = new List<string>();
+
+        var error = await Assert.ThrowsAsync<PlanException>(() => Describe(llm, notes));
+
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+        Assert.Contains("50.5", error.Message);
+        Assert.Contains("上限36字", error.Message);
+        Assert.Equal(3, llm.Users.Count);
+        Assert.Equal(3, notes.Count);
+    }
+
     [Theory]
     [InlineData("""{"items":[]}""")]
     [InlineData("""{"items":[{"index":0,"text":"会場は広いです。"},{"index":0,"text":"会場は広いです。"}]}""")]
     [InlineData("""{"items":[{"index":9,"text":"会場は広いです。"}]}""")]
     [InlineData("""{"items":[{"index":0,"text":null}]}""")]
     [InlineData("not json")]
-    public async Task Invalid_responses_fail_explicitly_after_one_retry(string response)
+    public async Task Invalid_responses_fail_explicitly_after_bounded_retries(string response)
     {
         var llm = new DescriptionSelector(response);
         var notes = new List<string>();
         var error = await Assert.ThrowsAsync<PlanException>(() => Describe(llm, notes));
 
         Assert.Equal("E-TELOP-SUMMARY", error.Code);
-        Assert.Equal(2, llm.Users.Count);
+        Assert.Equal(3, llm.Users.Count);
         Assert.NotEmpty(notes);
     }
 
@@ -341,8 +433,9 @@ public class SceneDescriptionTests
         var edited = PlanEditor.Apply(plan, [new("replace_text", "h", english), new("set_chapter_title", "agenda:0", english)]);
         Assert.Equal(english, edited.Telops[0].Text);
         Assert.Equal(english, edited.TodayAgenda![0].Title);
-        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(plan, [new("replace_text", "h", new string('あ', 37))]));
-        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(plan, [new("set_chapter_title", "agenda:0", new string('あ', 37))]));
+        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(plan, [new("replace_text", "h", new string('あ', 46))]));
+        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(plan, [new("set_chapter_title", "agenda:0", new string('あ', 46))]));
+        Assert.Equal(45, JapaneseText.DisplayWidth(PlanEditor.Apply(plan, [new("replace_text", "h", new string('あ', 45))]).Telops[0].Text));
     }
 
     [Fact]
@@ -392,6 +485,36 @@ public class SceneDescriptionTests
         Assert.Equal(summary, title[(title.LastIndexOf('}') + 1)..].Replace(@"\N", "").TrimEnd('\r'));
         var match = System.Text.RegularExpressions.Regex.Match(title, @"\\fs(\d+)");
         Assert.True(int.Parse(match.Groups[1].Value) >= AssWriter.SceneDescriptionArea(plan.Canvas).TitleFont * 0.7);
+    }
+
+    [Theory]
+    [InlineData(480, 270)]
+    [InlineData(1920, 1080)]
+    [InlineData(1080, 1920)]
+    public void A_summary_at_the_readable_limit_is_shown_in_full_without_going_below_the_minimum_size(int width, int height)
+    {
+        string[] summaries =
+        [
+            "会場が広く会場間の移動に予想より長い時間がかかり参加者の皆さんがとても疲れてしまいました。",
+            "新製品の発表会では多くの来場者が長い列に並び入場まで想定の倍の時間がかかってしまいました。",
+            "担当者は来週の会議までに見積もりの根拠を整理し関係する部署へ共有すると約束しました。",
+            "この機能は設定を変更するだけで既存のアプリを止めずに切り替えられると説明しました。",
+        ];
+        var preset = Fixtures.Presets["P4"];
+        foreach (var summary in summaries)
+        {
+            Assert.InRange(JapaneseText.DisplayWidth(summary), 40, SceneDescriptionPlanner.HardMaxDescriptionWidth);
+            var plan = new EditPlan
+            {
+                EditplanId = "summary", ProjectId = "p", Preset = preset.Ref, Canvas = new(width, height),
+                Timeline = Clips().ToList(), Audio = new() { Master = "a" }, SceneDescriptions = [new(0, summary)],
+            };
+            var title = AssWriter.Write(plan, preset).Split('\n').First(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,"));
+            Assert.Equal(summary, title[(title.LastIndexOf('}') + 1)..].Replace(@"\N", "").TrimEnd('\r'));
+            Assert.Contains(@"\N", title);
+            var size = int.Parse(System.Text.RegularExpressions.Regex.Match(title, @"\\fs(\d+)").Groups[1].Value);
+            Assert.True(size >= AssWriter.SceneDescriptionArea(plan.Canvas).TitleFont * 0.7, $"font {size} of {AssWriter.SceneDescriptionArea(plan.Canvas).TitleFont}: {title}");
+        }
     }
 
     [Fact]
@@ -448,11 +571,13 @@ public class SceneDescriptionTests
         public string Name => "test";
         public string Model => "test";
         public List<string> Users { get; } = [];
+        public Action<int, string>? InspectRequest { get; init; }
         public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotImplementedException();
         public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
         {
             Assert.Equal("scene_descriptions", schemaName);
             Users.Add(user);
+            InspectRequest?.Invoke(Users.Count, user);
             return Task.FromResult(responses[Math.Min(Users.Count - 1, responses.Length - 1)]);
         }
     }

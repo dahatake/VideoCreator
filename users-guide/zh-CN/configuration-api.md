@@ -25,7 +25,7 @@
 | FfmpegBin / FontsDir / PresetsDir | 未指定时向仓库上级寻找 tools 等 |
 | FaceModel / UpscaleModel | 未指定时使用 tools 中的 UltraFace / Real-ESRGAN 模型 |
 | LocalOnly | `false`。`true` 强制不使用 LLM，但不停止 ASR |
-| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2`。Provider 为 azure 且存在 Microsoft Foundry 连接时启用 ASR（目标和身份验证与 Foundry 相同，没有单独的 Endpoint 设置。`Asr.Endpoint` 是用于验证的固定目标覆盖项，通常不设置）。应用生成时项目 `language` 优先于 Locale |
+| Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`。Provider 为 azure 且存在 Microsoft Foundry 连接时启用 ASR（目标和身份验证与 Foundry 相同，没有单独的 Endpoint 设置。`Asr.Endpoint` 是用于验证的固定目标覆盖项，通常不设置）。应用生成时项目 `language` 优先于 Locale |
 | Llm.TenantId | 未指定则使用 Azure Identity 默认值。Entra ID 租户；界面保存的连接优先 |
 | Llm.Provider | `azure-openai`。可选 `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 空 / `gpt-chat-latest`。填写自己的部署名称 |
@@ -46,7 +46,7 @@ dotnet run --project src\VideoCreator.App -c Release
 
 ## 配置的生命周期
 
-- MAI-Transcribe-2 通过[支持区域中的 Speech 资源](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)使用，无需单独部署模型。字幕使用与 Microsoft Foundry 相同资源的 Speech，因此没有单独的连接设置（模型为 `Asr.Model`）。Foundry 的测试和保存也会检查字幕转写并显示实际应答的模型。不支持的区域会回退到标准模型，请检查测试返回的模型名称。服务按量计费，Azure 预算提醒不是支出的硬性上限。
+- MAI-Transcribe-2.5 通过[支持区域中的 Speech 资源](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)使用，无需单独部署模型。字幕使用与 Microsoft Foundry 相同资源的 Speech，因此没有单独的连接设置（模型为 `Asr.Model`）。Foundry 的测试和保存也会检查字幕转写并显示实际应答的模型。不支持的区域会回退到标准模型，请检查测试返回的模型名称。服务按量计费，Azure 预算提醒不是支出的硬性上限。
 - LLM 方式与 Foundry/Copilot 连接保存在 `DataDir/ai-settings.json`，重启后仍优先于启动配置。连接测试通过后才保存；删除已保存连接后恢复启动配置。旧版本单独保存的 Speech 连接不再使用，并在下次保存时删除。密钥和令牌使用 Windows DPAPI 加密，不支持的系统拒绝保存秘密。
 - 界面修改项目保存位置会持久化到 Store 的 setting，优先于启动配置。
 - 界面选择的模式与生成选项按项目保存到 Store，重启后恢复，生成时也记录到 Job.Options。

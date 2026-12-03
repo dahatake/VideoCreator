@@ -267,9 +267,9 @@ v1.1 で、v1.0 の未実装項目をすべて実装しました。v1.1 追補�
 
 | 範囲 | 状態 |
 |---|---|
-| 完全オフラインの書き起こし | なし。字幕は必須のため、常に Azure の音声認識（既定は MAI-Transcribe-2、対応外のリージョンでは標準モデル）を使います（音声が Azure に送られます） |
+| 完全オフラインの書き起こし | なし。字幕は必須のため、常に Azure の音声認識（既定は MAI-Transcribe-2.5、対応外のリージョンでは標準モデル）を使います（音声が Azure に送られます） |
 | 笑い検出の実音声での精度 | 合成音で動作を確認。実際の笑い声・拍手の録音による精度評価は行っていません（評価用データがありません） |
-| 話者とカメラの自動割り当て | カメラが別々のマイクを持つ場合のみ。顔の位置による割り当ては未実装 |
+| 話者とカメラの自動割り当て | カメラが別々のマイクを持つ場合のみ。顔の位置によるカメラ切替の割り当ては未実装。横動画の人物中心画角で同じ映像内の2人を区別する機能とは別 |
 | 擬音テロップ・ツッコミの面白さ | 擬音は規則ベース、ツッコミは AI 提案（承認制）。面白さは利用者の目で判断します |
 | ループの SSIM 評価 | LLM による評価のみ（PRD は「または」） |
 | QG-01〜QG-04（実素材の品質評価） | 未合格。利用者が後で実施する予定であることを「完了」扱いにしない。必要なデータと校正手順は PRD §15.6 |
@@ -278,13 +278,13 @@ v1.1 で、v1.0 の未実装項目をすべて実装しました。v1.1 追補�
 
 | リソース | 内容 |
 |---|---|
-| リソースグループ | `rg-videocreator-jpe`（Japan East） |
-| AI Services | `videocreator-mai-9709`（S0、カスタムドメイン、ローカル認証無効。チャット・埋め込み・画像・字幕を1つで提供） |
+| リソースグループ | `rg-videocreator-speech`（Southeast Asia） |
+| AI Services | `videocreator-speech-0e93`（S0、カスタムドメイン、ローカル認証無効。チャット・埋め込み・画像・字幕を1つで提供） |
 | デプロイ | `gpt-chat-latest`（2026-10-07、Preview、GlobalStandard、100K TPM、新しい既定バージョンへ自動アップグレード） |
 | ロール | 利用者に `Cognitive Services User`、`Cognitive Services OpenAI User` |
 | 予算 | `videocreator-monthly`: 月 100,000（請求通貨）、実績 80% と予測 100% でメール通知 |
 
-不要になったら `az group delete -n rg-videocreator-jpe` で削除できます。
+不要になったら `az group delete -n rg-videocreator-speech` で削除できます。
 
 ## 9. 前編・後編（指定した長さのシリーズ）
 
@@ -745,6 +745,8 @@ AI の章分けのプロンプトにも、「分けやすさを高くしてよ�
 - 直せるかどうかの事前判定（`QaRepair.Assess`。編集計画の取得・保存・修復・元に戻すの応答で付ける）: 指摘 1 件ごとに、修復を実行せずに「Copilotで自動修復」が直すかを判定し、`QaItem.repair`（`rule` / `ai` / なし）と直らない理由 `QaItem.note` を付けます。S-01 / S-02 / S-08 の字幕は、修復が使う候補を同じ単語単位の判定（`LocalOk`）に通し、1 つでも通れば `rule`。H-10 / H-11 はルールの修正を自動チェック全体のやり直しで確かめます。AI の項目は LLM が設定済みのときだけ `ai`。チェックごとに `advice.fixable`（直せる件数）と `advice.remaining`（「自動で直せない N 件は警告のまま残ります（理由ごとの件数）」）を返し、直せる件数が 0 なら `advice.repair` を `none` にします。S-01 の理由は書き起こしの単語時刻から計算し、「発話は毎秒 X 字、前後の空き時間まで表示しても毎秒 Y 字（基準 Z 字）」のように、言葉を変えずに表示できる最大の時間でも基準を超えることを示します。
   - 画面: 直せる件数が 1 件以上の項目だけに「この項目を修復（N 件が対象）」を出し、直せる指摘を先に並べ、直らない指摘は理由つきで「自動では直らない N 件」に畳みます。直せない項目には「自動では直せません」と表示し、修復ボタンを出しません。上部のボタンの下には対象の項目数と件数を出し、0 件なら押せません。
   - 実データ（12 本・各 520〜570 字幕、P3 / P4、LLM なし）での事前判定と実際の修復の一致: S-02 66/66、S-08 3/3、H-11 9/9、S-01 346/359（96%。前の字幕の修復が空き時間を使うと、後の字幕が直らないことがある）。判定に入っていないのに直った指摘は 1 件。編集計画の取得は最大 0.52 秒。修復前の S-02 は 1 件も直らなかった（46 件・23 件の計画で 0 件）のが、66/76 件に。
+- 自動編集の分析（ステップ2）では、各編集計画の作成後、プレビュー生成前に `QaRepair.RunAsync` を全項目対象で実行します。受け入れられた修正は EditPlan の provenance に記録され、修正数・未修正数はジョブの警告に表示します。AI が変更したテロップなどは従来どおり未承認のままです。生成後に手編集して新たな指摘が出た場合に備え、確認・修正画面の修復ボタンも残します。
+- シーン概要文の長さ（`SceneDescriptionPlanner`）: AI への標準は全角換算 36 字（目安 32 字）です。3 回の再依頼でも超える場合は、ほかの検査（です・ます調・根拠発話との照合など）に合格した最も短い案を、全文を読める大きさで表示できる上限（`HardMaxDescriptionWidth` = 45 字）まで採用し、候補の注意に「文字を小さくして全文を表示します」を残します。上限を超える場合は従来どおり失敗とし、実測の字数を示します。シーンカードは標準の 70% より小さくせず、足りない分は 3 行目に回します（`JapaneseText.WrapThreeLines`）。見出し（1 行）は安全領域の幅に収まるまで文字を小さくします。手編集の上限も同じ 45 字です。
 - 自動修復: `POST /api/editplans/{id}/qa/repair`（`check_ids` で項目を絞れる。パネルの「この項目を修復」）。[QaRepair.cs](../src/VideoCreator.Core/Qa/QaRepair.cs) が次の順で直します。
   1. ルール（候補を軽いものから順に試し、自動チェックをやり直して最初に通ったものを採用）: 伏せる語の伏せ字（H-10）、根拠発話の結び直し（H-11。文単位のまとまりに別話者の語が含まれても、区間内の最短の連続語句を話者・固有名詞・数値で照合し、表示時刻に近い根拠を優先）、字幕の表示時間の延長（S-01。次の字幕の 2 フレーム前まで、最後の語の 0.5 秒後まで、前は語の 0.25 秒前まで。前の字幕の「余韻」（最後の語より後の表示）は、その字幕が読める範囲でゆずってもらう）、行頭の助詞を前の字幕へ移す禁則（S-08）、字幕の組み直し（S-01 / S-02 / S-08。隣の字幕と結合する・境目の単語を付け替える・1 つの字幕を単語の切れ目で 2 つに分ける（FR-TEL-02 分割。間・文節の切れ目を優先し、次に長さの近い組を選ぶ。後半は新しい id で、その最初の語が話される時刻から出す）。結合・付け替え・分割した字幕にも表示時間の延長をかける。話者が変わる所・カット・0.6 秒を超える間はまたがない。間や句読点があった所は全角空白で区切る）。規則では字幕の語句と順序を変えません（AI の校正は次の 2 で行います）。例外として、表示できる最大の時間でも読めない相づち・言いよどみだけの字幕（「はい」「うん」「えっと」など。日本語のみ）は、字幕制作の慣行に合わせて表示しない（`Enabled=false`。文字列と単語 ID は残し、削除しない）にします。
   2. AI（設定済みの LLM = Microsoft Foundry、または GitHub Copilot）: 規則で直らなかった字幕（S-01 / S-02 / S-08）と、演出テロップ・カードの未出現語・根拠・否定（H-07 / H-11 / S-09）、長すぎる強調テロップ（S-02）。字幕は音声認識の誤りの訂正と、言いよどみ・繰り返しの整理による短縮ができます。H 項目を先に、時刻順に 1 回 1000 件まで、25 件ずつ・同時 4 リクエストで送ります（1 つのリクエストが失敗しても他は使う。上限を超えた残りはもう一度押すと続きを直す）。速すぎる字幕は、同じ話者の隣の字幕（間にはさまる別話者の相づちは表示しない）とまとめた 1 つの字幕として短くする案も依頼します。不採用になった案は理由を添えてもう 1 回だけ依頼し直し、AI の修正の後にもう一度規則（表示時間の延長など）をかけます。1 回目で直った字幕が前後の空き時間を変えるため、この一連の処理を 1 回の実行で最大 2 回くり返します（`Passes`）。送る内容はテロップの文字と前後の書き起こしで、送り先はボタンの下に表示します。
@@ -819,7 +821,7 @@ AI の章分けのプロンプトにも、「分けやすさを高くしてよ�
 ### 制約
 
 - 勢いの重み・目盛りは、測った値を表示できる説明可能な規則ですが、ラベル付きデータでの評価はしていません。場面と曲の気分（明るい・切ない など）は判定しないため、確認画面で選び直してください。
-- 同梱の FFmpeg（BtbN の master 最新版、N-128532、arm64）の AAC エンコーダーは、192 kb/s で完全な無音から音が始まる入力で止まることを確認しました（128 kb/s では起きません）。本番の書き出しは 192 kb/s のため、`scripts/get-tools.ps1` でリリース版に固定することを検討してください（この機能の変更では扱っていません）。本番の音声は現在 256〜512 kb/s（元素材の音声ビットレートに合わせる）で、同梱の x64 版 N-129000 では 192・256・320・512 kb/s とも無音から始まる入力で止まらないことを確認しました。
+- 同梱の FFmpeg（BtbN の master 最新版、N-128532、arm64）は AAC の既定の符号化方式が新しい `nmr` に変わっており、完全な無音から音が始まる入力で止まります（CPU を使い続けて終わらない）。192 kb/s のステレオに加え、本編範囲の確認用プレビュー（16 kHz モノラルの解析用音声）でも止まることを確認しました。Windows 版は master 最新版を取得するため、プレビュー用の AAC 出力（プレビュー・本編範囲の確認用プレビュー）では従来の既定 `-aac_coder twoloop` を指定しています（`Renderer.AacEncoder`）。この指定で、同じ入力が 16 kHz モノラルでも終わります。最終書き出し（48 kHz ステレオ・256 kb/s 以上）は既定の方式のままです。`nmr` は指定どおりの固定ビットレートで出力しますが、`twoloop` は単純な音では指定を下回り（256 kb/s 指定で約 240 kb/s）、PRD の「256kbps 以上」を満たせないためです。この条件では、無音から始まる入力でも 128〜512 kb/s のいずれも止まらないことを確認しています。
 
 ## 20. UI・文書・動画の多言語対応
 
@@ -836,8 +838,8 @@ AI の章分けのプロンプトにも、「分けやすさを高くしてよ�
 設定画面の「AI の接続」で、利用者が接続情報を入力し、接続テストに合格した場合だけ保存する。Foundry のリソースとモデルのデプロイは作成済みが前提で、アプリからは作らない。
 
 ### 仕組み
-- **Azure Speech**（[AzureFastTranscriber.cs](../src/VideoCreator.Core/Asr/AzureFastTranscriber.cs)）：Azure の接続は Microsoft Foundry の1つだけで、字幕も同じリソース（`https://<resource>.cognitiveservices.azure.com/`）の Speech を使う。別の Speech 接続・選択画面・API は持たない（`/api/settings/ai/speech*` は削除済み）。Foundry の接続テストはチャット、指定時の埋め込み、字幕の書き起こし（合成無音1秒）を検証し、字幕が失敗すれば不合格で保存しない。Azure の `*.cognitiveservices.azure.com` 以外のホスト（ゲートウェイ等）には資格情報を転送せず、その場合 ASR は無効になる。モデルは `Asr.Model`（既定 MAI-Transcribe-2。非対応リージョンは標準モデル）。`Asr.Endpoint` は検証用に送信先を固定する上書きで、通常は設定しない。旧版で保存した個別 Speech 設定（`speech`・`use_foundry_speech`）は読み込み時に無視され、次の保存で消える。Entra ID は `https://cognitiveservices.azure.com/.default`、キーは `Ocp-Apim-Subscription-Key` を使い、併送しない。LLM 不使用時も利用可能で、その場合の送信先は起動設定の `Llm:Endpoint`（[Azure の準備](../users-guide/azure-access.md)）。
-- **字幕のモデル（MAI-Transcribe-2）**：spike 24 の A/B（上表）で MAI-Transcribe-2 が標準モデルを上回ったため、既定を `VideoCreator:Asr:Model = "MAI-Transcribe-2"` にした（`standard` で従来の標準モデルに固定）。同じ Fast Transcription API の定義に `enhancedMode{model, modelOptions{timestamps:"word", transcribeStyle:"verbatim"}}` を付ける。逐語は字幕の方針（言いよどみも残す）に合わせた。MAI は `diarization.maxSpeakers` を受け付けないため送らない。MAI の単語は1文字・長さ約80msの固定値なので、`Parse` で単語の終わりを「次の単語の始まり・文の終わり・始まり+0.3秒」の最小値まで延ばす（縮めない）。無音検出との突き合わせで、声のある区間の被覆は 61%→97%、0.3秒以上の間はほぼ残る。対応リージョンは Central India / East US / North Europe / Southeast Asia / West Europe / West US / West US 2（Japan East は 400 "Enhanced mode with model is currently not supported yet."）。最初の書き起こしの前に合成無音1秒で MAI を試し、この 400 なら接続先ごとに記憶して標準モデルで書き起こす。録音そのものが 400/413（2時間・250MB の上限）で拒否された場合も標準モデルで再送する。書き起こしの `Provider` は実際に使ったモデル（`azure-mai-transcribe-2` / `azure-fast-transcription`）。標準モデルに切り替えたときはジョブに警告を出し、MAI に対応した接続先に変えた後は、標準モデルで作ったキャッシュを1回だけ作り直す。接続テストの各手順・設定画面の Speech 欄・「Azure から選択」のリージョン表示・`/api/health` と `/api/settings` の `asr_model` に使うモデルを示す。`run.cmd --check` も MAI の可否を診断する。Azure AI Vision は使っておらず、MAI に画像分析のモデルもないため置き換えの対象はない。
+- **Azure Speech**（[AzureFastTranscriber.cs](../src/VideoCreator.Core/Asr/AzureFastTranscriber.cs)）：Azure の接続は Microsoft Foundry の1つだけで、字幕も同じリソース（`https://<resource>.cognitiveservices.azure.com/`）の Speech を使う。別の Speech 接続・選択画面・API は持たない（`/api/settings/ai/speech*` は削除済み）。Foundry の接続テストはチャット、指定時の埋め込み、字幕の書き起こし（合成無音1秒）を検証し、字幕が失敗すれば不合格で保存しない。Azure の `*.cognitiveservices.azure.com` 以外のホスト（ゲートウェイ等）には資格情報を転送せず、その場合 ASR は無効になる。モデルは `Asr.Model`（既定 MAI-Transcribe-2.5。非対応リージョンは標準モデル）。`Asr.Endpoint` は検証用に送信先を固定する上書きで、通常は設定しない。旧版で保存した個別 Speech 設定（`speech`・`use_foundry_speech`）は読み込み時に無視され、次の保存で消える。Entra ID は `https://cognitiveservices.azure.com/.default`、キーは `Ocp-Apim-Subscription-Key` を使い、併送しない。LLM 不使用時も利用可能で、その場合の送信先は起動設定の `Llm:Endpoint`（[Azure の準備](../users-guide/azure-access.md)）。
+- **字幕のモデル（MAI-Transcribe-2.5）**：spike 24 の A/B（上表）で MAI-Transcribe-2 が標準モデルを上回ったため、既定を `VideoCreator:Asr:Model = "MAI-Transcribe-2.5"` にした（`standard` で従来の標準モデルに固定）。既定は現在 MAI-Transcribe-2.5（同じ API で `enhancedMode.model='MAI-Transcribe-2.5'`、65言語、フレーズリストは最大10,000語。出典 learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe。southeastasia で実接続の HTTP 200 を確認済み）で、従来の MAI-Transcribe-2 も `VideoCreator:Asr:Model` で選べる。v2.5 の単語時刻は実音声で未検証のため、単語の終わりの延長（0.3秒）は維持する。同じ Fast Transcription API の定義に `enhancedMode{model, modelOptions{timestamps:"word", transcribeStyle:"verbatim"}}` を付ける。逐語は字幕の方針（言いよどみも残す）に合わせた。MAI は `diarization.maxSpeakers` を受け付けないため送らない。MAI の単語は1文字・長さ約80msの固定値なので、`Parse` で単語の終わりを「次の単語の始まり・文の終わり・始まり+0.3秒」の最小値まで延ばす（縮めない）。無音検出との突き合わせで、声のある区間の被覆は 61%→97%、0.3秒以上の間はほぼ残る。対応リージョンは Central India / Central US / East US / North Europe / Southeast Asia / Sweden Central / West Europe / West US / West US 2（Japan East は 400 "Enhanced mode with model is currently not supported yet."）。最初の書き起こしの前に合成無音1秒で MAI を試し、この 400 なら接続先ごとに記憶して標準モデルで書き起こす。録音そのものが 400/413（2時間・250MB の上限）で拒否された場合も標準モデルで再送する。書き起こしの `Provider` は実際に使ったモデル（`azure-mai-transcribe-2-5` / `azure-fast-transcription`）。標準モデルに切り替えたときはジョブに警告を出し、MAI に対応した接続先に変えた後は、標準モデルで作ったキャッシュを1回だけ作り直す。接続テストの各手順・設定画面の Speech 欄・「Azure から選択」のリージョン表示・`/api/health` と `/api/settings` の `asr_model` に使うモデルを示す。`run.cmd --check` も MAI の可否を診断する。Azure AI Vision は使っておらず、MAI に画像分析のモデルもないため置き換えの対象はない。
 - **Microsoft Foundry**（[AiConnection.cs](../src/VideoCreator.Core/Selection/AiConnection.cs)）：エンドポイント、チャット用デプロイ名、埋め込み用デプロイ名（任意）、認証方式（Microsoft Entra ID（推奨）/ API キー）、テナント ID（任意）を入力する。エンドポイントは Azure portal・Foundry ポータルのどの形式をコピーしても `…/openai/v1/` に正規化し、`https://` 以外は拒否する。Entra ID のスコープは `https://ai.azure.com/.default`。
 - **接続テスト**：実際の処理と同じ厳密な JSON スキーマでチャットを 1 回呼び、埋め込みのデプロイ名があれば埋め込みも呼ぶ。失敗は実際の応答から分類する（`key_rejected`・`entra_rejected`・`forbidden`・`deployment_not_found`・`endpoint_not_found`・`wrong_model_kind`・`no_structured_output`・`rate_limited`・`timeout`・`unreachable`・`bad_reply` など）。画面では手順ごとの合否・時間・対処を表示し、プロバイダーの原文は折りたたんで表示する。
 - **GitHub Copilot**（[CopilotCatalog](../src/VideoCreator.Core/Selection/AiConnection.cs)）：認証方式は Copilot CLI にサインイン済みの GitHub ユーザー（推奨）か、fine-grained personal access token。SDK から、そのアカウントが使えるモデル、思考レベル（Reasoning Effort）、標準と長いコンテキスト（例：200K / 1M）、料金（100万トークンあたりのクレジット）を取得して表示する。選択肢はモデルごとに変わり、そのモデルが受け付けない思考レベル・Context Size はサーバーでも拒否する。テストでは選んだ設定で実際に 1 回応答を得る。

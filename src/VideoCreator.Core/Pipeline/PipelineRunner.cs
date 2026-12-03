@@ -222,21 +222,27 @@ public sealed class PipelineRunner(PipelineServices s)
             throw new PipelineException("E-AUDIO-REPAIR", $"{name}: 音声を直した動画の長さか大きさが元と一致しません（元 {reg.Media.Duration:0.##} 秒、作成 {media.Duration:0.##} 秒）");
         // the copy keeps the picture's frame timing; only the sound is new
         media = media with { Vfr = media.Vfr || reg.Media.Vfr, Rotation = reg.Media.Rotation };
+        var filled = outcome.Filled ?? [];
         var view = new AudioRepairView
         {
             OriginalPath = reg.Path, OriginalMedia = reg.Media, Report = report, Version = AudioRepair.Version, RepairedAt = DateTimeOffset.UtcNow, AdapterUsed = outcome.AdapterUsed,
             Review = outcome.Review.Select(r => $"{(report.Channels == 1 ? "M" : r.Channel == 0 ? "L" : "R")} {AudioRepair.Clock(r.T0)} ({r.DurationMs:0} ms)").ToList(),
-            Gaps = outcome.Review.Select(r => new AudioGap(r.Channel, r.T0, r.T0 + r.DurationMs / 1000)).ToList(),
+            Gaps = filled.Concat(outcome.Review.Select(r => new AudioGap(r.Channel, r.T0, r.T0 + r.DurationMs / 1000))
+                    .Where(g => !filled.Any(f => f.Channel == g.Channel && f.T0 <= g.T0 && g.T1 <= f.T1)))
+                .OrderBy(g => g.T0).ThenBy(g => g.Channel).ToList(),
+            Filled = filled.Count,
         };
         var repaired = reg with { AudioHealth = report, AudioRepair = view, Path = dest, Media = media };
         warnings.AddRange(RepairSummary(name, view, outcome.AdapterNote));
-        s.Log($"audio repair {name}: {outcome.Seconds:F0}s on {outcome.Device}, adapter {(outcome.AdapterUsed ? "used" : outcome.AdapterNote ?? "off")}, {outcome.Review.Count} gaps to review");
+        s.Log($"audio repair {name}: {outcome.Seconds:F0}s on {outcome.Device}, adapter {(outcome.AdapterUsed ? "used" : outcome.AdapterNote ?? "off")}, {filled.Count} gaps filled, {outcome.Review.Count} gaps to review");
         return repaired;
     }
 
     static IEnumerable<string> RepairSummary(string name, AudioRepairView v, string? adapterNote = null)
     {
         yield return $"{name}: 音声を自動修復しました（" + (v.AdapterUsed ? "この話者向けの追加学習あり" : "追加学習なし") + "）。修復の前後で字幕と音量を取り直しています";
+        if (v.Filled > 0)
+            yield return $"{name}: 録音が途切れていた{v.Filled}か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）";
         if (v.Review.Count > 0)
             yield return $"E-AUDIO-REVIEW: 修復しきれていない音切れが{v.Review.Count}か所あります。聞いて確認してください: " + string.Join(", ", v.Review.Take(5)) + (v.Review.Count > 5 ? $" +{v.Review.Count - 5}" : "");
     }
@@ -455,7 +461,7 @@ public sealed class PipelineRunner(PipelineServices s)
         var file = Path.Combine(CacheDir(asset), "body-preview.mp4");
         if (File.Exists(file)) return file;
         await s.Ff.RunFfmpegCheckedAsync(["-hide_banner", "-loglevel", "error", "-y",
-            "-i", proxy, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+            "-i", proxy, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", .. Renderer.AacEncoder,
             "-af", "apad", "-t", asset.Media.Duration.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture),
             "-movflags", "+faststart", file + ".tmp.mp4"], ct);
         File.Move(file + ".tmp.mp4", file, true);
@@ -678,13 +684,13 @@ public sealed class PipelineRunner(PipelineServices s)
 
         bool trCached = reuse && main.Media.AudioChannels > 0 && s.Asr != null && File.Exists(TranscriptFile(main, DictionaryFor(project.Id)));
         Stage(JobStatus.Transcribing, 0.15, s.Asr == null ? "書き起こしは無効です" : trCached ? "書き起こしは前回の結果を使います（費用はかかりません）"
-            : s.Asr.Name == AzureFastTranscriber.MaiName ? "書き起こしています（MAI-Transcribe-2）" : "書き起こしています（Azure AI Speech）");
+            : s.Asr.Name == AzureFastTranscriber.MaiName ? "書き起こしています（MAI-Transcribe-2.5）" : "書き起こしています（Azure AI Speech）");
         Transcript tr;
         try { tr = await TranscriptAsync(main, audio, ct); }
         catch (AsrException ex) { throw new PipelineException("E-ASR-PROVIDER", "書き起こしに失敗しました: " + ex.Message, ex); }
         if (tr.Words.Count == 0 && main.Media.AudioChannels > 0 && s.Asr != null) warnings.Add("発話が検出されませんでした");
         if (s.Asr?.Name == AzureFastTranscriber.MaiName && tr.Provider == AzureFastTranscriber.StandardName)
-            warnings.Add("Speech の接続先が MAI-Transcribe-2 に対応していない（リージョン外か、録音が 2 時間・250 MB 以上）ため、標準モデルで書き起こしました");
+            warnings.Add("Speech の接続先が MAI-Transcribe-2.5 に対応していない（リージョン外か、録音が 2 時間・250 MB 以上）ため、標準モデルで書き起こしました");
         // series cuts are placed between sentences: restore sentence ends the recogniser ran together (「…と思います　あともう一個…」)
         tr = await ResolveTermsAsync(main, tr, warnings, (st, pct, msg) => Stage(st, pct, msg), ct);
         if (job.Options.IsSeries) tr = SplitCues.Resegment(tr);
@@ -823,17 +829,25 @@ public sealed class PipelineRunner(PipelineServices s)
             }
             Mark("faces");
         }
+        var speakerFaces = await AnalyzeSpeakerFacesAsync(preset, job, main, used, tr, faces, warnings, ct);
 
         var laughs = await laughsTask;
 
         Stage(JobStatus.Planning, 0.6, "編集計画を作成しています");
         var candidates = new List<Candidate>();
+        var summaryErrors = new List<string>();
         foreach (var c0 in outcome.Candidates)
         {
             var cid = $"{job.Id}_{c0.Id}";
             (EditPlan plan, List<string> notes) built;
-            try { built = await BuildPlanAsync(c0 with { Id = cid }, tr, sig, preset, main, used, project.Id, job, faces, bgm, null, ct, laughs, seriesParts.GetValueOrDefault(c0.Id), screen, bgmPool); }
-            catch (PlanException ex) { warnings.Add($"{c0.Id}: {ex.Message}"); continue; }
+            try { built = await BuildPlanAsync(c0 with { Id = cid }, tr, sig, preset, main, used, project.Id, job, faces, bgm, null, ct, laughs, seriesParts.GetValueOrDefault(c0.Id), screen, bgmPool, speakerFaces); }
+            catch (PlanException ex)
+            {
+                var message = $"{c0.Id}: {ex.Message}";
+                warnings.Add(message);
+                if (ex.Code == "E-TELOP-SUMMARY") summaryErrors.Add(message);
+                continue;
+            }
             var (plan, notes) = built;
             var segments = CandidateValidator.MergeOverlaps(plan.Timeline.Select(c => new Interval(c.MasterIn, c.MasterOut)).ToList(), 0);
             if (candidates.Any(c => CandidateValidator.IoU(c.Segments, segments) > 0.5))
@@ -853,11 +867,23 @@ public sealed class PipelineRunner(PipelineServices s)
                 warnings.Add("速報帯: 設定中の AI 接続は Web 検索に対応していないため、速報帯は付けません");
             else if (preset.HasTelop("ticker") && s.Llm == null && candidates.Count == 0)
                 warnings.Add("速報帯: AI 接続が未設定のため、Web 検索による速報帯は付けません");
+            Stage(JobStatus.Planning, 0.6 + 0.05 * candidates.Count / outcome.Candidates.Count,
+                "自動チェックの修正をしています", stepLabel: "自動チェックの修正をしています");
+            var repair = await QaRepair.RunAsync(QaContextFor(plan), null, s.Llm, ct);
+            plan = repair.Plan;
+            if (repair.Changes.Count > 0)
+                warnings.Add($"{c0.Id}: 自動修復で {repair.Changes.Count} 件を修正しました。内容を「確認・修正」で確認してください");
+            if (repair.Skipped.Count > 0)
+                warnings.Add($"{c0.Id}: 自動修復で {repair.Skipped.Count} 件を修正できませんでした。自動チェックに理由が表示されます");
+            if (repair.Changes.Count > 0 || repair.Skipped.Count > 0)
+                s.Log($"[{job.Id}] auto-repair {c0.Id}: {repair.Changes.Count} fixed, {repair.Skipped.Count} remaining");
             s.Store.Put(Kinds.EditPlan, plan.EditplanId, project.Id, plan);
             var cand = c0 with { Id = cid, Rank = candidates.Count + 1, Segments = segments, EditPlanId = plan.EditplanId, Notes = [.. c0.Notes, .. notes], Series = plan.Series };
             candidates.Add(cand);
             s.Store.Put(Kinds.Candidate, cid, job.Id, cand);
         }
+        if (summaryErrors.Count > 0 && (candidates.Count == 0 || seriesParts.Count > 0 && candidates.Count != seriesParts.Count))
+            throw new PipelineException("E-TELOP-SUMMARY", "概要文の作成に失敗しました: " + string.Join(" / ", summaryErrors));
         if (candidates.Count == 0 && preset.Planner == "pip")
             throw new PipelineException("E-PIP-SCENES", "選択シーンと会話が重なる候補を作成できませんでした: " + string.Join(" / ", warnings.TakeLast(3)));
         if (candidates.Count == 0) throw new PipelineException("E-SOL-INFEASIBLE", "条件を満たす区間が見つかりませんでした。別のパターンを試してください。");
@@ -937,12 +963,40 @@ public sealed class PipelineRunner(PipelineServices s)
         return (outcome, parts.ToDictionary(pt => $"part{pt.Index + 1}"));
     }
 
+    async Task<Dictionary<string, SpeakerFaceMap>> AnalyzeSpeakerFacesAsync(Preset preset, Job job, SourceAsset main,
+        IReadOnlyList<SourceAsset> assets, Transcript transcript, IReadOnlyDictionary<string, List<FaceSample>> faces, List<string> warnings, CancellationToken ct)
+    {
+        var result = new Dictionary<string, SpeakerFaceMap>();
+        var options = preset.Apply(job.Options);
+        var shape = options.BodyTrim != null ? BodyTrimmer.Main(assets) ?? main : main;
+        if (!options.PeopleFocus || preset.Planner != "speech" || preset.Reframe != "auto" ||
+            !Canvas.For(shape.Media.Width, shape.Media.Height, options.Orientation).IsLandscape) return result;
+
+        foreach (var a in assets.Where(a => a.Role is not (AssetRole.Screen or AssetRole.Wide) && !a.MeetingRecording && a.MeetingView == null))
+        {
+            if (!faces.TryGetValue(a.Id, out var samples) || SpeakerFaceAnalysis.StablePair(samples) == null ||
+                a.Id != main.Id && a.SyncMethod is not ("audio" or "audio-map" or "manual")) continue;
+            try
+            {
+                var proxy = (await ProxyAsync(a, ct)).proxy;
+                var match = await SpeakerFaceAnalysis.AnalyzeAsync(s.Ff, proxy, a, main.Id, transcript, samples, ct);
+                if (match != null) result[a.Id] = match;
+            }
+            catch (FFmpegException ex)
+            {
+                s.Log($"speaker face analysis {Path.GetFileName(a.Path)}: {ex.Message}");
+                warnings.Add($"{Path.GetFileName(a.Path)}: 話者と人物の対応を解析できなかったため、1人への寄りは行いません: {ex.Message}");
+            }
+        }
+        return result;
+    }
+
     public async Task<(EditPlan plan, List<string> notes)> BuildPlanAsync(Candidate c, Transcript tr, SignalSet sig, Preset p, SourceAsset main, IReadOnlyList<SourceAsset> assets, string projectId, Job job,
         IReadOnlyDictionary<string, List<FaceSample>> faces, BgmTrack? bgm, IReadOnlyList<Interval>? overrideSegments, CancellationToken ct, IReadOnlyList<Interval>? bursts = null, SeriesPart? part = null, ScreenContext? screen = null,
-        IReadOnlyList<BgmTrack>? bgmPool = null)
+        IReadOnlyList<BgmTrack>? bgmPool = null, IReadOnlyDictionary<string, SpeakerFaceMap>? speakerFaces = null)
         => await PlanBuilder.BuildAsync(new PlanRequest(c, tr, sig, p, assets, main, projectId, job, faces, bgm, s.Llm, overrideSegments, bursts, part, BrandKitFor(projectId), screen, bgmPool,
             KeepWholeTerms(projectId).Concat(tr.Terms?.Select(t => t.Text) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            IntroductionAssets: job.Options.SpeakerIntroduction is { Enabled: true } ? s.Store.Assets(projectId) : null), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
+            IntroductionAssets: job.Options.SpeakerIntroduction is { Enabled: true } ? s.Store.Assets(projectId) : null, SpeakerFaces: speakerFaces), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
 
     /// <summary>The picture each meeting recording was planned on: its crop ("meeting-x_y_w_h"), or "" for the frame as registered.</summary>
     static Dictionary<string, string> SourceViews(IEnumerable<SourceAsset> assets) =>
@@ -1100,8 +1154,13 @@ public sealed class PipelineRunner(PipelineServices s)
         BgmTrack? bgm = bgmOption is not ("scene" or "none") && FindBgm(bgmOption) is { } t ? (p.Planner == "beat" ? await AnalyzedBgmAsync(await MeasuredBgmAsync(t, ct), ct) : await MeasuredBgmAsync(t, ct)) : null;
         // a replan keeps the plan's canvas shape (plans made before the orientation option were portrait even from landscape footage)
         var orientation = old.Canvas.IsLandscape ? "landscape" : "portrait";
-        return await BuildPlanAsync(c, LoadTranscript(main, old.Language), LoadSignals(main), p, main, used, old.ProjectId, job with { Options = job.Options with { Bgm = bgmOption, Orientation = orientation } }, faces, bgm, segments, ct, LoadLaughs(main, old.Language),
-            screen: p.Planner is "screen" or "demo" ? LoadScreenContext(used, old) : null, bgmPool: pool);
+        var replanJob = job with { Options = job.Options with { Bgm = bgmOption, Orientation = orientation } };
+        var transcript = LoadTranscript(main, old.Language);
+        var warnings = new List<string>();
+        var speakers = await AnalyzeSpeakerFacesAsync(p, replanJob, main, used, transcript, faces, warnings, ct);
+        var built = await BuildPlanAsync(c, transcript, LoadSignals(main), p, main, used, old.ProjectId, replanJob, faces, bgm, segments, ct, LoadLaughs(main, old.Language),
+            screen: p.Planner is "screen" or "demo" ? LoadScreenContext(used, old) : null, bgmPool: pool, speakerFaces: speakers);
+        return (built.plan, [.. warnings, .. built.notes]);
     }
 
     public QaContext QaContextFor(EditPlan plan)

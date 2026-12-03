@@ -15,7 +15,7 @@
 - **Windows 10/11（x64）或 Windows 11（ARM64）电脑、互联网和可用空间**：请遵守公司的软件安装规定。另有 Apple Silicon 的 macOS 版（[详细概览](overview.md#单一可执行文件windows--macos)）。
 - **管理员交接**：确认要使用的 Microsoft Foundry 资源名称（必要时还有租户 ID）、使用角色的授予、费用负责人及支持联系人。不知道连接地址时请联系管理员，不要猜测。
 
-> **本地应用不等于完全离线。** 通常会将音频发送到 Azure Speech（默认模型为 MAI-Transcribe-2）；使用 AI 时还会将转录文本发送到配置的服务。禁用 LLM 后仍有 Speech 通信。不要在文档或求助信息中粘贴密钥和令牌。
+> **本地应用不等于完全离线。** 通常会将音频发送到 Azure Speech（默认模型为 MAI-Transcribe-2.5）；使用 AI 时还会将转录文本发送到配置的服务。禁用 LLM 后仍有 Speech 通信。不要在文档或求助信息中粘贴密钥和令牌。
 
 ## 安装（3 步）
 
@@ -23,7 +23,7 @@
 
 1. 在终端中运行 `winget install -e --id Microsoft.AzureCLI`，然后**重新打开终端**，用 `az login` 登录。
 2. 从[最新版本](https://github.com/dahatake/VideoCreator/releases/latest)下载 `VideoCreator.exe`（ARM64 电脑下载 `VideoCreator-<版本>-win-arm64.exe`）并双击。如果出现 SmartScreen，点击 **更多信息** → **仍要运行**。
-3. 在打开的浏览器中，依次点击 **设置** → **AI 连接** → **从 Azure 选择** 选择资源，然后点击 **测试并保存**。当界面顶部变为 `转写：MAI-Transcribe-2` 之类的显示时，准备就完成了。
+3. 在打开的浏览器中，依次点击 **设置** → **AI 连接** → **从 Azure 选择** 选择资源，然后点击 **测试并保存**。当界面顶部变为 `转写：MAI-Transcribe-2.5` 之类的显示时，准备就完成了。
 
 从源码启动的开发者可双击仓库中的 `run.cmd`，安装脚本会安装所需工具（[快速入门附录](quickstart.md#附录使用源码版runcmd启动)）。
 
