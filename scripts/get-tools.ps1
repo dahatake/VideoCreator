@@ -12,6 +12,11 @@
 param([switch]$Force)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# From a PowerShell 7 terminal, Windows PowerShell inherits PSModulePath and would auto-load the 7.x
+# Microsoft.PowerShell.Utility (no Get-FileHash / Expand-Archive). Drop the PowerShell 7 module folders first.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\' }) -join ';'
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $root = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $root 'tools'

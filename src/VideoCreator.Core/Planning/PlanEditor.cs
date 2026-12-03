@@ -220,8 +220,14 @@ public static partial class PlanEditor
     static EditPlan ReplaceText(EditPlan plan, string target, string text)
     {
         text = text.Replace("\r", "").Replace("\n", " ").Trim();
-        if (text.Length > MaxTelopLength) throw new ArgumentException($"テロップは{MaxTelopLength}文字以内にしてください");
-        var old = plan.Telops.FirstOrDefault(t => t.Id == target)?.Text;
+        var oldTelop = plan.Telops.FirstOrDefault(t => t.Id == target);
+        if (oldTelop?.SummarySource != null)
+        {
+            if (text.Length == 0 || JapaneseText.DisplayWidth(text) > SceneDescriptionPlanner.MaxDescriptionWidth)
+                throw new ArgumentException($"概要文は空にせず、全角換算{SceneDescriptionPlanner.MaxDescriptionWidth}字以内にしてください");
+        }
+        else if (text.Length > MaxTelopLength) throw new ArgumentException($"テロップは{MaxTelopLength}文字以内にしてください");
+        var old = oldTelop?.Text;
         // a human-edited telop counts as reviewed; tsukkomi still needs explicit approval
         return Update(plan, target, t => t with { Text = text, Approved = t.Type == TelopType.Tsukkomi ? t.Approved : true }, "replace_text", old, text);
     }
@@ -265,6 +271,20 @@ public static partial class PlanEditor
     {
         var telops = rebuilt.Telops.Select(t =>
         {
+            if (t.SummarySource is { } range)
+            {
+                var previousSummary = previous.Telops.FirstOrDefault(o => o.Id == t.Id && o.Type == t.Type && o.SummarySource == range);
+                if (previousSummary == null) return t;
+                bool edited = previous.Provenance.Edits.Any(e => e.Op == "replace_text" && e.Target == previousSummary.Id);
+                bool sameSource = !refreshCaptions && SceneDescriptionPlanner.SourceSpans(range.T0, range.T1, rebuilt.Timeline)
+                    .SequenceEqual(SceneDescriptionPlanner.SourceSpans(range.T0, range.T1, previous.Timeline));
+                return t with
+                {
+                    Text = edited && sameSource ? previousSummary.Text : t.Text,
+                    Enabled = previousSummary.Enabled,
+                    Approved = edited && sameSource ? previousSummary.Approved : t.Approved,
+                };
+            }
             var old = previous.Telops.FirstOrDefault(o => o.Type == t.Type && (o.SourceWordIds.Count > 0 ? o.SourceWordIds.SequenceEqual(t.SourceWordIds) : o.Text == t.Text || o.Type is TelopType.Hook or TelopType.Headline));
             if (old == null) return t;
             // after a transcript correction the caption text must come from the corrected words; other edits stay

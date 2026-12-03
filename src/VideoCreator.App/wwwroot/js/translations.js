@@ -442,8 +442,8 @@ export const translated = `
 440|Use a different scene|换个场景|다른 장면
 441|Find funnier moments|更有趣的片段|더 재미있는 부분
 442|Find a clearer payoff|结尾更鲜明的片段|마무리가 뚜렷한 부분
-443|Candidates ({0})|候选（{0} 个）|후보({0}개)
-444|Back to media/preset|返回素材及模式|미디어·프리셋으로 돌아가기
+443|Review & edit ({0} candidates)|检查与修改（{0} 个候选）|검토 및 수정(후보 {0}개)
+444|Back to edit settings|返回编辑设置|편집 설정으로 돌아가기
 445|Selection: {0} · Prompt {1} · Actual cost about ¥{2} · Time {3} s|选择：{0} · 提示词 {1} · 实际费用约 ¥{2} · 耗时 {3} 秒|선택: {0} · 프롬프트 {1} · 실제 비용 약 ¥{2} · 소요 {3}초
 446|Generate other candidates|生成其他候选|다른 후보 생성
 447|Additional instruction (optional)|附加指示（可选）|추가 지시(선택)
@@ -467,11 +467,11 @@ export const translated = `
 465|Approved|已批准|승인됨
 466|Not reviewed|未检查|미검토
 467|Review next unapproved video ({0})|检查下一个未批准视频（{0}）|다음 미승인 영상({0}) 검토
-468| ({0} approved)|（已批准 {0} 段）| (승인 {0}개)
-469|Continue to export{0}|前往导出{0}|내보내기로 이동{0}
+468| ({0} exported)|（已导出 {0} 段）| (내보냄 {0}개)
+469|View deliverables{0}|查看成果物{0}|결과물 보기{0}
 470|Review and export progress|检查与导出进度|검토·내보내기 진행 상황
 471|Review progress: {0} / {1} approved · {2} / {3} exported|检查进度：批准 {0} / {1} · 导出 {2} / {3}|검토 진행: 승인 {0} / {1}개 · 내보냄 {2} / {3}개
-472|Review and approve each video in “Review & edit”, then export approved videos together.|逐个在“检查与修改”中确认并批准，再批量导出已批准视频。|“검토 및 수정”에서 하나씩 확인·승인한 후 함께 내보내세요.
+472|Review and approve each video, then export it with “Export approved videos” below. Exported videos appear in “Deliverables”.|逐个确认并批准视频，然后用下方“导出已批准视频”导出。导出的视频可在“成果物”中查看。|영상을 하나씩 확인·승인한 뒤 아래 “승인한 영상 내보내기”로 내보내세요. 내보낸 영상은 “결과물”에서 확인할 수 있습니다.
 473|Not approved|未批准|미승인
 474|Edited after approval (reapproval required)|批准后有修改（需重新批准）|승인 후 수정됨(재승인 필요)
 475|Export|导出|내보내기
@@ -627,11 +627,11 @@ export const translated = `
 625|End one sentence later|结束延后一句|끝을 한 문장 뒤로
 626|Edits invalidated final QA and exports. Reapprove and export the current content.|修改使最终 QA 及导出结果失效。请重新批准并导出当前内容。|편집으로 최종 QA·내보내기 결과가 무효화되었습니다. 현재 내용으로 재승인·내보내기 하세요.
 627|Approve and review next ({0})|批准并检查下一个（{0}）|승인 후 다음 영상({0})
-628|Approve and continue to export|批准并前往导出|승인 후 내보내기로
-629|Approve and return to candidates|批准此内容并返回候选|이 내용으로 승인 후 후보로
+628|Approve and export from the list|批准并在列表中导出|승인 후 목록에서 내보내기
+629|Approve and return to the list|批准此内容并返回列表|이 내용으로 승인 후 목록으로
 630|Export only this video now|立即仅导出此视频|이 영상만 지금 내보내기
-631|Export approved videos together in step 6. Editing after approval requires reapproval.|可在“6 导出”中批量导出已批准视频。批准后修改需重新批准。|승인한 영상은 “6 내보내기”에서 함께 내보낼 수 있습니다. 승인 후 수정하면 재승인이 필요합니다.
-632|Approve only and return to candidates|仅批准并返回候选|승인만 하고 후보로
+631|Export approved videos together with “Export approved videos” in the list. Editing after approval requires reapproval.|已批准视频可在列表的“导出已批准视频”中批量导出。批准后修改需重新批准。|승인한 영상은 목록의 “승인한 영상 내보내기”에서 함께 내보낼 수 있습니다. 승인 후 수정하면 재승인이 필요합니다.
+632|Approve only and return to the list|仅批准并返回列表|승인만 하고 목록으로
 633|Approve and export this content|批准并导出此内容|승인 후 내보내기
 634|Fix failing checks to export (Automatic checks on the right)|修复未通过项目后可导出（右侧“自动检查”）|실패 항목을 고치면 내보낼 수 있습니다(오른쪽 자동 검사)
 635|Approve all reactions|批准全部吐槽|모든 반응 승인
@@ -646,7 +646,7 @@ export const translated = `
 644|Review {0}–{1} s (seek to start)|检查 {0}～{1} 秒（跳到开始）|{0}~{1}초 확인(시작으로 이동)
 645|Overlay {0}|字幕 {0}|자막 {0}
 646|Visible|显示|표시
-647|Back to candidates|返回候选|후보로 돌아가기
+647|Back to the video list|返回视频列表|영상 목록으로 돌아가기
 648|Update preview|更新预览|미리 보기 갱신
 649|{0}Length {1} · Cuts {2} · Overlays {3}|{0}时长 {1} · 剪辑 {2} · 字幕 {3}|{0}길이 {1} · 컷 {2} · 자막 {3}
 650|Cut list (video / speed)|剪辑列表（画面与速度）|컷 목록(영상·속도)
@@ -661,8 +661,8 @@ export const translated = `
 659|Creating preview|正在创建预览|미리 보기 생성 중
 660|Preview creation progress|预览创建进度|미리 보기 생성 진행 상황
 661| · Preview/QA predates edits| · 预览及 QA 为修改前结果| · 미리 보기·QA는 편집 전 결과
-662|Export ({0} videos)|导出（{0} 段）|내보내기({0}개)
-663|Select approved videos for batch export. Review and approve remaining videos in “Review & edit”.|勾选已批准的视频进行批量导出。其余视频请先在“检查与修改”中确认并批准。|승인한 영상을 선택해 함께 내보내세요. 미승인 영상은 “검토 및 수정”에서 확인·승인하세요.
+662|Deliverables ({0} videos)|成果物（{0} 段）|결과물({0}개)
+663|Check exported videos with their subtitles, thumbnails and posts. Approve and export remaining videos in “Review & edit”.|查看已导出的视频及字幕、缩略图和帖子。尚未导出的视频请在“检查与修改”中批准并导出。|내보낸 영상과 자막·썸네일·게시물을 확인합니다. 아직 내보내지 않은 영상은 “검토 및 수정”에서 승인하고 내보내세요.
 664|Copied. Press Ctrl+V at the destination.|已复制。请在目标位置按 Ctrl+V 粘贴。|복사했습니다. 붙여넣을 곳에서 Ctrl+V를 누르세요.
 665|Clipboard unavailable. Select the text and press Ctrl+C.|无法复制到剪贴板。请选择文本并按 Ctrl+C。|클립보드에 복사하지 못했습니다. 텍스트를 선택하고 Ctrl+C를 누르세요.
 666|Checking exported files…|正在检查导出文件…|내보낸 파일 확인 중…
@@ -711,8 +711,8 @@ export const translated = `
 709|Open post text data (JSON)|打开发布文案数据（JSON）|게시 글 데이터(JSON) 열기
 710|{0} characters{1}|{0} 字符{1}|{0}자{1}
 711|Creating another draft…|正在生成其他草稿…|다른 초안 생성 중…
-712|Back to candidates (review other videos)|返回候选（检查其他视频）|후보로 돌아가기(다른 영상 검토)
-713|Export list|导出列表|내보내기 목록
+712|Back to the Review & edit list|返回检查与修改列表|검토 및 수정 목록으로 돌아가기
+713|Deliverables list|成果物列表|결과물 목록
 714|Automatic checks: {0}/{1} hard constraints passed (ffprobe / loudnorm / measurements)|自动检查：硬性约束通过 {0}/{1}（ffprobe / loudnorm / 实测验证）|자동 검사: 필수 제약 {0}/{1} 통과(ffprobe / loudnorm / 실측 검증)
 715|Export complete|导出完成|내보내기 완료
 716|Automatic checks (QA)|自动检查（QA）|자동 검사(QA)

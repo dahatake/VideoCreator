@@ -3,12 +3,29 @@ vocoder that renders them at 48 kHz. Both ship as TorchScript with frozen weight
 network between the two stages rather than a change inside w2v-BERT.
 """
 import os
+import sys
+import time
 
 import numpy as np
 
 REPO = "sarulab-speech/sidon-v0.1"
 EXTRACTOR = "facebook/w2v-bert-2.0"
 CHUNK_SECONDS = 96
+
+
+def _download(fetch, *args, attempts=5, wait=5.0):
+    """Model downloads (GBs from the Hugging Face CDN) can drop mid-transfer; the hub resumes partial files, so retry with backoff."""
+    from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError, RevisionNotFoundError
+    for attempt in range(attempts):
+        try:
+            return fetch(*args)
+        except (EntryNotFoundError, RepositoryNotFoundError, RevisionNotFoundError):
+            raise
+        except Exception as e:
+            if attempt == attempts - 1:
+                raise
+            print(f"model download failed ({e.__class__.__name__}); retrying {attempt + 2}/{attempts}", file=sys.stderr, flush=True)
+            time.sleep(wait * 2 ** attempt)
 
 
 class Sidon:
@@ -18,10 +35,14 @@ class Sidon:
         from huggingface_hub import hf_hub_download
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        if self.dev not in ("cuda", "cpu"):
+            raise ValueError(f"Unknown audio repair device: {self.dev}")
+        if self.dev == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA was selected for audio repair, but PyTorch cannot use it")
         suffix = "cuda" if self.dev == "cuda" else "cpu"
-        self.fe = torch.jit.load(hf_hub_download(REPO, f"feature_extractor_{suffix}.pt"), map_location=self.dev).to(self.dev)
-        self.dec = torch.jit.load(hf_hub_download(REPO, f"decoder_{suffix}.pt"), map_location=self.dev).to(self.dev)
-        self.pre = transformers.SeamlessM4TFeatureExtractor.from_pretrained(EXTRACTOR)
+        self.fe = torch.jit.load(_download(hf_hub_download, REPO, f"feature_extractor_{suffix}.pt"), map_location=self.dev).to(self.dev)
+        self.dec = torch.jit.load(_download(hf_hub_download, REPO, f"decoder_{suffix}.pt"), map_location=self.dev).to(self.dev)
+        self.pre = _download(transformers.SeamlessM4TFeatureExtractor.from_pretrained, EXTRACTOR)
         self.adapter = None
         if adapter:
             self.adapter = load_adapter(adapter, self.dev)

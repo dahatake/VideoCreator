@@ -384,7 +384,7 @@ public class V11Tests : IAsyncLifetime
         {
             var p = Fixtures.Presets[id];
             var job = new Job { Id = "j", ProjectId = "p", PresetIds = [id], Options = new JobOptions { SceneCards = true } };
-            return (await PlanBuilder.BuildAsync(new PlanRequest(cand, Tr, Fixtures.Signals(Tr), p, assets, assets[0], "p", job, new Dictionary<string, List<FaceSample>>(), null, null), Ct)).Plan;
+            return (await PlanBuilder.BuildAsync(new PlanRequest(cand, Tr, Fixtures.Signals(Tr), p, assets, assets[0], "p", job, new Dictionary<string, List<FaceSample>>(), null, new SummarySelector()), Ct)).Plan;
         }
         var p3 = await Build("P3");
         var card = Assert.Single(p3.Inserts, i => i.Kind == "card");                                  // scene_cards.max = 1
@@ -497,6 +497,7 @@ public class V11Tests : IAsyncLifetime
         public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotSupportedException();
         public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
         {
+            if (schemaName == "scene_descriptions") return Task.FromResult(SummarySelector.Response(user));
             if (!CaptionFromPrompt) return Task.FromResult(json);
             var ids = Regex.Matches(user, @"^(t\d+):", RegexOptions.Multiline).Select(m => m.Groups[1].Value).ToList();
             // CAP = a caption in the middle of the clip, CAP2 = the one after it

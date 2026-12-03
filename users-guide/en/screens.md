@@ -22,7 +22,9 @@ Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440
 | Top-right transcription/selection | Current providers; availability also depends on connection/permissions |
 | Settings | AI selector, destinations, storage, tools |
 | Interface language | Select and save the display language in the browser without changing the video language. Use Tab to reach the selected language and arrow keys to switch |
-| Assets → Pattern → Generate → Candidates → Review/edit → Export | Workflow position: blue current, check completed; not navigation tabs |
+| Edit settings → Generate → Review & edit → Deliverables | Workflow position (four steps): blue current, check completed; completed steps can be clicked to go back; not navigation tabs |
+
+Step-to-section map: 1 Edit settings = section 2; 2 Generate = section 3; 3 Review & edit = sections 4 and 5; 4 Deliverables = section 6. Following the usual post-production order (edit → review & approval → delivery), approval and export happen in Review & edit; Deliverables is view-only.
 | Show safe area | Preview guide against posting-UI overlap; does not alter video |
 | Messages/badges | Success/warnings/errors/approvals; read text/codes, not just colors |
 
@@ -38,9 +40,9 @@ Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440
 
 **Deletion is cleanup, not finishing work.** Full-path originals remain; uploaded assets/exports go to Recycle Bin with the project. Restoring only the folder does not restore DB edits. Wait for completion/cancel when busy.
 
-## 2. Assets, pattern, edit settings
+## 2. Edit settings (assets, pattern, generation settings)
 
-These are **three columns of one project screen**, not separate screens.
+Step bar “1 Edit settings” (`#/p/{id}`, `#/p/{id}/settings`); the former Assets and Pattern steps are merged here. These are **three columns of one project screen**, not separate screens.
 
 ![Three-column layout](../images/screen-project.svg)
 
@@ -141,8 +143,8 @@ Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Specify one split 
 | Insert opening/closing | Available with shared registrations; opening after teaser, closing last |
 | Speaker introductions (left to right) | Enable under Opening / closing / scene transitions. Select the recording, source start time and seconds per person (2–10, default 4). Add people from left to right with names (up to 40 characters) and organization/title (up to 100), at most 32 people. When the start is zero, adding regions automatically searches for a suggested scene; you can also select Find a scene showing everyone. Review the suggested image and select Use this scene; the start time is unchanged until you do. The local search samples every 5 seconds in the first minute and at up to about 20 later points, checking for a different detected face in every region at the start, middle and near the end of the introduction. Face detection can miss faces or produce false positives; if no suggestion is found or you prefer another scene, adjust the slider, the 5-second buttons or the numeric time manually. Select Preview this person, then drag a rectangle on the source frame or enter left/top/width/height percentages, keeping faces and hair inside. The still is an approximate composition preview; check exact padding, text wrapping and the entire introduction in the generated preview. No identity inference, background removal or automatic tracking. After any teaser and immediately after the opening (or before the body without one), each person's video plays in order from the same selected source time, cropped and enlarged, with white name/title text on a dark lower-left card. Different aspect ratios fit the whole crop over a blurred copy. Source dialogue is not repeated; configured BGM plays, or silence without BGM. Introductions add to total duration without shifting body captions against dialogue. Invalid input is reported by the settings save status; successfully saved settings apply to the next generation, not existing candidates. The Shorts-only template omits introductions. Review allows toggling individual introductions or the entire introduction type |
 | Transition cards | Brief still/text/SFX at changes; AI audience reaction/praise text requires approval |
-| Always show scene descriptions at the top | Select in “1. Sources” under “Opening / closing / scene transitions” (off by default). A translucent rounded card with a shadow appears at full size for about 5 seconds from the start of each scene, then shrinks into the upper-left or upper-right corner for about 6 more seconds before disappearing. It is placed away from people's faces and does not shrink the picture. White text shows the number (01, 02…) and the series chapter title or transcript topic heading. It follows cuts and speed changes, keeps the same number on transition cards, and shows nothing during the opening/closing. The optional program name (up to 40 characters; masked words are hidden) shares the number line. Headings wrap to two lines at most and shrink or truncate if necessary. Without speech it uses the candidate headline or “Main content”. Check the card position in the layout preview in “1. Sources”. The saved setting applies to previews and final videos from the next generation; existing candidates are unchanged. Check the description against the footage and make sure the card does not cover important content |
-| Show today's topics after Opening | Enable under “1. Sources” → “Opening / closing / scene transitions” (off by default). Uses all body scene titles from series chapters or transcript topics, numbered in playback order. A translucent navy panel with a yellow heading, cyan numbers and white text overlays the body immediately after Opening, or at the beginning without Opening. Landscape uses two columns; portrait uses one. More items and long titles continue on additional pages (8 seconds per page, shortened for a brief body; pauses during cards). Captions, audio and duration are unchanged; other overlay telops pause while visible. Without speech, uses the candidate headline or “Main content”. Saved for the next generation's preview and final video, not existing candidates. Check titles against the actual content |
+| Always show scene descriptions at the top | Select in “1. Sources” under “Opening / closing / scene transitions” (off by default). A translucent rounded card with a shadow appears at full size for about 5 seconds from the start of each scene, then shrinks into the upper-left or upper-right corner for about 6 more seconds before disappearing. It avoids faces without shrinking the picture and shows a number (01, 02…) and a summary in white. Scene boundaries come from series chapters or transcript topics, but the text is not a reused heading: AI reads the whole scene's speech and writes a concrete, self-contained sentence, including terminal punctuation, within 36 full-width display units (half-width Latin letters and digits count as 0.5). No caption-prefix truncation, noun phrases or ellipses; retain negation and conditions and add no unspoken facts. Invalid length, endings, numbers or names trigger one rewrite with feedback. Missing AI, missing speech or a failed rewrite produces an error, never a fragment or topic template; check the AI connection and transcript and regenerate. Automatic checks cannot guarantee all semantic accuracy or naturalness, so compare with the original speech. Descriptions follow cuts and speed changes and keep their numbers on transition cards; opening/closing show none. The optional program name (up to 40 characters, with masked words hidden) shares the number line. Summaries wrap to at most two lines and shrink to preserve the entire sentence, without rendering-time truncation. Verbatim captions are separate and unchanged; today's topics shows the same summaries. Check placement in the layout preview. Saved settings apply to the next generation's preview and final video, not existing candidates or exported videos. Verify the description and ensure the card does not cover important content |
+| Show today's topics after Opening | Enable under “1. Sources” → “Opening / closing / scene transitions” (off by default). Uses all body scene boundaries from series chapters or transcript topics, numbered in playback order. Each item shows the same self-contained AI summary of the whole scene's speech as scene descriptions, never a heading or truncated caption (missing AI or a failed rewrite produces an error). A translucent navy panel with a yellow heading, cyan numbers and white text overlays the body immediately after Opening, or at the beginning without Opening. Landscape uses two columns; portrait uses one. More items and long summaries continue on additional pages (8 seconds per page, shortened for a brief body; pauses during cards). Captions, audio and duration are unchanged; other overlay telops pause while visible. Saved for the next generation's preview and final video, not existing candidates. Check summaries against the actual content |
 | Let AI suggest reactions | P3 only; read/approve before export |
 | Reaction presentation | Appears when enabled: Auto default (cards only at speech boundaries, overlays elsewhere; reasons in notes) / overlay / card (freeze 2–3 s, image/text/BGM). In P3 a card is a silent pause (off-white, dark text, no BGM or effect) and an overlay is a red box at the lower right from 0.6 s after the line for 2.4 s |
 | Register/reregister | Folder video names containing `Opening` / `Closing`, PNG/JPG card images; shared across projects |
@@ -151,6 +153,8 @@ Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Specify one split 
 | Enhance small videos | Background after registration; measured acceptance, environment-dependent timing |
 | Unregister | Removes shared registration; existing candidate plans do not automatically rebuild |
 | Create transition images from video | Default Do not create; source or registered Opening/Closing, max 2–6 frames |
+
+Topic and series chapter headline telops are also AI summaries of the entire corresponding speech. Whenever a headline is present, AI and source speech are required even if scene descriptions are off; failure produces an error, not a transcript fragment. Recap/next-part labels and verbatim captions are separate. Review shows the source range in body time, but you must compare the meaning and facts with the original speech. Existing plans and exported videos are not updated automatically.
 
 Local extraction rejects black/white/similar images, not AI semantic highlights. Affects **newly generated candidates**. Turning off retains files. Shared card images take priority.
 
@@ -161,6 +165,8 @@ At the project bottom register people/places/companies/organizations/products/wo
 Saved transcripts/word timecodes do not change. A changed dictionary triggers new transcription on next candidate generation. Hints do not guarantee accuracy; review audio/subtitles and correct transcripts as necessary. Word times come from recognition.
 
 ## 3. Generation progress
+
+Step bar “2 Generate” (`#/job/{id}` while running).
 
 ![Generating](../images/screen-progress.svg)
 
@@ -175,7 +181,9 @@ Saved transcripts/word timecodes do not change. A changed dictionary triggers ne
 
 Leaving the screen does not stop server work. On failure/cancel, read reasons and Return to project to fix conditions.
 
-## 4. Candidates and series
+## 4. Review & edit: candidate list and series
+
+Step bar “3 Review & edit” list (`#/job/{id}`; heading “Review & edit (N candidates)”, or “Series (N)”). The former Candidates step is merged here: compare candidates, review and approve each video, and export approved videos from this screen.
 
 ![Candidate comparison](../images/screen-candidates.svg)
 
@@ -189,9 +197,9 @@ Leaving the screen does not stop server work. On failure/cancel, read reasons an
 | Signal-based | AI missing/failed, volume-first fallback |
 | QA badges | Plan passes/warnings versus final not-run |
 | Adjustment record | Corrections/constraint reasons |
-| Review/edit | Open candidate editor |
+| Review & edit this candidate | Open its review screen (section 5) |
 | Regenerate with instructions | Find alternatives; semantic instructions may not apply without AI |
-| Return to assets/patterns | Change pattern/options |
+| Back to edit settings | Return to step “1 Edit settings” to change pattern/options |
 
 Series replaces rank/scores with first/middle/last or episode order, source main ranges, split reasons, chapters. Change count/duration in project and regenerate to alter boundaries.
 
@@ -199,16 +207,18 @@ Series replaces rank/scores with first/middle/last or episode order, source main
 
 ![Series candidates](../images/screen-series.svg)
 
-### Approve and batch export
+### Approve and export (Export approved videos)
+
+Use each candidate’s approval box and the **Export approved videos** box below the list.
 
 | Component | Meaning |
 |---|---|
 | Approve this content | Record review of **the current plan** |
 | Unapproved/approved/modified after approval | Edits require reapproval |
 | Revoke/approve again | Update judgment |
-| Export checkbox | Select approved/not-exporting candidates |
-| Select all approved | Selection aid, not automatic approval |
-| Export selected videos | All validated first; any invalid starts none; sequential rank/part order |
+| Export checkbox | Select approved/not-exporting candidates; approved not-yet-exported videos are preselected |
+| Select all approved | In the Export approved videos box. Selection aid, not automatic approval |
+| Export selected videos | In the Export approved videos box. All validated first; any invalid starts none; sequential rank/part order |
 | Progress/open exported video | Per-candidate state/completed file |
 | Cancel queued | Unstarted only; active completes |
 
@@ -220,12 +230,14 @@ With ≥2 videos in one pattern (Job), **Review progress** appears above candida
 |---|---|
 | Approved n / N · Exported m / N | Approved count includes exporting/exported; completed count |
 | Review next unapproved (name) | First unapproved video editor |
-| Proceed to export (n approved) | Stage 6 list; primary button if any approved |
+| View deliverables (n exported) | Step “4 Deliverables” list; primary button once any video is exported. Export from **Export approved videos** on this screen |
 | Per-video state | Unreviewed/approved/reapproval/exporting/exported; name opens editor |
 
-Workflow Review/edit links first unreviewed; Export links export list.
+Step bar Review & edit links to this list; Deliverables links to the deliverables list.
 
-## 5. Review/edit
+## 5. Review & edit: per-video review screen
+
+Per-video review screen of step “3 Review & edit” (`#/ep/{id}`). Header button **Back to the video list** returns to the candidate list.
 
 ![Review/edit](../images/screen-review.svg)
 
@@ -244,7 +256,7 @@ Workflow Review/edit links first unreviewed; Export links export list.
 | Approve/revoke check review | Save/revoke review record/time |
 | Bulk check approval | Approve performed checks and all captions, cards and ticker items, including disabled items; refresh existing candidate approval. Excludes unrun checks |
 | Approve and export this content | Single video; approve current then export (size follows the output orientation) |
-| Approve only and return | Single video; save approval, candidates |
+| Approve only and return to the list | Single video; save approval, back to candidate list |
 
 With ≥2 same-pattern videos, heading controls change:
 
@@ -252,8 +264,8 @@ With ≥2 same-pattern videos, heading controls change:
 |---|---|
 | ‹ Previous / Video i / N selector / Next › | Switch within pattern; options show review state |
 | Approve/next (name) | Approve current; next unapproved, wrapping |
-| Approve/proceed to export | When all others approved; Stage 6 |
-| Approve/return to candidates | Save, inspect progress |
+| Approve and export from the list | When all others approved; approve and return to the candidate list, then export with **Export approved videos** |
+| Approve and return to the list | Approve, back to candidate list to inspect progress |
 | Export only this video now | Approve/export without list |
 
 Already-current approvals are not duplicated. Hard failures disable the buttons for approving a candidate and proceeding or exporting.
@@ -279,19 +291,21 @@ Series boundaries cannot change here. Transcript UI currently replans, potential
 
 Restoring masked terms/numbers/names manually may fail QA. Prioritize readable faithful content, not merely clearing warnings.
 
-## 6. Export
+## 6. Deliverables
 
-### Export list (multiple videos)
+Step bar “4 Deliverables”. View-only screen for exported videos and files; **it never starts an export** (no approve button, export checkbox or batch export). Approve and export in Review & edit.
 
-Open via Candidates **Proceed to export** or last video's **Approve/proceed** (`#/job/{id}/exports`). Reopens here after app restart.
+### Deliverables list
+
+Open via **View deliverables** in the candidate list (`#/job/{id}/exports`; heading “Deliverables (N videos)”). Reopens here after app restart. **Back to the Review & edit list** returns to the candidate list.
 
 | Component | Meaning |
 |---|---|
 | Review progress | Approved/exported counts, unapproved links |
-| Video rows | Name/title/duration/QA/editor/approval/export selection |
-| Export checkbox | Initially selects approved not-yet-exported |
-| Export selected | Same batch processing; all validated, any failure starts none |
-| Progress/open exported | Per-video state/completion |
+| Video rows | Name/title/duration/QA/Review & edit button/approval state |
+| Approval state | Shows approved/unapproved/modified after approval only; approve or revoke in Review & edit |
+| Not-yet-exported video | Shows “Not exported yet. Approve and export it in Review & edit.” with a link to Review & edit |
+| Progress/open exported | Per-video export state (queued/exporting progress) and completion screen |
 | Final video/location | Automatically shows final player per completed video; play/seek/safe guides/absolute path/copy/**Open folder** |
 | Posting copy | Saved read-only YouTube/Viva Engage/chapters, individual Copy. Missing: **Create posting text**; opening list alone does not generate |
 | Other artifacts/previews | Expand per-file paths/Open/Save. Image previews; SRT/ASS/Markdown/JSON text **Preview contents**, first 65,536 chars plus full link |
@@ -299,15 +313,15 @@ Open via Candidates **Proceed to export** or last video's **Approve/proceed** (`
 
 Previous final remains inspectable during re-export. Edit-invalidated results are not shown as current. Missing/play/copy/folder failures show per video; select text + Ctrl+C if copy fails. After moving/deleting files, **Reload artifacts**.
 
-### Completion
+### Export progress and completion
 
 ![Completion/files](../images/screen-export.svg)
 
-While exporting: composition, loudness, QA, related-file creation. Afterwards:
+Opened from **Approve and export this content**, **Export only this video now** or **Open exported video** (`#/render/{id}`; step bar shows “4 Deliverables”). On cancel/failure/stale, **Back to review & edit** returns to the review screen. While exporting: composition, loudness, QA, related-file creation. Afterwards:
 
 | Component | Meaning |
 |---|---|
-| Candidates (review others)/export list | Return to other same-pattern work |
+| Back to the Review & edit list / Deliverables list | Return to reviewing/exporting other same-pattern videos, or to the deliverables list |
 | Hard-pass count | Plan/final results; row count differs from distinct IDs |
 | Final video | Review at final quality |
 | Location/copy/open folder | Absolute path, copy, select completed file in Explorer; messages on failure |

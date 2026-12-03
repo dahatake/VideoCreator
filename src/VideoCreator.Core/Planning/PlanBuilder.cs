@@ -272,6 +272,22 @@ public static class PlanBuilder
         if (maskWords.Count > 0) inserts = inserts.Select(i => i with { Text = Masking.MaskText(i.Text, maskWords) }).ToList();
         if (maskWords.Count > 0 && series != null)
             series = series with { SeriesTitle = Masking.MaskText(series.SeriesTitle, maskWords), Chapters = series.Chapters.Select(c => c with { Title = Masking.MaskText(c.Title, maskWords) }).ToList() };
+        var headlines = telops.Where(t => t.Type == TelopType.Headline && !TelopGrounding.IsSeriesStructure(t, series)).ToList();
+        if (headlines.Count > 0)
+        {
+            var marks = series?.Chapters.OrderBy(c => c.Start).ToList() ?? [];
+            var ranges = headlines.Select(t =>
+            {
+                var index = marks.FindLastIndex(c => c.Start <= t.Start + 0.01);
+                double start = index >= 0 ? marks[index].Start : 0;
+                double end = index >= 0 && index + 1 < marks.Count ? marks[index + 1].Start : packed.Sum(c => c.Length);
+                return new Interval(start, end);
+            }).ToList();
+            var replacements = (await SceneDescriptionPlanner.DescribeHeadlinesAsync(headlines, ranges, packed, telopTr, maskWords, r.Llm, notes, ct))
+                .ToDictionary(t => t.Id);
+            telops = telops.Select(t => replacements.GetValueOrDefault(t.Id) ?? t).ToList();
+            notes.Add("見出しの概要文は自動検査だけでは意味の正確さを保証できません。発話と照合してください。");
+        }
         telops = telops.Select(t => TelopGrounding.IsSeriesStructure(t, series) ? t : TelopGrounding.Bind(t, packed, telopTr, series: series)).ToList();
         foreach (var t in telops.Where(t => TelopGrounding.RequiresWords(t, series: series)
                      && TelopGrounding.Problems(t, packed, telopTr, series: series).Count > 0).ToList())
@@ -289,8 +305,10 @@ public static class PlanBuilder
         }
         var scenes = r.Job.Options.SceneDescriptions || r.Job.Options.TodayAgenda
             ? SceneDescriptionPlanner.Build(packed, telopTr, sig, series, r.Candidate.Headline, maskWords, notes) : null;
-        var sceneDescriptions = r.Job.Options.SceneDescriptions && scenes != null
+        // The agenda lists the same scenes, so it shows the same grounded summaries instead of raw transcript-derived headings.
+        var summaries = scenes != null
             ? await SceneDescriptionPlanner.DescribeAsync(scenes, packed, telopTr, maskWords, r.Llm, notes, ct) : null;
+        var sceneDescriptions = r.Job.Options.SceneDescriptions ? summaries : null;
         var plan = new EditPlan
         {
             EditplanId = $"ep_{r.Candidate.Id}", ProjectId = r.ProjectId, Preset = p.Ref, Canvas = canvas, Timeline = packed, Telops = telops, Audio = audio,
@@ -298,7 +316,7 @@ public static class PlanBuilder
             Series = series, Inserts = inserts, Language = tr.Language, ProperNouns = keep,
             SceneDescriptions = sceneDescriptions,
             ProgramName = r.Job.Options.SceneDescriptions ? ProgramNameFor(r.Job.Options.ProgramName, maskWords) : null,
-            TodayAgenda = r.Job.Options.TodayAgenda ? scenes : null,
+            TodayAgenda = r.Job.Options.TodayAgenda ? summaries : null,
             Demo = demo == null ? null : demo with
             {
                 Steps = demo.Steps.Select(s => s with { Title = Masking.MaskText(s.Title, maskWords) }).ToList(),

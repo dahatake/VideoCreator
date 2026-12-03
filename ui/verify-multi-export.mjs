@@ -1,4 +1,4 @@
-// UI fixtures only: one job with several videos — review each (step 5), return to candidates, export the approved ones together (step 6).
+// UI fixtures only: one job with several videos — review each and export the approved ones together in step 3 (確認・修正); step 4 (成果物) only shows results.
 // Approval binding, all-or-nothing batch validation and the export queue are tested by the .NET tests.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -9,6 +9,7 @@ const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1440, h
 const errors = [], approvals = [], workflow = [];
 let exportBody = null, polls = 0, count = 0, refused = false;
 page.on('pageerror', e => errors.push(e.message));
+await page.addInitScript(() => localStorage.setItem('vc.help.tourSeen', '1')); // the first-run tour would send the page home
 const check = (ok, name) => { assert.ok(ok, name); count++; console.log(`PASS ${name}`); };
 const ids = [1, 2, 3];
 const approved = new Map();
@@ -62,14 +63,17 @@ try {
     return route.continue();
   });
 
-  // step 4: candidates show the per-video progress and a way into step 6
+  // step 3 (確認・修正): the list shows per-video progress, the batch export, and a way into step 4
   await page.goto(`${base}/#/job/job-m`);
   await page.waitForSelector('#workProgress');
-  check((await page.locator('#workProgress').textContent()).includes('承認 0 / 3'), 'Candidates show how many videos are approved');
+  check((await page.locator('#workProgress').textContent()).includes('承認 0 / 3'), 'The review list shows how many videos are approved');
   check(await page.locator('#nextReview').getAttribute('href') === '#/ep/ep-1', 'Next-to-review points at the first unapproved video');
-  check(await page.locator('#steps a[href="#/job/job-m/exports"]').count() === 1, 'Step 6 (書き出し) is reachable from the step bar');
+  check(await page.locator('#steps .step').count() === 4, 'The step bar has four steps');
+  check((await page.locator('#steps [aria-current="step"]').textContent()).includes('確認・修正'), 'The video list belongs to step 3 (確認・修正)');
+  check(await page.locator('#steps a[href="#/job/job-m/exports"]').count() === 1, 'Step 4 (成果物) is reachable from the step bar');
+  check(await page.locator('#batchExport').count() === 1, 'Batch export lives in 確認・修正');
 
-  // step 5, video 1: approve and go straight to the next video
+  // video 1: approve and go straight to the next video
   await page.goto(`${base}/#/ep/ep-1`);
   await page.waitForSelector('#approveNext');
   check(await page.locator('#videoSel option').count() === 3, 'Review has a menu to switch between the videos of the job');
@@ -82,11 +86,11 @@ try {
   await page.waitForSelector('#prevVideo');
   check((await page.locator('#videoSel option').first().textContent()).includes('承認済み'), 'Video menu shows each video status');
 
-  // video 2: approve and return to candidates
+  // video 2: approve and return to the list
   await page.locator('#approveBack').click();
   await page.waitForURL(/#\/job\/job-m$/);
   await page.waitForSelector('#workProgress');
-  check((await page.locator('#workProgress').textContent()).includes('承認 2 / 3'), 'Back on candidates the progress reflects the approvals');
+  check((await page.locator('#workProgress').textContent()).includes('承認 2 / 3'), 'Back on the list the progress reflects the approvals');
   check(await page.locator('#nextReview').getAttribute('href') === '#/ep/ep-3', 'Next-to-review skips approved videos');
 
   // revisiting an approved video and returning does not re-approve it
@@ -97,28 +101,24 @@ try {
   await page.waitForSelector('#workProgress');
   check(approvals.length === 2, 'An up-to-date approval is not stamped again');
 
-  // the queue is re-read on click: video 3 approved elsewhere after this screen opened -> step 6, not video 3
+  // the queue is re-read on click: video 3 approved elsewhere after this screen opened -> the list, not video 3
   await page.goto(`${base}/#/ep/ep-2`);
   await page.waitForFunction(() => document.querySelector('#approveNext')?.textContent.includes('候補 #3'));
   approved.set(3, true);
   await page.locator('#approveNext').click();
-  await page.waitForURL(/#\/job\/job-m\/exports$/);
-  await page.waitForSelector('.export-item');
+  await page.waitForURL(/#\/job\/job-m$/);
+  await page.waitForSelector('#workProgress');
   check(approvals.length === 2, 'A stale review queue does not send the user back to an already-approved video');
   approved.delete(3);
 
-  // video 3 (last one left): the primary action leads to step 6
+  // video 3 (last one left): the primary action leads back to the list to export
   await page.goto(`${base}/#/ep/ep-3`);
   await page.waitForFunction(() => document.querySelector('.video-nav')?.textContent.includes('動画 3 / 3') && document.querySelector('#approveNext'));
-  check((await page.locator('#approveNext').textContent()).includes('書き出しへ進む'), 'When every video is approved the primary action is to go to export');
+  check((await page.locator('#approveNext').textContent()).includes('一覧で書き出す'), 'When every video is approved the primary action is to export from the list');
   await page.locator('#approveNext').click();
-  await page.waitForURL(/#\/job\/job-m\/exports$/);
+  await page.waitForURL(/#\/job\/job-m$/);
 
-  // step 6: the approved videos are preselected and exported in one go
-  await page.waitForSelector('.export-item');
-  check(await page.locator('.export-item').count() === 3, 'Export screen lists every video of the job');
-  check(workflow.some(w => w.step === 'exports' && w.job_id === 'job-m'), 'Export screen is saved as the resume point');
-  check(await page.locator('#steps [aria-current="step"]').textContent().then(t => t.includes('書き出し')), 'Step bar marks 書き出し as current');
+  // the approved videos are preselected and exported in one go, still in 確認・修正
   await page.waitForFunction(() => document.querySelector('#batchExport')?.textContent.includes('3 本'));
   check(true, 'Approved, not-yet-exported videos are preselected');
   await page.locator('#batchExport').click();
@@ -132,6 +132,16 @@ try {
   check(exportBody.candidate_ids.join() === 'c-1,c-2,c-3', 'One batch request exports all selected videos');
   await page.waitForFunction(() => document.querySelector('#workProgress')?.textContent.includes('書き出し済み 3 / 3'), null, { timeout: 10000 });
   check(await page.locator('.exp-text a[href="#/render/r-2"]').count() === 1, 'Each exported video links to its result');
+  check((await page.locator('#toExports').textContent()).includes('成果物を見る'), 'The list offers the way to the deliverables');
+
+  // step 4 (成果物): results only, no approval or export controls
+  await page.locator('#toExports').click();
+  await page.waitForURL(/#\/job\/job-m\/exports$/);
+  await page.waitForSelector('.export-item');
+  check(await page.locator('.export-item').count() === 3, 'Deliverables list every video of the job');
+  check(await page.locator('#batchExport, #pickAll, .appr-btn, .exp-pick').count() === 0, 'Deliverables never offer approving or exporting');
+  check(workflow.some(w => w.step === 'exports' && w.job_id === 'job-m'), 'Deliverables are saved as the resume point');
+  check((await page.locator('#steps [aria-current="step"]').textContent()).includes('成果物'), 'Step bar marks 成果物 as current');
   check(errors.length === 0, `No browser errors: ${errors.join('; ')}`);
   console.log(`${count}/${count} UI checks passed (mock API fixtures; backend batch export tested separately)`);
 } finally {

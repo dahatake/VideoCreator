@@ -94,7 +94,9 @@ try {
         'tools/models/ultraface.onnx', 'tools/models/realesr-animevideov3.onnx',
         'tools/fonts/MPLUS1p-ExtraBold.ttf', 'tools/fonts/NotoSansCJKsc-Bold.otf',
         'tools/fonts/NotoSansCJKkr-Bold.otf', 'tools/models/UltraFace-LICENSE.txt',
-        'tools/models/Real-ESRGAN-LICENSE.txt', 'tools/ffmpeg/LICENSE.txt', 'THIRD-PARTY-NOTICES.txt')) {
+        'tools/models/Real-ESRGAN-LICENSE.txt', 'tools/ffmpeg/LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
+        'audio-repair/vcrepair/__main__.py', 'audio-repair/requirements.txt',
+        'audio-repair/wheels/soxr-1.1.0-cp312-abi3-win_arm64.whl')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing bundled file: $file" }
     }
     # Render text with the extracted font and libass, then register the output through the real API/ffprobe/SQLite.

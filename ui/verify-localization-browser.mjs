@@ -163,7 +163,7 @@ try {
   await route('#/', '#new');
   await page.locator('#vc-tour-next').click();
   await page.locator('#vc-tour-next').click();
-  assert.ok((await page.locator('#vc-tour-body').textContent()).includes('素材 → パターン → 自動編集の分析 → 候補'), 'tour matches the Japanese step label');
+  assert.ok((await page.locator('#vc-tour-body').textContent()).includes('編集設定 → 自動編集の分析 → 確認・修正 → 成果物'), 'tour matches the Japanese step label');
   await page.locator('#vc-tour-skip').click();
   assert.equal(await page.locator('html').getAttribute('lang'), 'ja');
   await page.locator('#name').evaluate(el => { el.value = 'UNSAVED 日本語'; });
@@ -233,7 +233,7 @@ try {
   const languageWriteCount = writes.filter(w => w.path === '/api/projects/p1' && w.body.language).length;
   for (const locale of ['ja', 'en', 'zh-CN', 'ko']) {
     await switchLocale(locale);
-    assert.equal(await page.locator('#steps .step').nth(2).textContent(), `3${{ ja: '自動編集の分析', en: 'Generate', 'zh-CN': '生成', ko: '생성' }[locale]}`, `${locale}: third step label`);
+    assert.equal(await page.locator('#steps .step').nth(1).textContent(), `2${{ ja: '自動編集の分析', en: 'Generate', 'zh-CN': '生成', ko: '생성' }[locale]}`, `${locale}: analysis step label`);
     assert.equal(await page.locator('#project-video-language').inputValue(), 'en-US', `${locale}: UI independent of video`);
     assert.equal(await page.locator('#pname').textContent(), 'UNSAVED 日本語', `${locale}: user name untouched`);
     assert.equal(await pack.locator('#tsukkomi').count(), 1, `${locale}: reaction toggle in packaging`);

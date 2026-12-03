@@ -4,6 +4,7 @@ rem   run.cmd                  first run: install/configure everything, then bui
 rem   run.cmd --setup          run the setup again (installs what is missing, re-checks Azure), then start
 rem   run.cmd --check          report what is installed / configured, change nothing
 rem   options: --with-copilot (also install GitHub Copilot CLI)  --assign-roles (assign missing Azure roles)
+rem            --with-audio-repair (prepare the GPU/CPU audio-repair environment)
 rem            --provision-azure [--azure-location southeastasia] [--azure-env videocreator]  (create the Azure resources with azd)
 rem            --skip-azure  --non-interactive  --no-start
 setlocal EnableExtensions
@@ -19,6 +20,7 @@ if /i "%~1"=="--setup"           ( set "DO_SETUP=1" & goto :next )
 if /i "%~1"=="--check"           ( set "DO_CHECK=1" & goto :next )
 if /i "%~1"=="--no-start"        ( set "NO_START=1" & goto :next )
 if /i "%~1"=="--with-copilot"    ( set "PS_ARGS=%PS_ARGS% -WithCopilot" & goto :next )
+if /i "%~1"=="--with-audio-repair" ( set "DO_SETUP=1" & set "PS_ARGS=%PS_ARGS% -WithAudioRepair" & goto :next )
 if /i "%~1"=="--assign-roles"    ( set "PS_ARGS=%PS_ARGS% -AssignRoles" & goto :next )
 if /i "%~1"=="--provision-azure" ( set "PS_ARGS=%PS_ARGS% -ProvisionAzure" & goto :next )
 if /i "%~1"=="--azure-location"  ( set "PS_ARGS=%PS_ARGS% -AzureLocation %~2" & shift & goto :next )
@@ -35,6 +37,8 @@ goto :parse
 :parsed
 
 rem Windows PowerShell 5.1 ships with Windows, so setup needs nothing preinstalled.
+rem Clear PSModulePath inherited from a PowerShell 7 terminal; 5.1 then rebuilds its own default module path.
+set "PSModulePath="
 set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 set "SETUP=%PS% -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1"
 
@@ -46,11 +50,10 @@ if defined DO_CHECK (
 if defined DO_SETUP goto :setup
 if not exist "tools\setup-state.json" goto :setup
 if exist "tools\setup-env.cmd" call "tools\setup-env.cmd"
-rem Quick health check: SDK matching global.json, FFmpeg, face model, fonts.
+rem Quick health check: SDK matching global.json and every file setup.ps1 requires ($needed), so a
+rem checkout that later added a required file (e.g. CJK fonts) re-runs setup instead of failing at export.
 dotnet --version >nul 2>&1 || goto :setup
-if not exist "tools\ffmpeg\bin\ffmpeg.exe" goto :setup
-if not exist "tools\models\ultraface.onnx" goto :setup
-if not exist "tools\fonts\MPLUS1p-ExtraBold.ttf" goto :setup
+for %%F in (ffmpeg\bin\ffmpeg.exe ffmpeg\bin\ffprobe.exe fonts\MPLUS1p-Bold.ttf fonts\MPLUS1p-ExtraBold.ttf fonts\NotoSansCJKsc-Bold.otf fonts\NotoSansCJKkr-Bold.otf fonts\NotoSansCJK-LICENSE.txt models\ultraface.onnx models\realesr-animevideov3.onnx) do if not exist "tools\%%F" goto :setup
 goto :start
 
 :setup
@@ -85,8 +88,8 @@ if not "%RC%"=="0" (
 exit /b %RC%
 
 :help
-echo Usage: run.cmd [--setup ^| --check] [--with-copilot] [--assign-roles] [--provision-azure [--azure-location ^<region^>] [--azure-env ^<name^>]] [--skip-azure] [--non-interactive] [--no-start]
+echo Usage: run.cmd [--setup ^| --check] [--with-copilot] [--with-audio-repair] [--assign-roles] [--provision-azure [--azure-location ^<region^>] [--azure-env ^<name^>]] [--skip-azure] [--non-interactive] [--no-start]
 exit /b 0
 :help_fail
-echo Usage: run.cmd [--setup ^| --check] [--with-copilot] [--assign-roles] [--provision-azure [--azure-location ^<region^>] [--azure-env ^<name^>]] [--skip-azure] [--non-interactive] [--no-start]
+echo Usage: run.cmd [--setup ^| --check] [--with-copilot] [--with-audio-repair] [--assign-roles] [--provision-azure [--azure-location ^<region^>] [--azure-env ^<name^>]] [--skip-azure] [--non-interactive] [--no-start]
 exit /b 2

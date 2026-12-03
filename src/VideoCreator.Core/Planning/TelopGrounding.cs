@@ -26,6 +26,7 @@ public static partial class TelopGrounding
 
     public static bool RequiresWords(Telop t, IEnumerable<string>? dictionary = null, SeriesInfo? series = null)
     {
+        if (t.SummarySource != null && t.Type == TelopType.Headline) return false;
         var text = ClaimText(t, series);
         return Applies(t) && (Quantity().IsMatch(text.Normalize(NormalizationForm.FormKC))
             || Names(text).Count > 0 || (dictionary ?? []).Any(d => d.Length > 0 && text.Contains(d, StringComparison.Ordinal)));
@@ -43,6 +44,18 @@ public static partial class TelopGrounding
 
     public static List<string> Problems(Telop t, IReadOnlyList<Clip> clips, Transcript tr, IEnumerable<string>? dictionary = null, SeriesInfo? series = null)
     {
+        if (t.SummarySource is { } range)
+        {
+            if (t.Type != TelopType.Headline || t.SourceWordIds.Count > 0 || t.Speaker != null)
+                return ["概要文は見出しとして、個別の単語や話者に結び付けずに検証してください"];
+            if (!double.IsFinite(range.T0) || !double.IsFinite(range.T1) || range.T0 < 0 || range.T1 <= range.T0
+                || range.T1 > clips.Sum(c => c.Length) + 0.01 || t.Start < range.T0 - 0.01 || t.End > range.T1 + 0.01)
+                return ["概要文の根拠区間が表示区間と一致しません"];
+            var summarySource = SceneDescriptionPlanner.SourceText(range.T0, range.T1, clips, tr);
+            if (string.IsNullOrWhiteSpace(summarySource)) return ["概要文の根拠区間に発話がありません"];
+            var problem = SceneDescriptionPlanner.Problem(t.Text, summarySource, tr.Language);
+            return problem == null ? [] : [problem];
+        }
         var words = Evidence(t, clips, tr);
         var problems = new List<string>();
         bool claim = RequiresWords(t, dictionary, series);
@@ -65,7 +78,7 @@ public static partial class TelopGrounding
 
     public static Telop Bind(Telop t, IReadOnlyList<Clip> clips, Transcript tr, IEnumerable<string>? dictionary = null, SeriesInfo? series = null)
     {
-        if (!Applies(t) || t.SourceWordIds.Count > 0) return t;
+        if (!Applies(t) || t.SummarySource != null || t.SourceWordIds.Count > 0) return t;
         var claim = Canonical(t.Text);
         if (claim.Length == 0) return t;
         var mapped = TelopBuilder.MapWords(clips, tr);
@@ -105,7 +118,9 @@ public static partial class TelopGrounding
     }
 
     public static bool NegationDropped(Telop t, IReadOnlyList<Clip> clips, Transcript tr) =>
-        Applies(t) && Negation().IsMatch(VideoLanguages.JoinWords(Evidence(t, clips, tr).Select(w => w.Text), tr.Language))
+        Applies(t) && Negation().IsMatch(t.SummarySource is { } range
+            ? SceneDescriptionPlanner.SourceText(range.T0, range.T1, clips, tr)
+            : VideoLanguages.JoinWords(Evidence(t, clips, tr).Select(w => w.Text), tr.Language))
         && !Negation().IsMatch(t.Text);
 
     static List<string> Names(string text) => JapaneseText.ProperTokens(text)

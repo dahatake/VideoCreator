@@ -28,7 +28,7 @@ public static class TelopLayout
         foreach (var t in plan.Telops.Where(t => t.Enabled).OrderBy(t => t.Type == TelopType.Caption ? 0 : p.Telop.IsShort && t.Type == TelopType.Headline ? 1 : 2).ThenBy(t => t.Start).ThenBy(t => t.Type))
         {
             var (size, outline, scaleX) = AssWriter.Metrics(t.Style, p);
-            int fit = AssWriter.FitFontSize(t.Text, size, outline, w, geo.MarginR, scaleX, plan.Language, geo.MarginL);
+            int fit = AssWriter.FitFontSize(t.Text, size, outline, w, geo.MarginR, scaleX, plan.Language, geo.MarginL, t.SummarySource != null ? 1 : 24);
             var band = AssWriter.Band(t.Type, p, plan.Canvas);
             double height = fit * 1.5 + 2 * outline + 12;
             double top = band?.Top ?? (t.Type == TelopType.Sfx ? geo.SfxY - height / 2 : geo.HeadlineMarginV);
@@ -76,7 +76,7 @@ public static class TelopLayout
             {
                 int px = (int)Math.Round(size * scale);
                 if (scale < 1 && px < MinShrunkPx) break;
-                fit = AssWriter.FitFontSize(t.Text, px, outline + 6, w, geo.MarginR, (int)Math.Ceiling(scaleX * PopScale), plan.Language, geo.MarginL);
+                fit = AssWriter.FitFontSize(t.Text, px, outline + 6, w, geo.MarginR, (int)Math.Ceiling(scaleX * PopScale), plan.Language, geo.MarginL, t.SummarySource != null ? 1 : 24);
                 height = fit * 1.5 * PopScale + 2 * outline + 16;
                 double min = geo.Safe.Top, max = h - geo.Safe.Bottom - height;
                 var candidates = new[] { Math.Clamp(top, min, Math.Max(min, max)), min, max }

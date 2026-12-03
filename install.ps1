@@ -10,6 +10,7 @@ param(
     [switch]$SkipAzure,
     [switch]$WithCopilot,
     [switch]$NonInteractive,
+    [switch]$WithAudioRepair,
     [switch]$NoShortcut
 )
 
@@ -25,6 +26,7 @@ $setupArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $setup)
 if ($SkipAzure) { $setupArgs += '-SkipAzure' }
 if ($WithCopilot) { $setupArgs += '-WithCopilot' }
 if ($NonInteractive) { $setupArgs += '-NonInteractive' }
+if ($WithAudioRepair) { $setupArgs += '-WithAudioRepair' }
 
 Write-Host 'Setting up VideoCreator prerequisites...'
 & $setupHost.Source @setupArgs

@@ -140,14 +140,16 @@ dotnet test --project tests\VideoCreator.Tests
 | 구성 요소 | 위치 | 역할 |
 |---|---|---|
 | 판정 | `VideoCreator.Core/Audio/AudioHealth.cs` | 오디오를 한 번 디코딩해 판정합니다. 주기적 왜곡은 “32개 샘플 위치별 2차 차분 크기”의 편차로, 클리핑은 최대 진폭 연속 구간으로, 음 끊김은 완전한 0의 연속으로 찾습니다. 결과는 `audio-health.v1.json`에 캐시합니다 |
-| 복구 | `audio-repair/vcrepair`(Python) | 손상된 위치 보간, Sidon(도쿄대학, MIT), 시간 어긋남 보정 순으로 처리합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 학습 쌍을 만들어 Sidon의 두 단계 사이에 두는 작은 보정 망을 추가 학습합니다. 따로 떼어 둔 오디오에서 개선이 확인될 때만 사용합니다 |
+| 복구 | `audio-repair/vcrepair`(Python) | 손상된 위치 보간, Sidon(도쿄대학, MIT), 시간 어긋남 보정 순으로 처리합니다. 시간 어긋남 보정에는 python-soxr를 사용합니다. PyPI에 Windows ARM64 빌드가 없어 소스에서 빌드한 ARM64 빌드(`audio-repair/wheels`, `scripts/build-soxr-arm64.ps1`로 다시 생성)를 포함하며, 설치 전에 SHA-256을 확인합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 작은 보정 망을 추가 학습하고 개선이 확인된 경우에만 사용합니다 |
 | 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v1/`에 만들어 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
-| 준비 | `PythonAudioRepairer` | 처음 사용할 때 uv로 전용 Python 3.12와 PyTorch(CUDA 12.4 또는 CPU)를 `DataDir/audio-repair/env`에 만듭니다. PyTorch 배포물은 공개된 SHA-256으로 검증합니다 |
+| 준비 | `PythonAudioRepairer` | 처음 사용할 때 uv로 전용 Python 3.12와 PyTorch를 준비합니다. Windows에서 CUDA 드라이버와 GPU 호환성을 확인하여 x64는 호환되는 CUDA 12.8 / 12.4 / 11.8 버전을, ARM64는 지원 시 네이티브 CUDA 13.4 버전을 선택합니다. ARM64 네이티브 버전이 호환되지 않으면 호환되는 x64 GPU 버전을 에뮬레이션으로 실행합니다. 사용 가능한 CUDA GPU가 없으면 CPU 버전을 사용합니다. 장치·버전별로 환경을 분리하고 SHA-256과 모델 실행 장치를 확인합니다 |
 
-- 설정은 `VideoCreator:AudioRepair`(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`)입니다. `Enabled=false`이면 경고만 표시하고 오디오는 복구하지 않습니다.
+- 설정은 `VideoCreator:AudioRepair`(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`)입니다. `Enabled=false`이면 경고만 표시합니다. `Device=cpu`는 CPU를 지정하고 `Device=cuda`는 CUDA를 사용할 수 없으면 오류를 냅니다. `PythonExe`를 지정하면 해당 Python 환경을 사용합니다.
+- 소스 버전을 미리 준비하려면 앱을 종료하고 `run.cmd --setup --with-audio-repair --no-start` 또는 `powershell -File scripts\get-audio-repair.ps1`을 실행하세요. 그렇지 않으면 복구가 필요할 때 자동으로 준비합니다.
 - 판정은 메모리에서 수행하며 파일을 쓰지 않습니다. 13 GB, 37분짜리 실제 녹음에서 약 8초 걸렸습니다.
 - 추가 학습은 Sidon의 특징 추출기(w2v-BERT 2.0)를 바꾸지 않습니다. 배포된 가중치가 고정되어 있기 때문입니다. 학습하는 것은 그 출력과 보코더 사이의 잔차 신경망입니다.
-- 확인한 범위: 32샘플 주기 왜곡은 Shure MoveMic(MOTIV Video로 녹음)으로 만든 녹음 1건에서 확인했습니다. 클리핑과 음 끊김 외의 다른 원인의 왜곡은 검출하지 않습니다. Windows(x64) 외 환경은 확인하지 않았습니다.
-- 테스트는 `AudioHealthTests`입니다(인공 손상 오디오 판정, 작업용 사본 생성과 재사용, 렌더링 시 재생성).
+- CPU 복구는 GPU보다 오래 걸리며 화면의 예상 시간은 GPU 사용 기준입니다. Windows ARM64에서는 설치 중 실패한 `env`를 삭제할 필요가 없으며, 준비가 끝난 전용 환경을 다음부터 다시 사용합니다. 전용 환경 설치에 Windows 긴 경로 설정 변경은 필요하지 않습니다.
+- 확인한 범위: 32샘플 주기 왜곡은 Shure MoveMic(MOTIV Video로 녹음) 녹음 1건에서 확인했습니다. 클리핑과 음 끊김 외의 다른 왜곡은 검출하지 않습니다. Windows ARM64에서 x64 CPU 환경과 네이티브 CUDA 13.4 모델 준비, 실제 녹음의 짧은 구간 GPU 복구·영상 재결합을 확인했습니다(추가 학습은 비활성). ARM64 전체 복구·추가 학습과 macOS는 확인하지 않았습니다.
+- 테스트는 `AudioHealthTests`(손상 판정, 작업용 사본, GPU·CPU 선택)와 `audio-repair/tests`(장치 지정, 시간 보정)입니다.
 ---
 

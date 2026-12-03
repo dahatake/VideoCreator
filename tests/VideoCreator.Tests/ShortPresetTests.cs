@@ -107,7 +107,7 @@ public sealed class ShortPresetTests : IAsyncLifetime
         var job = new Job { Id = "j", ProjectId = "p", PresetIds = ["P12"], Options = new JobOptions { Opening = true, Closing = true, SceneCards = true, Orientation = "landscape" } };
         var cand = new Candidate { Id = "c1", Segments = [new Interval(8.8, 40)], HookText = "1万円で帰れない", Headline = "100円だけで1万円" };
         var (plan, _) = await PlanBuilder.BuildAsync(new PlanRequest(cand, Fixtures.Talk, Fixtures.Signals(Fixtures.Talk), P12, assets, assets[0], "p", job,
-            new Dictionary<string, List<FaceSample>>(), null, null, Kit: kit), Ct);
+            new Dictionary<string, List<FaceSample>>(), null, new SummarySelector(), Kit: kit), Ct);
         Assert.Equal((1080, 1920), (plan.Canvas.Width, plan.Canvas.Height));
         Assert.Empty(plan.Inserts);
         Assert.DoesNotContain(plan.Timeline, c => c.Reframe.Mode == "fit");

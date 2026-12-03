@@ -140,14 +140,16 @@ dotnet test --project tests\VideoCreator.Tests
 | 组成部分 | 位置 | 作用 |
 |---|---|---|
 | 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 将音频解码一次并判定。周期性失真通过“32 个采样位置各自二阶差分大小”的偏差发现，削波通过满幅连续段发现，中断通过完全为 0 的连续段发现。结果缓存为 `audio-health.v1.json` |
-| 修复 | `audio-repair/vcrepair`（Python） | 依次进行损坏位置插值、Sidon（东京大学，MIT）处理、时间偏移校正。对周期性失真，会用同一说话人的正常音频制作训练样本对，并追加训练放在 Sidon 两个阶段之间的小型修正网络，仅当保留的音频确认有改善时才使用 |
+| 修复 | `audio-repair/vcrepair`（Python） | 依次进行损坏位置插值、Sidon（东京大学，MIT）处理和时间偏移校正。时间偏移校正使用 python-soxr。PyPI 没有 Windows ARM64 版本，因此随附从源代码构建的 ARM64 版本（`audio-repair/wheels`，可用 `scripts/build-soxr-arm64.ps1` 重新构建），并在安装前校验 SHA-256。对周期性失真，用同一说话人的正常音频追加训练小型修正网络，仅在保留音频确认有改善时使用 |
 | 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v1/` 中生成带有修复后音频（FLAC）的工作副本，将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成 |
-| 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 在 `DataDir/audio-repair/env` 中创建专用的 Python 3.12 和 PyTorch（CUDA 12.4 或 CPU）。PyTorch 的分发文件会按其公开的 SHA-256 校验 |
+| 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 准备专用的 Python 3.12 和 PyTorch。Windows 会检查 CUDA 驱动和 GPU 兼容性：x64 选择兼容的 CUDA 12.8 / 12.4 / 11.8 版本，ARM64 在支持时选择原生 CUDA 13.4 版本；不支持 ARM64 原生版本时，通过模拟运行兼容的 x64 GPU 版本。没有可用的兼容 CUDA GPU 时使用 CPU 版本。环境按设备和版本隔离，并验证发布文件的 SHA-256 和模型运行设备 |
 
-- 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）。`Enabled=false` 时只显示警告，不修复音频。
+- 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）。`Enabled=false` 时只显示警告；`Device=cpu` 指定 CPU，`Device=cuda` 在 CUDA 不可用时会报错。指定 `PythonExe` 时使用该 Python 环境。
+- 如需提前准备源码版，请关闭应用并运行 `run.cmd --setup --with-audio-repair --no-start` 或 `powershell -File scripts\get-audio-repair.ps1`。否则会在需要修复时自动准备。
 - 判定在内存中进行，不写入文件。对一段 13 GB、37 分钟的真实录音约需 8 秒。
 - 追加训练不会改变 Sidon 的特征提取器（w2v-BERT 2.0），因为发布版的权重是固定的；训练的是其输出与声码器之间的残差网络。
-- 验证范围：32 采样周期的失真仅在一段使用 Shure MoveMic（经 MOTIV Video 录制）的录音上得到验证。除削波和中断外，不检测其他原因造成的失真。未在 Windows（x64）以外的平台上测试。
-- 测试位于 `AudioHealthTests`（对人工损坏音频的判定、工作副本的生成与复用、渲染时重新生成）。
+- CPU 修复比 GPU 更慢，界面中的预计时间以 GPU 为基准。在 Windows ARM64 上无需删除安装中途失败的 `env`，准备完成后将重复使用专用环境。安装专用环境时无需更改 Windows 长路径设置。
+- 验证范围：32 采样周期的失真仅在一段使用 Shure MoveMic（经 MOTIV Video 录制）的录音上得到验证。除削波和中断外，不检测其他失真。在 Windows ARM64 上已验证 x64 CPU 环境和原生 CUDA 13.4 模型的准备，以及真实录音短片段的 GPU 修复和画面重新封装（未启用追加训练）。尚未验证 ARM64 上的全长修复、追加训练以及 macOS。
+- 测试位于 `AudioHealthTests`（损坏判定、工作副本、GPU/CPU 选择）和 `audio-repair/tests`（设备指定、时间校正）。
 ---
 

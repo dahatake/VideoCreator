@@ -10,6 +10,7 @@
     4. Azure sign-in + live probe of the configured Speech / OpenAI endpoints with a real token
        (HTTP 403 = missing role -> prints, or with consent runs, the role assignment)
     5. GitHub Copilot CLI (optional, -WithCopilot)
+    6. Audio repair (optional, -WithAudioRepair; otherwise prepared automatically on first use)
   With -ProvisionAzure, step 4 first installs Azure Developer CLI (azd) and runs "azd provision" (azure.yaml +
   infra/azd): resource group, AI Services account, chat/embedding deployments and your Speech/OpenAI roles.
   The resulting endpoints are written to tools/setup-env.cmd as VideoCreator__* variables (appsettings.json is
@@ -22,6 +23,7 @@ param(
     [switch]$NonInteractive, # never prompt / never open a sign-in window
     [switch]$SkipAzure,      # do not install Azure CLI or probe Azure
     [switch]$WithCopilot,    # also install GitHub Copilot CLI
+    [switch]$WithAudioRepair, # prepare the same CUDA/CPU audio environment as the app
     [switch]$AssignRoles,    # assign missing Azure roles without asking
     [switch]$ProvisionAzure, # create the Azure resources with azd (infra/azd) and use them
     [string]$AzureLocation = 'southeastasia', # region for -ProvisionAzure (MAI-Transcribe regions: see below)
@@ -29,6 +31,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Started from a PowerShell 7 terminal, Windows PowerShell inherits PSModulePath and would auto-load the 7.x
+# Microsoft.PowerShell.Utility, which lacks Get-FileHash. Drop the PowerShell 7 module folders before any autoload.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\' }) -join ';'
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -123,6 +130,7 @@ if ($sdk) {
 
 # ---------------------------------------------------------------- 2. FFmpeg / fonts / face model
 Step 'FFmpeg, fonts, face model (tools\)'
+# Keep in sync with the quick health check in run.cmd.
 $needed = 'ffmpeg\bin\ffmpeg.exe', 'ffmpeg\bin\ffprobe.exe', 'fonts\MPLUS1p-Bold.ttf', 'fonts\MPLUS1p-ExtraBold.ttf', 'fonts\NotoSansCJKsc-Bold.otf', 'fonts\NotoSansCJKkr-Bold.otf', 'fonts\NotoSansCJK-LICENSE.txt', 'models\ultraface.onnx', 'models\realesr-animevideov3.onnx'
 $missing = @($needed | Where-Object { -not (Test-Path (Join-Path $tools $_)) })
 if ($missing.Count -and -not $CheckOnly) {
@@ -141,6 +149,19 @@ else {
     if ($ffCode -ne 0 -or -not $ffv) { Add-Result 'FFmpeg' FAIL "ffmpeg.exe does not run (exit $ffCode)" }
     else { Add-Result 'FFmpeg' $(if ($fresh) { 'INSTALLED' } else { 'OK' }) ($ffv -replace '^ffmpeg version (\S+).*', '$1') }
     Add-Result 'Fonts + face model' $(if ($fresh) { 'INSTALLED' } else { 'OK' }) 'M PLUS 1p, Noto Sans CJK SC/KR (OFL), ultraface.onnx, realesr-animevideov3.onnx'
+}
+
+if ($WithAudioRepair) {
+    Step 'Audio repair (optional)'
+    if ($CheckOnly) { Add-Result 'Audio repair' SKIP 'Prepared automatically when needed; use --setup --with-audio-repair to prepare it now.' }
+    elseif (-not $sdk -or $missing.Count) { Add-Result 'Audio repair' FAIL 'Install the required .NET SDK and media tools first.' }
+    else {
+        try {
+            & (Join-Path $PSScriptRoot 'get-audio-repair.ps1')
+            Add-Result 'Audio repair' OK 'Prepared with the app GPU/CPU selection.'
+        }
+        catch { Add-Result 'Audio repair' FAIL $_.Exception.Message }
+    }
 }
 
 # ---------------------------------------------------------------- 3/4. Azure

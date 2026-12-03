@@ -15,8 +15,26 @@ def main(argv):
         if info["cuda"]:
             info["gpu"] = torch.cuda.get_device_name(0)
         if cmd == "prepare":
+            device = argv[2] if len(argv) > 2 else ("cuda" if info["cuda"] else "cpu")
+            if device not in ("cpu", "cuda"):
+                raise ValueError(f"Unknown audio repair device: {device}")
+            if device == "cuda":
+                if not info["cuda"]:
+                    raise RuntimeError("CUDA was selected for audio repair, but PyTorch cannot use it")
+                torch.ones(1, device="cuda").item()
+            import torchaudio
+            info["torchaudio"] = torchaudio.__version__
+            if torchaudio.functional.resample(torch.zeros(48), 48000, 16000).numel() != 16:
+                raise RuntimeError("torchaudio resampling failed its setup check")
+            import numpy as np
+            import soxr
+            if len(soxr.resample(np.zeros(4800, dtype=np.float32), 48000, 48000 * 1.00001, quality="VHQ")) != 4800:
+                raise RuntimeError("Audio timing resampling failed its setup check")
+            info["soxr"] = soxr.__version__
+            info["timing"] = "ready"
             from .sidon import Sidon
-            Sidon(device="cuda" if info["cuda"] else "cpu")
+            Sidon(device=device)
+            info["device"] = device
             info["models"] = "ready"
         print("VC " + json.dumps({"kind": "check", **info}), flush=True)
         return 0

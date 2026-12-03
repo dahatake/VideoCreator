@@ -26,7 +26,8 @@ function videoLanguageOptions(selected) {
   return VIDEO_LANGUAGES.map(value => `<option value="${value}" ${value === selected ? 'selected' : ''}>${trUi(`video.${value}`)}</option>`).join('');
 }
 
-const stepLabels = () => [trUi('m004'), trUi('m005'), trUi('m006'), trUi('m007'), trUi('m008'), trUi('m009')];
+// 1 edit settings → 2 AI analysis → 3 review & edit (candidate list, approval, export) → 4 deliverables (results only, never starts an export)
+const stepLabels = () => [trUi('step.settings'), trUi('m006'), trUi('m008'), trUi('step.deliverables')];
 const stageLabels = () => [
   ['ingesting', trUi('m010')], ['transcribing', trUi('m011')], ['analyzing', trUi('m012')],
   ['selecting', trUi('m013')], ['planning', trUi('m014')], ['previewing', trUi('m015')],
@@ -62,13 +63,12 @@ function info(msg, intent = 'info') { return `<fluent-message-bar intent="${inte
 // where a pattern (job) can be opened at each step; the patterns API gives candidates/approved/exported counts and review_plan_id
 const STEP_CTX = Symbol('stepCtx');
 const withStepCtx = (links, project, job) => Object.assign(links, { [STEP_CTX]: { project, job } });
-const patternReach = (x) => x.exported > 0 || x.approved > 0 ? 5 : x.candidates > 0 ? 3 : 2;
+const patternReach = (x) => x.exported > 0 ? 3 : x.candidates > 0 ? 2 : 1;
 const patternStepHref = (x, i) => {
+  if (i <= 0) return `#/p/${x.job.project_id}/settings`;
   const id = encodeURIComponent(x.job.id);
-  if (i <= 1) return `#/p/${x.job.project_id}/settings`;
-  if (i <= 3) return `#/job/${id}`;
-  if (!x.candidates) return null;
-  return i === 4 ? (x.review_plan_id ? `#/ep/${encodeURIComponent(x.review_plan_id)}` : null) : `#/job/${id}/exports`;
+  if (i <= 2) return `#/job/${id}`;
+  return x.candidates ? `#/job/${id}/exports` : null;
 };
 let stepsSeq = 0;
 // Every step is reachable up to the furthest pattern, and each step lists all patterns so any of them can be continued from there.
@@ -78,7 +78,7 @@ async function widenSteps(current, links, ctx, seq) {
   if (seq !== stepsSeq || !items.length) return;
   const furthest = Math.max(...items.map(patternReach));
   const wide = { ...links };
-  for (let i = 2; i <= 5; i++) {
+  for (let i = 1; i <= 3; i++) {
     if (i === current) continue;
     const mine = items.find(x => x.job.id === ctx.job && patternStepHref(x, i));
     const best = mine ?? items.filter(x => patternStepHref(x, i)).sort((a, b) => patternReach(b) - patternReach(a) || String(b.job.created_at).localeCompare(String(a.job.created_at)))[0];
@@ -87,7 +87,7 @@ async function widenSteps(current, links, ctx, seq) {
   renderSteps(current, Math.max(current, furthest), wide);
   const bar = $('#patternBar');
   if (bar) bar.remove();
-  if (current < 2) return;
+  if (current < 1) return;
   const names = (x) => x.preset_names.join(trUi('m329'));
   const stateKey = (x) => ({ ready: trUi('m378'), done: trUi('m378'), failed: trUi('m379'), cancelled: trUi('m380') }[x.job.status] ?? trUi('m389'));
   const entries = items.map(x => {
@@ -103,7 +103,7 @@ function setSteps(current, done = current, links = {}) {
   $('#patternBar')?.remove();
   renderSteps(current, done, links);
   const ctx = links[STEP_CTX];
-  if (ctx && current >= 2) widenSteps(current, links, ctx, seq);
+  if (ctx && current >= 1) widenSteps(current, links, ctx, seq);
 }
 function renderSteps(current, done, links) {
   $('#steps').innerHTML = current < 0 ? '' : stepLabels().map((s, i) => {
@@ -905,7 +905,7 @@ window.addEventListener('hashchange', router);
 
 // ---------------- home ----------------
 // the saved work position as the name of its step in the step bar
-const RESUME_STEP = { project: 0, settings: 0, job: 2, candidates: 3, review: 4, render: 5, exports: 5 };
+const RESUME_STEP = { project: 0, settings: 0, job: 1, candidates: 2, review: 2, render: 3, exports: 3 };
 const resumeLabel = (step) => stepLabels()[RESUME_STEP[step] ?? 0];
 let flash = '';   // one-shot message shown on the next home render (e.g. after a delete)
 async function home() {
@@ -1011,7 +1011,7 @@ async function project(id, showSettings = false) {
     speaker_introduction: saved.speaker_introduction ?? { enabled: false, asset_id: assets.find(a => a.media.width > 0)?.id ?? '', source_t: 0, duration: 4, people: [] },
     audio_gap_cut: ['keep', 'all', 'selected'].includes(saved.audio_gap_cut) ? saved.audio_gap_cut : 'keep', audio_gap_ids: Array.isArray(saved.audio_gap_ids) ? saved.audio_gap_ids : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
-  setSteps(assets.length && allRights ? 1 : 0);
+  setSteps(0);
   // gaps the sound repair could not fill (listed after the first repair); the choice of cutting them out is offered as soon as damage is known
   const gapId = (a, g) => `${a.id}:${Math.round(g.t0 * 1000)}`;
   const gapClock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -2182,8 +2182,8 @@ async function job(jobId) {
   if (j.status === 'ready' || j.status === 'done') return candidates(j);
   await saveWorkflowState(j.project_id, { step: 'job', job_id: j.id });
   if (gone()) return;
-  const stepLinks = withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/p/${j.project_id}/settings` }, j.project_id, j.id);
-  setSteps(2, 2, stepLinks);
+  const stepLinks = withStepCtx({ 0: `#/p/${j.project_id}/settings` }, j.project_id, j.id);
+  setSteps(1, 1, stepLinks);
   const started = Date.now();
   const skeleton = (failed, message) => {
     main.innerHTML = `
@@ -2267,7 +2267,7 @@ async function job(jobId) {
       update({ ...last, step_progress: null });
       $$('#stages .stage.active').forEach(el => { el.lastElementChild.textContent = u.stage === 'cancelled' ? trUi('m380') : trUi('m379'); });
       $('#eta')?.replaceChildren();
-      setSteps(2, 2, stepLinks);
+      setSteps(1, 1, stepLinks);
       return;
     }
     last = u;
@@ -2278,12 +2278,12 @@ async function job(jobId) {
 
 async function candidates(j) {
   const gone = routeGuard();
-  setSteps(3, 3, withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/p/${j.project_id}/settings` }, j.project_id, j.id));
+  setSteps(2, 2, withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/job/${j.id}` }, j.project_id, j.id));
   const list = await api(`/api/jobs/${j.id}/candidates`);
   if (gone()) return;
   await saveWorkflowState(j.project_id, { step: 'candidates', job_id: j.id });
   if (gone()) return;
-  setSteps(3, 3, jobStepLinks(j, list));
+  setSteps(2, 2, jobStepLinks(j));
   if (list.length && list[0].candidate.series) return seriesView(j, list);
   const bar = (label, v) => `<span>${label}</span><span class="bar"><span style="width:${v * 10}%"></span></span><span>${Number(v).toFixed(v % 1 ? 1 : 0)}</span>`;
   main.innerHTML = `
@@ -2355,8 +2355,8 @@ function seriesView(j, list) {
   wireApprovals(j, list);
 }
 
-// ---------------- approval & export of one or more candidates (candidates / series / export screens) ----------------
-// One job can yield several videos: each is reviewed and approved on its own (step 5), then the approved ones are exported together (step 6).
+// ---------------- approval & export of one or more candidates (review list / series), and their results (deliverables) ----------------
+// One job can yield several videos: each is reviewed, approved and exported in step 3; step 4 only shows what was exported.
 function videoName(x) { return x.candidate.series?.label ?? trUi('m435', [x.candidate.rank]); }
 function videoStatus(x) {
   const e = x.export;
@@ -2367,17 +2367,15 @@ function videoStatus(x) {
   return { key: 'todo', label: trUi('m466'), color: 'informative' };
 }
 const isReviewed = (x) => ['approved', 'exported', 'exporting'].includes(videoStatus(x).key);
-// the review queue: the next unapproved video after the current one (wrapping), never the current one itself; null = go to step 6
+// the review queue: the next unapproved video after the current one (wrapping), never the current one itself; null = back to the list to export
 function nextToReview(list, epId) {
   const i = list.findIndex(x => x.candidate.edit_plan_id === epId);
   return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find(x => x.candidate.edit_plan_id !== epId && !isReviewed(x)) ?? null;
 }
-function jobStepLinks(j, list = []) {
-  const settings = `#/p/${j.project_id}/settings`;
-  const first = list.find(x => !isReviewed(x)) ?? list[0];
-  return withStepCtx({ 0: settings, 1: settings, 2: `#/job/${j.id}`, 3: `#/job/${j.id}`, ...(first?.candidate.edit_plan_id ? { 4: `#/ep/${first.candidate.edit_plan_id}` } : {}), 5: `#/job/${j.id}/exports` }, j.project_id, j.id);
+function jobStepLinks(j) {
+  return withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/job/${j.id}`, 2: `#/job/${j.id}`, 3: `#/job/${j.id}/exports` }, j.project_id, j.id);
 }
-// "n of N reviewed" + where to go next; shown on the candidates screen
+// "n of N reviewed" + where to go next; shown on the review list and the deliverables screen
 function workProgress(j, list, onExports = false) {
   if (list.length < 2) return '';
   const reviewed = list.filter(isReviewed).length, exported = list.filter(x => videoStatus(x).key === 'exported').length;
@@ -2385,9 +2383,9 @@ function workProgress(j, list, onExports = false) {
   return `<section class="card work-progress" id="workProgress" aria-label="${trUi('m470')}">
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
       <div class="stack" style="gap:4px"><b>${trUi('m471', [reviewed, list.length, exported, list.length])}</b>
-        <span class="caption">${trUi('m472')}</span></div>
+        ${onExports ? '' : `<span class="caption">${trUi('m472')}</span>`}</div>
       <div class="row">${next ? `<fluent-anchor-button id="nextReview" href="#/ep/${esc(next.candidate.edit_plan_id)}">${trUi('m467', [esc(videoName(next))])}</fluent-anchor-button>` : ''}
-        ${onExports ? '' : `<fluent-anchor-button id="toExports" href="#/job/${esc(j.id)}/exports" ${reviewed ? 'appearance="primary"' : ''}>${trUi('m469', [reviewed ? trUi('m468', [reviewed]) : ''])}</fluent-anchor-button>`}</div>
+        ${onExports ? '' : `<fluent-anchor-button id="toExports" href="#/job/${esc(j.id)}/exports" ${exported ? 'appearance="primary"' : ''}>${trUi('m469', [exported ? trUi('m468', [exported]) : ''])}</fluent-anchor-button>`}</div>
     </div>
     <ol class="video-status">${list.map(x => { const s = videoStatus(x); return `<li><a href="#/ep/${esc(x.candidate.edit_plan_id)}">${esc(videoName(x))}</a> <fluent-badge appearance="tint" color="${s.color}">${s.label}</fluent-badge></li>`; }).join('')}</ol>
   </section>`;
@@ -2397,30 +2395,32 @@ function approvalBadge(a) {
   if (a.stale) return `<fluent-badge appearance="tint" color="warning">${trUi('m474')}</fluent-badge>`;
   return `<fluent-badge appearance="tint" color="success">${trUi('m465')}</fluent-badge><span class="caption">${esc(formatDate(a.at, { dateStyle: 'short', timeStyle: 'short' }))}${a.by ? ` · ${esc(a.by)}` : ''}</span>`;
 }
-function approvalBlock(x, name) {
+// readOnly: the deliverables screen shows the state and results only; approving and exporting stay in "review & edit"
+function approvalBlock(x, name, readOnly = false) {
   const id = esc(x.candidate.id);
   return `<div class="stack approval" data-cand="${id}" data-name="${esc(name)}">
     <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap"><span class="row appr-badge" style="gap:8px;align-items:center">${approvalBadge(x.approval)}</span></div>
-    <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+    ${readOnly ? '' : `<div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
       <fluent-button size="small" class="appr-btn"></fluent-button>
       ${field(trUi('m475'), `<fluent-checkbox slot="input" class="exp-pick" aria-label="${trUi('m476', [esc(name)])}"></fluent-checkbox>`)}
-    </div>
+    </div>`}
     <div class="appr-msg" aria-live="polite"></div>
     <div class="progress-row exp-row" hidden><span class="caption exp-label"></span><fluent-progress-bar max="100" aria-label="${trUi('m477', [esc(name)])}"></fluent-progress-bar><span class="caption pct exp-pct"></span></div>
     <p class="caption exp-text" aria-live="polite"></p>
   </div>`;
 }
-function batchBox(showHeading = true) {
+function batchBox() {
   return `<section class="card stack" id="batchBox" style="margin-top:16px">
-    ${showHeading ? `<h2>${trUi('m478')}</h2>` : ''}
+    <h2>${trUi('m478')}</h2>
     <p class="caption">${trUi('m479')}</p>
     <div class="row"><fluent-button id="pickAll">${trUi('m480')}</fluent-button><fluent-button appearance="primary" id="batchExport" disabled>${trUi('m481')}</fluent-button></div>
     <div class="progress-row" id="batchRow" hidden><span class="caption" id="batchLabel"></span><fluent-progress-bar id="batchBar" max="100" aria-label="${trUi('m482')}"></fluent-progress-bar><span class="caption pct" id="batchPct"></span></div>
     <div id="batchMsg" aria-live="polite"></div>
   </section>`;
 }
-function wireApprovals(j, list, steps = [3, 3]) {
+function wireApprovals(j, list, deliverables = false) {
   const gone = routeGuard();
+  const steps = deliverables ? [3, 3] : [2, 2];
   const items = new Map(list.map(x => [x.candidate.id, x]));
   const key = `exportBatch:${j.id}`;
   let batch = JSON.parse(sessionStorage.getItem(key) ?? '[]'); // render ids of the last batch started here
@@ -2436,25 +2436,29 @@ function wireApprovals(j, list, steps = [3, 3]) {
     const k = progressSig(all);
     if (k === progressKey) return;
     progressKey = k;
-    if (box) box.outerHTML = workProgress(j, all, steps[0] === 5);
-    setSteps(...steps, jobStepLinks(j, all));
+    if (box) box.outerHTML = workProgress(j, all, deliverables);
+    setSteps(...steps, jobStepLinks(j));
   };
   const picked = () => [...items.values()].filter(x => block(x.candidate.id)?.querySelector('.exp-pick')?.checked && approved(x) && !active(x));
   const updateButton = () => {
     const n = picked().length, b = $('#batchExport');
+    if (!b) return;
     b.disabled = n === 0;
     b.textContent = n ? trUi('m483', [n]) : trUi('m481');
   };
   const show = (x) => {
     const el = block(x.candidate.id); if (!el) return;
     setHtml(el.querySelector('.appr-badge'), approvalBadge(x.approval));
-    const btn = el.querySelector('.appr-btn');
-    btn.textContent = approved(x) ? trUi('m484') : x.approval?.stale ? trUi('m485') : trUi('m486');
-    if (approved(x)) btn.removeAttribute('appearance'); else btn.setAttribute('appearance', 'primary');
-    btn.disabled = active(x);
-    const pick = el.querySelector('.exp-pick');
-    pick.disabled = !approved(x) || active(x);
-    if (pick.disabled && pick.checked) pick.checked = false;
+    const btn = el.querySelector('.appr-btn'), pick = el.querySelector('.exp-pick');
+    if (btn) {
+      btn.textContent = approved(x) ? trUi('m484') : x.approval?.stale ? trUi('m485') : trUi('m486');
+      if (approved(x)) btn.removeAttribute('appearance'); else btn.setAttribute('appearance', 'primary');
+      btn.disabled = active(x);
+    }
+    if (pick) {
+      pick.disabled = !approved(x) || active(x);
+      if (pick.disabled && pick.checked) pick.checked = false;
+    }
     const e = x.export, row = el.querySelector('.exp-row'), bar = row.querySelector('fluent-progress-bar');
     row.hidden = !active(x);
     if (active(x)) {
@@ -2470,7 +2474,8 @@ function wireApprovals(j, list, steps = [3, 3]) {
       : e?.state === 'failed' ? `<span class="fail">${trUi('m493')}</span> <a href="#/render/${esc(e.render_id)}">${trUi('m494')}</a>${last ? trUi('m492', [last]) : ''}`
       : e?.state === 'cancelled' ? trUi('m496', [last ? trUi('m495', [last]) : ''])
       : x.final_render_stale ? `<span class="warnc">${trUi('m497')}</span>`
-      : last ? trUi('m498', [last]) : '');
+      : last ? trUi('m498', [last])
+      : deliverables ? trUi('deliverables.notYet', [`<a href="#/ep/${esc(x.candidate.edit_plan_id)}">${trUi('m008')}</a>`]) : '');
     const result = el.closest('.export-item')?.querySelector('.export-result');
     if (result) {
       const id = x.final_render_stale ? '' : x.final_render_id ?? '';
@@ -2484,6 +2489,7 @@ function wireApprovals(j, list, steps = [3, 3]) {
   const showBatch = () => {
     const xs = [...items.values()].filter(x => x.export && batch.includes(x.export.render_id));
     const row = $('#batchRow');
+    if (!row) return;
     if (!xs.length) { row.hidden = true; return; }
     const val = (x) => x.export.state === 'rendering' ? (x.export.progress ?? 0) : x.export.state === 'queued' ? 0 : 1;
     // withdrawn items are not part of the work any more; failed ones are finished (shown separately)
@@ -2502,12 +2508,13 @@ function wireApprovals(j, list, steps = [3, 3]) {
     if (gone()) return;
     for (const x of fresh) { items.set(x.candidate.id, x); show(x); }
     showBatch(); updateButton(); renderProgress();
-    if ([...items.values()].some(active) && !timer) timer = setInterval(() => refresh().catch(() => { }), 1000);
+    if (![...items.values()].some(active)) { clearInterval(timer); timer = null; }
+    else if (!timer) timer = setInterval(() => refresh().catch(() => { }), 1000);
   };
   for (const x of items.values()) {
     show(x);
     const el = block(x.candidate.id);
-    el.querySelector('.appr-btn').addEventListener('click', async () => {
+    el.querySelector('.appr-btn')?.addEventListener('click', async () => {
       const btn = el.querySelector('.appr-btn'); btn.disabled = true;
       el.querySelector('.appr-msg').innerHTML = '';
       try {
@@ -2518,7 +2525,7 @@ function wireApprovals(j, list, steps = [3, 3]) {
       } catch (e) { el.querySelector('.appr-msg').innerHTML = errorBar(e) + (e.detail ? qaList(e.detail) : ''); show(items.get(x.candidate.id)); }
       updateButton();
     });
-    el.querySelector('.exp-pick').addEventListener('change', updateButton);
+    el.querySelector('.exp-pick')?.addEventListener('change', updateButton);
     el.querySelector('.exp-text').addEventListener('click', async (ev) => {
       const cancel = ev.target.closest?.('.exp-cancel'); if (!cancel) return;
       cancel.disabled = true;
@@ -2527,11 +2534,11 @@ function wireApprovals(j, list, steps = [3, 3]) {
       await refresh().catch(() => { });
     });
   }
-  $('#pickAll').addEventListener('click', () => {
+  $('#pickAll')?.addEventListener('click', () => {
     for (const x of items.values()) { const p = block(x.candidate.id)?.querySelector('.exp-pick'); if (p && !p.disabled) p.checked = true; }
     updateButton();
   });
-  $('#batchExport').addEventListener('click', async () => {
+  $('#batchExport')?.addEventListener('click', async () => {
     const ids = picked().map(x => x.candidate.id);
     if (!ids.length) return;
     const b = $('#batchExport'); b.disabled = true; $('#batchMsg').innerHTML = '';
@@ -2549,6 +2556,11 @@ function wireApprovals(j, list, steps = [3, 3]) {
       await refresh().catch(() => { });
     }
   });
+  // preselect what is approved and not yet exported, so one click exports it
+  for (const x of items.values()) {
+    const pick = block(x.candidate.id)?.querySelector('.exp-pick');
+    if (pick && !pick.disabled && videoStatus(x).key === 'approved') pick.checked = true;
+  }
   updateButton(); showBatch();
   if ([...items.values()].some(active) || batch.length) refresh().catch(() => { });
   { const prev = cleanup; cleanup = () => { clearInterval(timer); prev?.(); }; }
@@ -2557,14 +2569,14 @@ function wireApprovals(j, list, steps = [3, 3]) {
 // ---------------- review & edit ----------------
 async function review(epId) {
   const gone = routeGuard();
-  setSteps(4);
+  setSteps(2);
   let { plan, qa, plan_hash: planHash, approval, final_render_stale: finalStale } = await api(`/api/editplans/${epId}`);
   if (gone()) return;
   await saveWorkflowState(plan.project_id, { step: 'review', edit_plan_id: epId });
   const job = await api(`/api/jobs/${plan.provenance.job_id}`);
   const cands = await api(`/api/jobs/${job.id}/candidates`);
   if (gone()) return;
-  setSteps(4, 4, jobStepLinks(job, cands));
+  setSteps(2, 2, jobStepLinks(job));
   const me = cands.find(x => x.candidate.edit_plan_id === epId);
   const meIdx = cands.indexOf(me);
   const nextTodo = cands.length < 2 ? null : nextToReview(cands, epId);
@@ -2675,7 +2687,7 @@ async function review(epId) {
           <label class="caption">${trUi('m555')} <select class="native" id="bgmGap">${lvlOpts([0, -4, -6, -8, -10, -12, -16, -20], a.bgm_gap_lu, v => v === 0 ? trUi('m537') : trUi('m538', [-v]))}</select></label>
         </div>
         <p class="caption">${trUi('m556', [depths.length, depths.length ? ` ${Math.min(...depths).toFixed(0)}〜${Math.max(...depths).toFixed(0)} dB` : ''])}</p>
-        <p class="caption ${s15 ? (s15.status === 'pass' ? 'pass' : 'warnc') : ''}" id="bgmMeasured">${s15 ? trUi('m540', [s15.stage === 'final' ? trUi('m009') : trUi('m539'), esc(s15.measured)]) : trUi('m541')}</p>
+        <p class="caption ${s15 ? (s15.status === 'pass' ? 'pass' : 'warnc') : ''}" id="bgmMeasured">${s15 ? trUi('m540', [s15.stage === 'final' ? trUi('stage.final') : trUi('m539'), esc(s15.measured)]) : trUi('m541')}</p>
         <div class="bgm-cues stack" role="list" aria-label="${trUi('m557')}">
           ${spans.map(({ c, start, end }) => `<div class="bgm-cue" role="listitem" data-cue="${esc(c.id)}">
             <div class="row"><span class="bgm-swatch" style="background:${c.track ? color(c.track) : 'transparent'}"></span>
@@ -2898,7 +2910,7 @@ async function review(epId) {
   };
   const chaptersSection = () => {
     const group = (kind, label, list, onBody) => !list?.length ? '' : `<h4>${label}</h4>${list.map((c, i) => `<div class="row">${seekAt(onBody ? finalT(c.start) : c.start)}
-      <input class="chapter-title" data-target="${kind}:${i}" value="${esc(c.title)}" maxlength="40" aria-label="${trUi('opt.chAria', [label, i + 1])}"></div>`).join('')}`;
+      <input class="chapter-title" data-target="${kind}:${i}" value="${esc(c.title)}" maxlength="72" aria-label="${trUi('opt.chAria', [label, i + 1])}"></div>`).join('')}`;
     const body = group('agenda', trUi('opt.ch.agenda'), plan.today_agenda, true);
     return body ? optSection('chapters', trUi('opt.s.chapters'), trUi('opt.chapters.help'), body, 'chapters') : '';
   };
@@ -3011,8 +3023,9 @@ async function review(epId) {
                 <td><button class="timestamp-seek" type="button" data-time="${start.toFixed(3)}" aria-label="${trUi('m644', [start.toFixed(1), end.toFixed(1)])}">${start.toFixed(1)}–${end.toFixed(1)}</button>
                   <div class="row telop-times"><input type="number" class="native telop-time" data-id="${esc(t.id)}" data-edge="start" value="${t.start.toFixed(2)}" min="0" step="0.1" aria-label="${trUi('opt.tStart', [esc(t.id)])}">
                   <input type="number" class="native telop-time" data-id="${esc(t.id)}" data-edge="end" value="${t.end.toFixed(2)}" min="0" step="0.1" aria-label="${trUi('opt.tEnd', [esc(t.id)])}"></div></td>
-                <td><input class="telop" data-id="${esc(t.id)}" value="${esc(t.text)}" maxlength="40" aria-label="${trUi('m645', [esc(t.id)])}">
+                <td><input class="telop" data-id="${esc(t.id)}" value="${esc(t.text)}" maxlength="${t.summary_source ? 72 : 40}" aria-label="${trUi('m645', [esc(t.id)])}">
                   ${['emphasis', 'headline', 'hook', 'counter'].includes(t.type) ? (() => {
+                    if (t.summary_source) return `<p class="caption evidence" data-evidence="${esc(t.id)}">${esc(trUi('summary.evidence', [t.summary_source.t0.toFixed(1), t.summary_source.t1.toFixed(1)]))}</p>`;
                     const words = t.source_word_ids.map(id => tr.words.find(w => w.id === id)).filter(Boolean);
                     const evidence = words.length ? trUi('m638', [[...new Set(words.map(w => w.speaker))].join('/'), words[0].t0.toFixed(1), words.at(-1).t1.toFixed(1), words.map(w => w.text).join('')]) : trUi('m639');
                     return `<p class="caption evidence" data-evidence="${esc(t.id)}">${esc(evidence)}</p>
@@ -3127,7 +3140,7 @@ async function review(epId) {
     // re-read the queue after approving: other videos may have been approved since this screen opened
     $('#approveNext')?.addEventListener('click', () => approveThen(async () => {
       const next = nextToReview(await api(`/api/jobs/${job.id}/candidates`).catch(() => cands), epId);
-      location.hash = next ? `#/ep/${next.candidate.edit_plan_id}` : `#/job/${job.id}/exports`;
+      location.hash = next ? `#/ep/${next.candidate.edit_plan_id}` : `#/job/${job.id}`;
     }));
     $('#approveBack')?.addEventListener('click', () => approveThen(() => { location.hash = `#/job/${job.id}`; }));
     $('#export').addEventListener('click', () => approveThen(async () => {
@@ -3137,7 +3150,7 @@ async function review(epId) {
   draw();
 }
 
-// ---------------- step 6: export the approved videos of one job together ----------------
+// ---------------- step 4: deliverables of one job (exported files only; exporting is done in step 3) ----------------
 async function exportsView(jobId) {
   const gone = routeGuard();
   const j = await api(`/api/jobs/${jobId}`);
@@ -3147,11 +3160,11 @@ async function exportsView(jobId) {
   if (gone()) return;
   await saveWorkflowState(j.project_id, { step: 'exports', job_id: j.id });
   if (gone()) return;
-  setSteps(5, 5, jobStepLinks(j, list));
+  setSteps(3, 3, jobStepLinks(j));
   const dur = (x) => x.preview?.duration ?? x.candidate.segments.reduce((a, s) => a + s.t1 - s.t0, 0);
   main.innerHTML = `
     <div class="row" style="justify-content:space-between"><h1>${trUi('m662', [list.length])}</h1>
-      <div class="row"><fluent-anchor-button href="#/job/${esc(j.id)}" appearance="subtle">${trUi('m647')}</fluent-anchor-button></div></div>
+      <div class="row"><fluent-anchor-button href="#/job/${esc(j.id)}" appearance="subtle">${trUi('m712')}</fluent-anchor-button></div></div>
     <p class="caption">${trUi('m663')}</p>
     ${workProgress(j, list, true)}
     <div class="stack export-list">
@@ -3164,18 +3177,11 @@ async function exportsView(jobId) {
             <div class="row"><span class="badges">${x.preview_stale ? '' : qaBadges(x.preview?.qa)}</span>
               <fluent-anchor-button size="small" href="#/ep/${esc(x.candidate.edit_plan_id)}">${trUi('m008')}</fluent-anchor-button></div>
           </div>
-          ${approvalBlock(x, videoName(x))}
+          ${approvalBlock(x, videoName(x), true)}
           <div class="export-result" data-render=""></div>
         </article>`).join('')}
-    </div>
-    ${batchBox(false)}`;
-  wireApprovals(j, list, [5, 5]);
-  // preselect what is ready and not yet exported
-  for (const x of list) {
-    const pick = main.querySelector(`.approval[data-cand="${CSS.escape(x.candidate.id)}"] .exp-pick`);
-    const s = videoStatus(x).key;
-    if (pick && !pick.disabled && s === 'approved') { pick.checked = true; pick.dispatchEvent(new Event('change')); }
-  }
+    </div>`;
+  wireApprovals(j, list, true);
 }
 
 // ---------------- actual exported files (shared by the list and the single-export screen) ----------------
@@ -3330,7 +3336,7 @@ async function postPanel(renderId, box, regenerate = false, onRegenerated = null
 // ---------------- export ----------------
 async function exportView(renderId) {
   const gone = routeGuard();
-  setSteps(5);
+  setSteps(3);
   let timer = null, finished = false, workflowSaved = false;
   const stop = () => { finished = true; clearInterval(timer); };
   cleanup = stop;
@@ -3348,7 +3354,7 @@ async function exportView(renderId) {
       const hard = r.qa.filter(q => q.check_id.startsWith('H-'));
       const jobId = await api(`/api/editplans/${s.editplan_id}`).then(v => v.plan?.provenance?.job_id).catch(() => null);
       if (gone()) return;
-      setSteps(5, 6, withStepCtx({ 0: `#/p/${s.project_id}/settings`, 1: `#/p/${s.project_id}/settings`, 4: `#/ep/${s.editplan_id}`, ...(jobId ? { 2: `#/job/${jobId}`, 3: `#/job/${jobId}`, 5: `#/job/${jobId}/exports` } : {}) }, s.project_id, jobId));
+      setSteps(3, 4, withStepCtx({ 0: `#/p/${s.project_id}/settings`, 2: `#/ep/${s.editplan_id}`, ...(jobId ? { 1: `#/job/${jobId}` } : {}) }, s.project_id, jobId));
       main.innerHTML = `
         <div class="row" style="justify-content:space-between"><h1>${trUi('m715')}</h1><div class="row">${jobId ? `<fluent-anchor-button href="#/job/${esc(jobId)}" appearance="subtle">${trUi('m712')}</fluent-anchor-button><fluent-anchor-button href="#/job/${esc(jobId)}/exports" appearance="subtle">${trUi('m713')}</fluent-anchor-button>` : ''}</div></div>
         ${info(trUi('m714', [hard.filter(q => q.status === 'pass').length, hard.length]), 'success')}

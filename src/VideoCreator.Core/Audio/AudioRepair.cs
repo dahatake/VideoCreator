@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -127,23 +128,40 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
     const string SetupMessage = "初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復モデル）をこの PC に取得します。音声は PC の外へ送りません";
     readonly Action<string> _log = log ?? (_ => { });
     static readonly SemaphoreSlim Gate = new(1);
+    readonly Lazy<SetupRuntime> _runtime = new(() => ChooseSetupRuntime(options, log));
 
-    public string EnvDir => Path.Combine(root, "env");
-    string ReadyFile => Path.Combine(root, $"ready-v{AudioRepair.Version}.json");
+    internal sealed record SetupRuntime(string PythonRequest, string EnvName, string? TorchTag, string? TorchVersion,
+        string? AudioVersion, string? WheelPlatform, string Label, string Device, string? CudaDevice, string Detail, string? Error = null);
+
+    public string EnvDir => Path.Combine(root, _runtime.Value.EnvName);
+    // Raised when an existing environment lacks packages the worker now needs (2: python-soxr on Windows ARM64).
+    const int SetupRevision = 2;
+    internal string ReadyFile => Path.Combine(root, $"ready-v{AudioRepair.Version}.{SetupRevision}-{_runtime.Value.EnvName}-{_runtime.Value.TorchVersion ?? "default"}.json");
     public string PythonPath => !string.IsNullOrWhiteSpace(options.PythonExe) ? options.PythonExe
         : Path.Combine(EnvDir, OperatingSystem.IsWindows() ? "Scripts" : "bin", OperatingSystem.IsWindows() ? "python.exe" : "python");
     bool Configured => !string.IsNullOrWhiteSpace(options.PythonExe);
+    string PythonProcessPath => Configured ? PythonPath : LongPath(PythonPath);
     public bool HasWorker => scriptsDir != null && Directory.Exists(Path.Combine(scriptsDir, "vcrepair"));
+
+    // Python inherits this prefix as sys.prefix, allowing pip to extract deeply nested wheel files without changing Windows policy.
+    internal static string LongPath(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return path;
+        var full = Path.GetFullPath(path);
+        if (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal)) return full;
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+    }
 
     public string? SetupNeeded => !HasWorker ? "音声修復の部品（audio-repair フォルダー）が見つからないため、修復できません"
         : Configured ? (File.Exists(PythonPath) ? null : $"設定した Python（{PythonPath}）が見つかりません")
-        : File.Exists(ReadyFile) && File.Exists(PythonPath) ? null : SetupMessage;
+        : _runtime.Value.Error ?? (File.Exists(ReadyFile) && File.Exists(PythonPath) ? null : SetupMessage);
 
     public async Task EnsureReadyAsync(IProgress<AudioRepairProgress>? progress, CancellationToken ct)
     {
         if (!HasWorker) throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品（audio-repair フォルダー）が見つかりません");
         if (SetupNeeded == null) return;
         if (Configured) throw new PipelineException("E-AUDIO-REPAIR", SetupNeeded);
+        if (_runtime.Value.Error is { } error) throw new PipelineException("E-AUDIO-REPAIR", error);
         if (!options.AutoSetup) throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品が未取得です。設定で自動取得をオンにするか、scripts/get-audio-repair.ps1 を実行してください");
         await Gate.WaitAsync(ct);
         try
@@ -157,8 +175,10 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
     async Task SetUpAsync(IProgress<AudioRepairProgress>? progress, CancellationToken ct)
     {
         void P(double f, string m) { progress?.Report(new AudioRepairProgress(f, m)); _log("audio-repair setup: " + m); }
+        var runtime = _runtime.Value;
         Directory.CreateDirectory(root);
-        P(0.01, "音声修復の準備: パッケージ管理ツール（uv）を取得しています");
+        P(0.01, $"音声修復の準備: {runtime.Label}を使用します（{runtime.Detail}）");
+        P(0.02, "音声修復の準備: パッケージ管理ツール（uv）を取得しています");
         var uv = await FetchUvAsync(ct);
         var tools = new Dictionary<string, string>
         {
@@ -168,53 +188,142 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
             ["UV_NATIVE_TLS"] = "1",
         };
         P(0.06, "音声修復の準備: Python を用意しています");
-        await RunToolAsync(uv, ["venv", EnvDir, "--python", "3.12", "--allow-existing"], tools, ct);
-        await RunToolAsync(PythonPath, ["-m", "ensurepip", "--upgrade"], new Dictionary<string, string>(), ct);   // the pip that ships with Python: needs no download
+        await RunToolAsync(uv, ["venv", EnvDir, "--python", runtime.PythonRequest, "--allow-existing"], tools, ct);
+        await RunToolAsync(PythonProcessPath, ["-m", "ensurepip", "--upgrade"], new Dictionary<string, string>(), ct);   // the pip that ships with Python: needs no download
+        if (OperatingSystem.IsWindows())
+        {
+            var platform = await RunToolAsync(PythonProcessPath, ["-c", "import sysconfig; print(sysconfig.get_platform())"], new Dictionary<string, string>(), ct);
+            var expected = runtime.WheelPlatform == "win_arm64" ? "win-arm64" : "win-amd64";
+            if (platform.Trim() != expected)
+                throw new PipelineException("E-AUDIO-REPAIR", $"音声修復には {expected} Python が必要ですが、{platform.Trim()} が選ばれました（{PythonPath}）");
+        }
         var pip = new Dictionary<string, string> { ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1", ["PIP_NO_INPUT"] = "1" };
-        var (tag, label) = await TorchBuildAsync(ct);
         var wheels = new List<string>();
-        if (tag != null)
+        if (runtime.TorchTag != null)
         {
             // PyTorch's own index, fetched with the system's TLS stack and checked against the SHA-256 the index publishes
-            P(0.15, $"音声修復の準備: PyTorch（{label}、約 2.5 GB）を取得しています。数分かかります");
+            P(0.15, $"音声修復の準備: PyTorch（{runtime.Label}）を取得しています。数分かかります");
             var dir = Path.Combine(root, "wheels");
             Directory.CreateDirectory(dir);
-            wheels.Add(await FetchTorchWheelAsync("torch", tag, dir, f => P(0.15 + 0.5 * f, $"音声修復の準備: PyTorch（{label}、約 2.5 GB）を取得しています（{f:P0}）"), ct));
-            wheels.Add(await FetchTorchWheelAsync("torchaudio", tag, dir, f => P(0.65 + 0.03 * f, "音声修復の準備: torchaudio を取得しています"), ct));
+            int reported = -1;
+            wheels.Add(LongPath(await FetchTorchWheelAsync("torch", runtime, dir, f =>
+            {
+                int percent = (int)(f * 100);
+                if (percent == reported) return;
+                reported = percent;
+                P(0.15 + 0.5 * f, $"音声修復の準備: PyTorch（{runtime.Label}）を取得しています（{f:P0}）");
+            }, ct)));
+            int audioReported = -1;
+            wheels.Add(LongPath(await FetchTorchWheelAsync("torchaudio", runtime, dir, f =>
+            {
+                int percent = (int)(f * 10);
+                if (percent == audioReported) return;
+                audioReported = percent;
+                P(0.65 + 0.03 * f, $"音声修復の準備: torchaudio を取得しています（{f:P0}）");
+            }, ct)));
         }
         P(0.7, "音声修復の準備: PyTorch と音声処理のパッケージを入れています");
-        await RunToolAsync(PythonPath, ["-m", "pip", "install", .. (wheels.Count > 0 ? wheels : ["torch", "torchaudio"]), "-r", Path.Combine(scriptsDir!, "requirements.txt")], pip, ct);
-        try { Directory.Delete(Path.Combine(root, "wheels"), true); } catch (IOException) { }        P(0.8, "音声修復の準備: 音声修復モデル（Sidon）を取得しています");
-        var check = await RunToolAsync(PythonPath, ["-m", "vcrepair", "prepare"], new Dictionary<string, string>(), ct, scriptsDir);
-        if (!check.Contains("\"models\": \"ready\"", StringComparison.Ordinal)) throw new PipelineException("E-AUDIO-REPAIR", "音声修復モデルの確認に失敗しました: " + Tail(check));
-        await File.WriteAllTextAsync(ReadyFile, Json.Serialize(new { version = AudioRepair.Version, at = DateTimeOffset.UtcNow, torch = label }), ct);
+        if (runtime.WheelPlatform == "win_arm64") wheels.Add(LongPath(await BundledWheelAsync(scriptsDir!, SoxrArm64Wheel, SoxrArm64Sha256, ct)));
+        // A failed pip run can leave incomplete metadata that otherwise makes a retry skip the broken package.
+        await RunToolAsync(PythonProcessPath, ["-m", "pip", "install", "--ignore-installed", .. (wheels.Count > 0 ? wheels : ["torch", "torchaudio"]),
+            "-r", LongPath(Path.Combine(scriptsDir!, "requirements.txt"))], pip, ct);
+        try { Directory.Delete(Path.Combine(root, "wheels"), true); } catch (IOException) { }
+        P(0.8, "音声修復の準備: 音声修復モデル（Sidon）を取得しています");
+        var check = await RunToolAsync(PythonProcessPath, ["-m", "vcrepair", "prepare", runtime.Device], new Dictionary<string, string>(), ct, scriptsDir);
+        ValidatePreparedWorker(check, runtime);
+        await File.WriteAllTextAsync(ReadyFile, Json.Serialize(new { version = AudioRepair.Version, at = DateTimeOffset.UtcNow, torch = runtime.Label, device = runtime.Device }), ct);
         P(1, "音声修復の準備が終わりました");
     }
 
-    /// <summary>NVIDIA GPU on Windows: CUDA build; Windows without one: CPU build; macOS: the default build from PyPI (CPU is used there).</summary>
-    async Task<(string? Tag, string Label)> TorchBuildAsync(CancellationToken ct)
+    static SetupRuntime ChooseSetupRuntime(AudioRepairOptions options, Action<string>? log)
     {
-        if (!OperatingSystem.IsWindows()) return (null, "macOS");
-        try
-        {
-            var r = await RunToolAsync("nvidia-smi", ["-L"], new Dictionary<string, string>(), ct);
-            if (r.Contains("GPU", StringComparison.OrdinalIgnoreCase)) return ("cu124", "NVIDIA GPU 用");
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or PipelineException) { }
-        return ("cpu", "CPU 用");
+        var requested = options.Device?.Trim().ToLowerInvariant();
+        var cuda = OperatingSystem.IsWindows() && requested != "cpu" ? CudaDriver.Probe() : null;
+        var selected = SelectSetupRuntime(OperatingSystem.IsWindows(), RuntimeInformation.OSArchitecture, requested, cuda);
+        log?.Invoke($"audio-repair: {selected.Label} ({selected.Detail})");
+        return selected;
     }
 
-    const string TorchVersion = "2.6.0";
-
-    async Task<string> FetchTorchWheelAsync(string package, string tag, string dir, Action<double> progress, CancellationToken ct)
+    internal static SetupRuntime SelectSetupRuntime(bool windows, Architecture architecture, string? requested, CudaInfo? cuda)
     {
-        if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64)
-            throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品は、いまのところ Windows（x64）だけで動作を確認しています");
+        requested = string.IsNullOrWhiteSpace(requested) ? null : requested.Trim().ToLowerInvariant();
+        string detail = requested == "cpu" ? "CPU が指定されています" : cuda?.Detail is { Length: > 0 } why ? why : "対応する CUDA GPU がありません";
+        SetupRuntime cpu = windows
+            ? new("cpython-3.12-windows-x86_64-none", "env-x64-cpu", "cpu", "2.6.0", "2.6.0", "win_amd64",
+                architecture == Architecture.Arm64 ? "CPU 用（x64 互換実行）" : "CPU 用", "cpu", null, detail)
+            : new("3.12", "env", null, null, null, null, "CPU 用", "cpu", null, detail);
+
+        if (requested is not (null or "cpu" or "cuda"))
+            return cpu with { Error = $"音声修復の Device は cpu または cuda を指定してください（{requested}）" };
+        if (windows && architecture is not (Architecture.X64 or Architecture.Arm64))
+            return cpu with { Error = $"この Windows のアーキテクチャ（{architecture}）には音声修復の Python がありません" };
+        if (requested == "cpu") return cpu;
+        if (windows && cuda is { Devices.Count: > 0 })
+        {
+            if (architecture == Architecture.Arm64 && cuda.DriverVersion >= 13040)
+            {
+                // NVIDIA's ARM64 wheel contains sm_89, sm_103, sm_120 and sm_121 (plus compute_103/121 PTX).
+                var native = cuda.Devices.FirstOrDefault(g => g.Major == 8 && g.Minor >= 9
+                    || g.Major == 10 && g.Minor >= 3 || g.Major == 12);
+                if (native != null)
+                    return new("cpython-3.12-windows-aarch64-none", "env-arm64-cu134", "cu134", "2.14.0", "2.11.0", "win_arm64",
+                        "NVIDIA GPU 用（ARM64 / CUDA 13.4）", "cuda", native.Uuid,
+                        $"CUDA driver {cuda.DriverVersion}, compute capability {native.Major}.{native.Minor}");
+            }
+            foreach (var gpu in cuda.Devices)
+            {
+                string gpuDetail = $"CUDA driver {cuda.DriverVersion}, compute capability {gpu.Major}.{gpu.Minor}";
+                if (gpu.Major is 10 or 12 && cuda.DriverVersion >= 12080)
+                    return new("cpython-3.12-windows-x86_64-none", "env-x64-cu128", "cu128", "2.7.1", "2.7.1", "win_amd64",
+                        "NVIDIA GPU 用（x64 / CUDA 12.8）", "cuda", gpu.Uuid, gpuDetail);
+                if (gpu.Major is >= 5 and <= 9 && cuda.DriverVersion >= 12040)
+                    return new("cpython-3.12-windows-x86_64-none", "env-x64-cu124", "cu124", "2.6.0", "2.6.0", "win_amd64",
+                        "NVIDIA GPU 用（x64 / CUDA 12.4）", "cuda", gpu.Uuid, gpuDetail);
+                if (gpu.Major is >= 5 and <= 9 && cuda.DriverVersion >= 11080)
+                    return new("cpython-3.12-windows-x86_64-none", "env-x64-cu118", "cu118", "2.6.0", "2.6.0", "win_amd64",
+                        "NVIDIA GPU 用（x64 / CUDA 11.8）", "cuda", gpu.Uuid, gpuDetail);
+            }
+            detail = $"対応する PyTorch がありません（CUDA driver {cuda.DriverVersion}; GPU {string.Join(", ", cuda.Devices.Select(g => $"{g.Major}.{g.Minor}"))}）";
+        }
+        cpu = cpu with { Detail = detail };
+        return requested == "cuda" ? cpu with { Error = $"CUDA が指定されましたが利用できません: {detail}" } : cpu;
+    }
+
+    internal static void ValidatePreparedWorker(string output, SetupRuntime runtime)
+    {
+        var line = output.Split('\n').FirstOrDefault(s => s.StartsWith("VC ", StringComparison.Ordinal));
+        if (line == null) throw new PipelineException("E-AUDIO-REPAIR", "音声修復モデルの確認結果がありません: " + Tail(output));
+        try
+        {
+            using var doc = JsonDocument.Parse(line[3..]);
+            var result = doc.RootElement;
+            if (result.ValueKind == JsonValueKind.Object)
+            {
+                static string? Field(JsonElement obj, string name) =>
+                    obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                bool ready = Field(result, "models") == "ready" && Field(result, "timing") == "ready";
+                bool device = Field(result, "device") == runtime.Device;
+                bool cuda = result.TryGetProperty("cuda", out var available) && available.ValueKind == JsonValueKind.True;
+                bool torch = runtime.TorchVersion == null || Field(result, "torch") == $"{runtime.TorchVersion}+{runtime.TorchTag}";
+                bool audio = runtime.AudioVersion == null || Field(result, "torchaudio") == $"{runtime.AudioVersion}+{runtime.TorchTag}";
+                if (ready && device && torch && audio && (runtime.Device != "cuda" || cuda)) return;
+            }
+        }
+        catch (JsonException ex) { throw new PipelineException("E-AUDIO-REPAIR", "音声修復モデルの確認結果が不正です: " + ex.Message); }
+        throw new PipelineException("E-AUDIO-REPAIR", "指定した PyTorch / デバイスで音声修復モデルを使用できません: " + Tail(line));
+    }
+
+    async Task<string> FetchTorchWheelAsync(string package, SetupRuntime runtime, string dir, Action<double> progress, CancellationToken ct)
+    {
+        var tag = runtime.TorchTag!;
+        var version = package == "torch" ? runtime.TorchVersion! : runtime.AudioVersion!;
+        var index = runtime.WheelPlatform == "win_arm64" ? "https://pypi.nvidia.com/nvtorch_oot/" : $"https://download.pytorch.org/whl/{tag}/";
+        var pageUrl = $"{index}{package}/";
         using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
-        var page = await http.GetStringAsync($"https://download.pytorch.org/whl/{tag}/{package}/", ct);
-        var m = System.Text.RegularExpressions.Regex.Match(page, $@"href=""([^""#]*{package}-{TorchVersion.Replace(".", "\\.")}%2B{tag}-cp312-cp312-win_amd64\.whl)#sha256=([0-9a-f]{{64}})""");
-        if (!m.Success) throw new PipelineException("E-AUDIO-REPAIR", $"PyTorch の配布元に {package} {TorchVersion}（{tag}）が見つかりませんでした");
-        var url = new Uri(new Uri($"https://download.pytorch.org/whl/{tag}/{package}/"), System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
+        var page = await http.GetStringAsync(pageUrl, ct);
+        var m = System.Text.RegularExpressions.Regex.Match(page, $@"href=""([^""#]*{package}-{System.Text.RegularExpressions.Regex.Escape(version)}(?:%2B|\+){tag}-cp312-cp312-{runtime.WheelPlatform}\.whl)#sha256=([0-9a-f]{{64}})""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success) throw new PipelineException("E-AUDIO-REPAIR", $"PyTorch の配布元に {package} {version}（{tag} / {runtime.WheelPlatform}）が見つかりませんでした");
+        var url = new Uri(new Uri(pageUrl), System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
         var file = Path.Combine(dir, Uri.UnescapeDataString(Path.GetFileName(url.AbsolutePath)));
         if (!File.Exists(file) || await Sha256OfAsync(file, ct) != m.Groups[2].Value)
         {
@@ -237,6 +346,20 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
     {
         await using var fs = File.OpenRead(file);
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(fs, ct));
+    }
+
+    // PyPI has no Windows ARM64 build of python-soxr; scripts/build-soxr-arm64.ps1 builds this one from the pinned source release.
+    internal const string SoxrArm64Wheel = "soxr-1.1.0-cp312-abi3-win_arm64.whl";
+    internal const string SoxrArm64Sha256 = "e817b42f8a57db15612e0a003516fcc7e7506b7ccb96107837ac04373bddefcf";
+
+    internal static async Task<string> BundledWheelAsync(string scriptsDir, string name, string sha256, CancellationToken ct)
+    {
+        var file = Path.Combine(scriptsDir, "wheels", name);
+        if (!File.Exists(file))
+            throw new PipelineException("E-AUDIO-REPAIR", $"音声修復の部品（audio-repair/wheels/{name}）が見つかりません。アプリを入れ直してください");
+        if (await Sha256OfAsync(file, ct) != sha256)
+            throw new PipelineException("E-AUDIO-REPAIR", $"音声修復の部品（audio-repair/wheels/{name}）が壊れています。アプリを入れ直してください");
+        return file;
     }
     /// <summary>uv (Astral, MIT/Apache-2.0): downloads Python and the packages. The release's SHA-256 file is checked before it is run.</summary>
     async Task<string> FetchUvAsync(CancellationToken ct)
@@ -270,12 +393,13 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         return exe;
     }
 
-    async Task<string> RunToolAsync(string exe, IEnumerable<string> args, IDictionary<string, string> env, CancellationToken ct, string? pythonPath = null)
+    internal async Task<string> RunToolAsync(string exe, IEnumerable<string> args, IDictionary<string, string> env, CancellationToken ct, string? pythonPath = null)
     {
         var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
         foreach (var a in args) psi.ArgumentList.Add(a);
         foreach (var (k, v) in env) psi.Environment[k] = v;
-        if (pythonPath != null) { Env(psi); psi.WorkingDirectory = pythonPath; }
+        if (pythonPath != null) { Env(psi); psi.WorkingDirectory = LongPath(pythonPath); }
         _log($"audio-repair setup: {Path.GetFileName(exe)} {string.Join(' ', psi.ArgumentList)}");
         using var p = Process.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", $"{Path.GetFileName(exe)} を起動できませんでした");
         using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
@@ -284,7 +408,7 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         await p.WaitForExitAsync(CancellationToken.None);
         var errText = await err;
         ct.ThrowIfCancellationRequested();
-        if (p.ExitCode != 0) throw new PipelineException("E-AUDIO-REPAIR", $"{Path.GetFileName(exe)} が失敗しました（{p.ExitCode}）: {Tail((errText + outText).Trim())}");
+        if (p.ExitCode != 0) throw new PipelineException("E-AUDIO-REPAIR", $"{Path.GetFileName(exe)} が失敗しました（{p.ExitCode}）: {Tail((outText + "\n" + errText).Trim())}");
         return outText;
     }
     static string Tail(string s) => s.Length <= 600 ? s : "…" + s[^600..];
@@ -295,14 +419,15 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         Directory.CreateDirectory(workDir);
         int channels = AudioHealth.ChannelsOf(media);
         var jobFile = Path.Combine(workDir, "job.json");
-        var job = new { ffmpeg = ff.FfmpegPath, source, work_dir = workDir, channels, report, options = new { adapt = options.Adapt, device = string.IsNullOrWhiteSpace(options.Device) ? null : options.Device } };
+        var device = Configured ? options.Device?.Trim().ToLowerInvariant() : _runtime.Value.Device;
+        var job = new { ffmpeg = ff.FfmpegPath, source, work_dir = workDir, channels, report, options = new { adapt = options.Adapt, device } };
         await File.WriteAllTextAsync(jobFile, Json.Serialize(job), ct);
         JsonElement? result = null;
         var stderr = new StringBuilder();
-        var psi = new ProcessStartInfo(PythonPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
-        foreach (var a in new[] { "-m", "vcrepair", "run", jobFile }) psi.ArgumentList.Add(a);
+        var psi = new ProcessStartInfo(PythonProcessPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        foreach (var a in new[] { "-m", "vcrepair", "run", LongPath(jobFile) }) psi.ArgumentList.Add(a);
         Env(psi);
-        psi.WorkingDirectory = scriptsDir!;
+        psi.WorkingDirectory = LongPath(scriptsDir!);
         _log($"audio-repair: {PythonPath} -m vcrepair run {jobFile}");
         using var p = Process.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品を起動できませんでした");
         using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
@@ -360,13 +485,14 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
 
     void Env(ProcessStartInfo psi)
     {
-        psi.Environment["PYTHONPATH"] = scriptsDir!;
+        psi.Environment["PYTHONPATH"] = LongPath(scriptsDir!);
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
         psi.Environment["PYTHONUNBUFFERED"] = "1";
-        psi.Environment["HF_HOME"] = Path.Combine(root, "hf");
+        psi.Environment["HF_HOME"] = LongPath(Path.Combine(root, "hf"));
         psi.Environment["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1";
         psi.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
         psi.Environment["TOKENIZERS_PARALLELISM"] = "false";
+        if (!Configured && _runtime.Value.CudaDevice is { } device) psi.Environment["CUDA_VISIBLE_DEVICES"] = device;
     }
 
 

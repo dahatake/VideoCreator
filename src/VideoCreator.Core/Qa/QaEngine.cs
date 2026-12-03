@@ -108,7 +108,7 @@ public sealed class QaEngine(FFmpeg ff)
             .Select(t => (t, problems: TelopGrounding.Problems(t, plan.Timeline, tr, ctx.Dictionary, plan.Series))).Where(x => x.problems.Count > 0).ToList();
         var evidenceErrors = evidence.SelectMany(x => x.problems.Select(message => $"{x.t.Id}: {message}")).ToList();
         res.Add(new("H-11", evidenceErrors.Count == 0 ? QaStatus.Pass : QaStatus.Fail,
-            evidenceErrors.Count == 0 ? "0" : string.Join(", ", evidenceErrors), "区間内の根拠発話・数字/単位/対象・話者が一致", "テロップと発話の対応")
+            evidenceErrors.Count == 0 ? "0" : string.Join(", ", evidenceErrors), "引用は連続した単語・数字/単位/対象・話者が一致。概要文は根拠区間の発話と照合（意味は要確認）", "テロップと発話の対応")
             { Items = evidence.Select(x => TelopItem(x.t, string.Join(" / ", x.problems))).ToList() });
         var lostNegation = plan.Telops.Where(t => t.Enabled && TelopGrounding.NegationDropped(t, plan.Timeline, tr)).ToList();
         res.Add(new("S-09", lostNegation.Count == 0 ? QaStatus.Pass : QaStatus.Warn,

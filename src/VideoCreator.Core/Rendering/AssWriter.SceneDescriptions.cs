@@ -67,11 +67,9 @@ public static partial class AssWriter
             int minTitle = Math.Max(1, (int)Math.Round(card.TitleFont * 0.7));
             if (titlePx < minTitle)
             {
-                var shortened = TickerFit(text, card.TitleFont, fitWidth * 2, plan.Language, out _, minFontPx: 1);
-                lines = Wrap(shortened, minTitle);
+                // Preserve the entire summary, including its predicate, even in older or manually edited plans.
+                lines = Wrap(text, minTitle);
                 titlePx = lines.Min(line => Fit(line, card.TitleFont));
-                if (titlePx < minTitle)
-                    lines = [TickerFit(text, card.TitleFont, fitWidth, plan.Language, out titlePx, minFontPx: 1)];
             }
 
             int labelPx = 0;

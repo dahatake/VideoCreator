@@ -210,7 +210,7 @@ public class VarietyTests : IAsyncLifetime
         var assets = new List<SourceAsset> { new() { Id = "a1", ProjectId = "p", Path = "x.mp4", Sha256 = "x", Role = AssetRole.Main, Media = Fixtures.Landscape() } };
         var job = new Job { Id = "j", ProjectId = "p", PresetIds = ["P3"], Options = new JobOptions { MaskWords = ["１万円"] } };
         var cand = new Candidate { Id = "c1", Segments = [new Interval(8.8, 40)], HookText = "1万円で帰れない", Headline = "100円だけで1万円", EmphasisWords = ["1万円"] };
-        var (plan, notes) = await PlanBuilder.BuildAsync(new PlanRequest(cand, Tr, Fixtures.Signals(Tr), P3, assets, assets[0], "p", job, new Dictionary<string, List<FaceSample>>(), null, null), Ct);
+        var (plan, notes) = await PlanBuilder.BuildAsync(new PlanRequest(cand, Tr, Fixtures.Signals(Tr), P3, assets, assets[0], "p", job, new Dictionary<string, List<FaceSample>>(), null, new SummarySelector()), Ct);
         var all = string.Concat(plan.Telops.Select(t => t.Text)) + AssWriter.Srt(plan) + AssWriter.Write(plan, P3);
         Assert.DoesNotContain("1万円", all);
         Assert.Contains("●●●", all);

@@ -101,11 +101,11 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 
 ![Assets, patterns, generation in the real app](../images/screen-project.svg)
 
-This screen has three columns. Scroll within each to reveal lower controls. Settings in the right column are grouped; click a heading to expand or collapse it. The six-stage indicator shows progress. Click a completed stage (✓) to return to that screen; you cannot jump ahead to stages not yet reached.
+This screen has three columns. Scroll within each to reveal lower controls. Settings in the right column are grouped; click a heading to expand or collapse it. The four-step indicator (**Edit settings → Generate → Review & edit → Deliverables**) shows progress; this screen is Edit settings. Click a completed step (✓) to return to that screen; you cannot jump ahead to steps not yet reached.
 
 ## 5. Review and revise candidates
 
-Generation shows overall/current-task progress. Play each candidate and check:
+Generation (step Generate) shows overall/current-task progress. Finished candidates appear in the candidate list of step Review & edit. Play each candidate and check:
 
 - Does it preserve the original meaning and make sense independently?
 - Subtitle spelling, proper nouns, numbers, readability.
@@ -123,9 +123,11 @@ Open **Review/edit**. After text changes, move focus out of the field to apply, 
 Choose either:
 
 - **Export one directly:** in Review, **Approve and export this content** (or **Export only this video now** with multiple videos). Approves current content before exporting. Hard QA and required AI-text approvals must also pass.
-- **Review multiple videos individually, export together:** **Approve and next video**, then on the last **Approve and proceed to export** → **Export selected videos**. **Approve this content and return to candidates** lets you check remaining work in the candidates' **Review progress**. Editing requires reapproval.
+- **Review multiple videos individually, export together:** **Approve and next video**, then on the last **Approve and export from the list** → in the candidate list's **Export approved videos**, **Export selected videos** (approved not-yet-exported videos are preselected). **Approve and return to the list** lets you check remaining work in the list's **Review progress**. Editing requires reapproval.
 
-Finished files are saved in a **folder named after the pattern** (the pattern name shown on screen; with the English UI, e.g. `Highlight clip (long → 30 s)`) inside the project storage location (default `Videos\VideoCreator`). In the export list, play/seek each completed final file. Inspect its absolute path; **Copy path** or **Open folder** opens storage. Individual completion screens offer the same operations and final QA.
+Both approval and export happen in step Review & edit. Check exported videos in step Deliverables (**View deliverables** in the candidate list); the Deliverables screen never starts an export.
+
+Finished files are saved in a **folder named after the pattern** (the pattern name shown on screen; with the English UI, e.g. `Highlight clip (long → 30 s)`) inside the project storage location (default `Videos\VideoCreator`). In the deliverables list, play/seek each completed final file. Inspect its absolute path; **Copy path** or **Open folder** opens storage. Individual completion screens offer the same operations and final QA.
 
 ![Real export-completion screen](../images/screen-export.svg)
 
@@ -139,7 +141,7 @@ Finished files are saved in a **folder named after the pattern** (the pattern na
 | `.metadata.md` | Proposed title/description/hashtags; fact-check and manually paste |
 | `.post.json` | Same posting text as completion screen: YouTube description, Viva Engage post, chapters; also appended to `.metadata.md` for easy copying |
 
-**Posting text (copy/paste)** in export/completion displays saved YouTube descriptions, Viva Engage posts, and `00:00 Chapter title` chapters, each with **Copy**. If missing, **Create posting text**. Expand **Other artifacts/previews** to inspect subtitles, metadata, edit plans, thumbnails, and open/save individual files.
+**Posting text (copy/paste)** in the deliverables list/completion displays saved YouTube descriptions, Viva Engage posts, and `00:00 Chapter title` chapters, each with **Copy**. If missing, **Create posting text**. Expand **Other artifacts/previews** to inspect subtitles, metadata, edit plans, thumbnails, and open/save individual files.
 
 - Chapter times are actual exported-video times, including openings/cards. Omitted unless YouTube rules are satisfied: start 00:00, at least three, each ≥10 seconds. Vertical videos ≤3 minutes may be Shorts, without player-bar chapters.
 - AI uses transcripts; unsupported numbers, katakana/Latin names, URLs, and masked words are automatically removed (kanji proper nouns cannot all be detected). Reasons appear on screen. No-LLM mode uses templates.
@@ -147,7 +149,7 @@ Finished files are saved in a **folder named after the pattern** (the pattern na
 
 Showing SRT alongside burned-in subtitles may double captions; choose the platform's display behavior. The app does not post/publish or automatically populate series URLs.
 
-To stop, press Ctrl+C in the black window (the launch terminal for the source edition). Reopen a project next time to resume its last project-settings, generation, candidates, review, or export stage; missing references fall back to a recoverable earlier stage. See [backup](troubleshooting.md#storage-and-backups).
+To stop, press Ctrl+C in the black window (the launch terminal for the source edition). Reopen a project next time to resume its last screen (edit settings, generation, the Review & edit candidate list or review screen, the deliverables list, etc.); missing references fall back to a recoverable earlier stage. See [backup](troubleshooting.md#storage-and-backups).
 
 ## Appendix: launch the source edition (run.cmd)
 
@@ -171,7 +173,7 @@ This is for people who develop or customize the app. You do not need it if you u
 - The source edition's example settings contain the distributor's endpoint. Change it to your organization's values or save the connection on screen. Do not store keys/tokens in settings files.
 - Every launch builds current sources; failed builds do not launch old artifacts. If the configured port is in use, a free local port is used and that URL is opened. Keep the launch terminal open.
 - `.\run.cmd --check` checks status without installing anything. `FAIL` means missing required local components; `WARN` is a warning. **It sends minimal Speech/OpenAI requests to the configured endpoints, potentially causing traffic and small charges.** It checks the startup settings (appsettings.json and azd values); check connections saved on screen with the connection test in Settings.
-- To install Copilot CLI too, use `.\run.cmd --setup --with-copilot`. Creating Azure resources (`--provision-azure`) and assigning missing roles (`--assign-roles`) are for administrators. Do not use them casually; read [Azure access](azure-access.md).
+- To install Copilot CLI too, use `.\run.cmd --setup --with-copilot`. To prepare audio repair in advance, close the app and run `.\run.cmd --setup --with-audio-repair --no-start`. Creating Azure resources (`--provision-azure`) and assigning missing roles (`--assign-roles`) are for administrators. Do not use them casually; read [Azure access](azure-access.md).
 
 Official references: [Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create) / [Speech Entra ID authentication](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-configure-azure-ad-auth) / [Regions](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/regions).
 

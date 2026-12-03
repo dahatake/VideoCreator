@@ -3,6 +3,7 @@ using VideoCreator.Media;
 using VideoCreator.Models;
 using VideoCreator.Presets;
 using VideoCreator.Selection;
+using System.Text.Json;
 
 namespace VideoCreator.Tests;
 
@@ -44,6 +45,29 @@ public static class Fixtures
             try { _ff = FFmpeg.Locate(start: AppContext.BaseDirectory); } catch (FileNotFoundException) { }
             return _ff;
         }
+    }
+}
+
+public sealed class SummarySelector : IHighlightSelector
+{
+    public string Name => "synthetic";
+    public string Model => "synthetic";
+    public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotSupportedException();
+    public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
+    {
+        if (schemaName != "scene_descriptions") throw new NotSupportedException(schemaName);
+        return Task.FromResult(Response(user));
+    }
+
+    public static string Response(string user)
+    {
+        using var json = JsonDocument.Parse(user.Split("\n次の不適合")[0]);
+        var items = json.RootElement.EnumerateArray().Select(item => new
+        {
+            index = item.GetProperty("index").GetInt32(),
+            text = "準備を進めながら、今後の方針を確認しています。",
+        }).ToArray();
+        return JsonSerializer.Serialize(new { items });
     }
 }
 

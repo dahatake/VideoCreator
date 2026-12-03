@@ -249,6 +249,17 @@ export const serverMessages = [
   ['固有名詞の確認: 設定中の AI 接続は Web 検索に対応していないため、書き起こしのままにします', 'Proper nouns: the configured AI connection cannot search the web, so the transcript is left as is.', '专有名词确认：当前 AI 连接不支持网络搜索，因此保持转录原样。', '고유명사 확인: 설정된 AI 연결이 웹 검색을 지원하지 않아 받아쓰기 결과를 그대로 둡니다.'],
   ['0・承認ハッシュが一致', '0; approval hash matches', '0，批准哈希匹配', '0·승인 해시 일치'],
   ['区間内の根拠発話・数字/単位/対象・話者が一致', 'Source words, numbers, units, subject and speaker match within segment', '区间内依据发言、数字、单位、对象及说话人一致', '구간 내 근거 발언·숫자·단위·대상·화자 일치'],
+  ['引用は連続した単語・数字/単位/対象・話者が一致。概要文は根拠区間の発話と照合（意味は要確認）', 'Quotes match consecutive words, numbers, units, subjects and speakers. Summaries are checked against the source range; verify their meaning.', '引用需与连续单词、数字、单位、对象及说话人一致。概要句与依据区间发言核对，语义仍需确认。', '인용은 연속 단어·숫자·단위·대상·화자가 일치해야 합니다. 요약문은 근거 구간 발화와 대조하며 의미는 확인이 필요합니다.'],
+  ['概要文は見出しとして、個別の単語や話者に結び付けずに検証してください', 'Check the summary headline against its source range, not individual words or speakers.', '请根据依据区间检查概要标题，不要绑定单个单词或说话人。', '요약 제목은 개별 단어·화자가 아닌 근거 구간으로 확인하세요.'],
+  ['概要文の根拠区間が表示区間と一致しません', 'The summary source range does not cover its display interval.', '概要句的依据区间未覆盖显示区间。', '요약문의 근거 구간이 표시 구간을 포함하지 않습니다.'],
+  ['概要文の根拠区間に発話がありません', 'There is no speech in the summary source range.', '概要句的依据区间没有发言。', '요약문 근거 구간에 발화가 없습니다.'],
+  ['概要文が空です', 'The summary is empty.', '概要句为空。', '요약문이 비어 있습니다.'],
+  ['省略せず一文で言い切ってください', 'Write one complete sentence without an ellipsis.', '请使用完整的一句话，不要省略。', '생략하지 말고 완전한 한 문장으로 작성하세요.'],
+  ['終止符まで含む完全な一文にしてください', 'Write one complete sentence including the final punctuation.', '请写完整的一句话，并包含句末标点。', '끝 문장부호를 포함해 완전한 한 문장으로 작성하세요.'],
+  ['名詞句や発話の断片でなく、です・ます調の概要文にしてください', 'Write a complete polite Japanese summary, not a noun phrase or speech fragment.', '请用日语敬体写完整的概要句，不要使用名词短语或发言片段。', '명사구나 발화 조각이 아닌 완전한 일본어 정중체 요약문을 작성하세요.'],
+  ['複数の文ではなく要点を一文にまとめてください', 'Summarize the main point in one sentence, not several.', '请将要点概括为一句话，而不是多句话。', '여러 문장이 아닌 한 문장으로 요점을 요약하세요.'],
+  ['定型文ではなく場面の具体的な要点を説明してください', 'Describe the scene’s specific point instead of using a generic phrase.', '请说明场景的具体要点，不要使用套话。', '상투적인 표현이 아닌 장면의 구체적인 요점을 설명하세요.'],
+  ['見出しの概要文は自動検査だけでは意味の正確さを保証できません。発話と照合してください。', 'Automatic checks cannot guarantee a headline summary’s meaning. Compare it with the speech.', '自动检查无法保证标题概要句的语义准确，请与发言核对。', '자동 검사만으로 제목 요약문의 의미 정확성을 보장할 수 없습니다. 발화와 대조하세요.'],
   ['根拠発話の否定を保持', 'Preserve source negation', '保留原发言的否定', '근거 발언 부정 유지'],
   ['伏せた語が文字にも音声にも残らない', 'Masked words absent from text and audio', '屏蔽词不残留于文字及音频', '글자·음성에 가릴 단어 없음'],
   ['行頭・行末の禁則を守る', 'Valid line-start/end punctuation', '遵守行首及行尾禁则', '줄 시작·끝 금칙 준수'],
@@ -276,6 +287,8 @@ export const serverMessages = [
 
 // Anchored diagnostic grammars. Captures such as filenames and quoted media words are not translated.
 export const serverPatterns = [
+  [/^全角換算(\d+)字以内で文全体を書き直してください$/, ['全角換算{0}字以内で文全体を書き直してください', 'Rewrite the complete sentence within {0} full-width characters.', '请将完整句子改写为不超过 {0} 个全角字符。', '문장 전체를 전각 기준 {0}자 이내로 다시 작성하세요.']],
+  [/^根拠発話にない数字・固有名詞を含んでいます（(.+)）$/, ['根拠発話にない数字・固有名詞を含んでいます（{0}）', 'Contains numbers or proper names absent from the source speech ({0}).', '包含依据发言中没有的数字或专有名词（{0}）。', '근거 발화에 없는 숫자 또는 고유명사가 포함되어 있습니다({0}).']],
   [/^文字が安全領域からはみ出しています（x([\d.-]+)–([\d.-]+), y([\d.-]+)–([\d.-]+)）$/, ['文字が安全領域からはみ出しています（x{0}–{1}, y{2}–{3}）', 'Text exceeds safe area (x{0}–{1}, y{2}–{3})', '文字超出安全区（x{0}～{1}，y{2}～{3}）', '글자가 안전 영역을 벗어남(x{0}~{1}, y{2}~{3})']],
   [/^行頭「(.+)」$/, ['行頭「{0}」', 'Invalid line-start character “{0}”', '行首禁则字符“{0}”', '줄 시작 금칙 문자 “{0}”']],
   [/^速報帯の最新情報を Web 検索しています（(.+)）$/, ['速報帯の最新情報を Web 検索しています（{0}）', 'Searching the web for the latest news for the ticker ({0})', '正在通过网络搜索快讯条的最新信息（{0}）', '속보 띠용 최신 정보를 웹에서 검색하는 중({0})']],

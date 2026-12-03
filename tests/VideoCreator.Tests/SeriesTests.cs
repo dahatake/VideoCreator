@@ -230,7 +230,7 @@ public class SeriesTests
         var asset = new SourceAsset { Id = "a1", ProjectId = "p", Path = "x.mp4", Sha256 = "x", Media = media };
         var job = new Job { Id = "j", ProjectId = "p", PresetIds = ["P4"], Options = new JobOptions { PartMinutes = partMinutes } };
         var cand = new Candidate { Id = $"part{index + 1}", Segments = [part.Body] };
-        var (plan, notes) = await PlanBuilder.BuildAsync(new PlanRequest(cand, tr, sig, P4, [asset], asset, "p", job, new Dictionary<string, List<FaceSample>>(), null, null, Part: part), TestContext.Current.CancellationToken);
+        var (plan, notes) = await PlanBuilder.BuildAsync(new PlanRequest(cand, tr, sig, P4, [asset], asset, "p", job, new Dictionary<string, List<FaceSample>>(), null, new SummarySelector(), Part: part), TestContext.Current.CancellationToken);
         return (plan, notes, tr, sig, parts);
     }
 
@@ -252,6 +252,8 @@ public class SeriesTests
         Assert.Contains(first.Telops, t => t.Type == TelopType.Headline && t.Text == "後編につづく");
         Assert.Contains(last.Telops, t => t.Type == TelopType.Headline && t.Text == "前編のおさらい");
         Assert.True(first.Telops.Count(t => t.Type == TelopType.Headline) >= 3, "chapter headlines");
+        Assert.All(first.Telops.Where(t => t.Type == TelopType.Headline && !TelopGrounding.IsSeriesStructure(t, first.Series)),
+            t => { Assert.NotNull(t.SummarySource); Assert.EndsWith("。", t.Text); Assert.Empty(TelopGrounding.Problems(t, first.Timeline, tr)); });
         Assert.Contains(first.Telops, t => t.Type == TelopType.Caption);
         Assert.Equal(2, last.Series!.Part);
         Assert.Contains(notes, n => n.Contains("おさらい"));
@@ -329,7 +331,7 @@ public class SeriesRenderTests : IAsyncLifetime
         var asset = new SourceAsset { Id = "a1", ProjectId = "p", Path = _src, Sha256 = "x", Media = media };
         var job = new Job { Id = "j", ProjectId = "p", PresetIds = ["P4"], Options = new JobOptions { PartMinutes = 1.5 } };
         var (plan, _) = await PlanBuilder.BuildAsync(new PlanRequest(new Candidate { Id = "part2", Segments = [parts[1].Body] }, tr, sig, p, [asset], asset, "p", job,
-            new Dictionary<string, List<FaceSample>>(), null, null, Part: parts[1]), TestContext.Current.CancellationToken);
+            new Dictionary<string, List<FaceSample>>(), null, new SummarySelector(), Part: parts[1]), TestContext.Current.CancellationToken);
         Assert.Equal("teaser", plan.Timeline[0].Role);
         Assert.Equal("recap", plan.Timeline[1].Role);
         Assert.True(plan.Timeline[1].SrcIn < plan.Timeline[0].SrcIn, "recap comes from earlier in the source than the cold open");

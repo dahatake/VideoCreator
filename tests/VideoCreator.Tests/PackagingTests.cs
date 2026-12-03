@@ -267,8 +267,8 @@ public class PackagingTests : IAsyncLifetime
         Assert.Contains(@"\fscx55", text[2]);
         Assert.DoesNotContain(@"\fscx", text[0]);
         Assert.Contains("説明｛＼pos(0,0)｝", text[0]);
-        Assert.Contains("…", text[3]);
-        Assert.DoesNotContain(new string('長', 500), ass);
+        Assert.DoesNotContain("…", text[3]);
+        Assert.Equal(new string('長', 500), text[3][(text[3].LastIndexOf('}') + 1)..].Replace(@"\N", "").TrimEnd('\r'));
         Assert.DoesNotContain("SceneDescription", AssWriter.Write(plan with { SceneDescriptions = null }, p));
         Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { SceneDescriptions = null }));
         Assert.DoesNotContain("scene_descriptions", VideoCreator.Json.Serialize(plan with { SceneDescriptions = null }));

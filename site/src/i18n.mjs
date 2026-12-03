@@ -86,8 +86,8 @@ export const t = {
         ] },
         { t: '使いこなす', items: [
           { t: '画面とボタンの意味', d: '各欄の意味・初期値・使う場面。', page: 'screens' },
-          { t: '候補の確認と修正', d: '字幕・テロップ・カットを確認して直します。', page: 'screens', heading: '5. 確認・修正' },
-          { t: '書き出し', d: '出力されるファイルと完了画面の見方。', page: 'screens', heading: '6. 書き出し' },
+          { t: '確認・修正', d: '字幕・テロップ・カットを確認して直し、承認して書き出します。', page: 'screens', heading: '5. 確認・修正：動画ごとの確認画面' },
+          { t: '成果物', d: '書き出した動画・ファイルと完了画面の見方。', page: 'screens', heading: '6. 成果物' },
           { t: '用語集', d: 'プロジェクト、候補、プレビュー、QA などの用語。', page: 'guide', heading: '先に知っておく用語' },
         ] },
         { t: '困ったとき', items: [
@@ -214,8 +214,8 @@ export const t = {
         ] },
         { t: 'Work with it', items: [
           { t: 'Screens and controls', d: 'Meaning, defaults and use of every field.', page: 'screens' },
-          { t: 'Review and edit candidates', d: 'Check and fix captions, on-screen text and cuts.', page: 'screens', heading: '5. 確認・修正' },
-          { t: 'Export', d: 'The files produced and the completion screen.', page: 'screens', heading: '6. 書き出し' },
+          { t: 'Review & edit', d: 'Check and fix captions, on-screen text and cuts, then approve and export.', page: 'screens', heading: '5. 確認・修正：動画ごとの確認画面' },
+          { t: 'Deliverables', d: 'The exported videos and files, and the completion screen.', page: 'screens', heading: '6. 成果物' },
           { t: 'Glossary', d: 'Project, candidate, preview, QA and other terms.', page: 'guide', heading: '先に知っておく用語' },
         ] },
         { t: 'When things go wrong', items: [
@@ -342,8 +342,8 @@ export const t = {
         ] },
         { t: '활용하기', items: [
           { t: '화면과 버튼의 의미', d: '각 항목의 의미·초깃값·사용 장면.', page: 'screens' },
-          { t: '후보 확인과 수정', d: '자막·텍스트·컷을 확인하고 고칩니다.', page: 'screens', heading: '5. 確認・修正' },
-          { t: '내보내기', d: '출력 파일과 완료 화면 보는 법.', page: 'screens', heading: '6. 書き出し' },
+          { t: '검토 및 수정', d: '자막·텍스트·컷을 확인하고 고친 뒤 승인하고 내보냅니다.', page: 'screens', heading: '5. 確認・修正：動画ごとの確認画面' },
+          { t: '결과물', d: '내보낸 영상·파일과 완료 화면 보는 법.', page: 'screens', heading: '6. 成果物' },
           { t: '용어집', d: '프로젝트, 후보, 미리보기, QA 등의 용어.', page: 'guide', heading: '先に知っておく用語' },
         ] },
         { t: '문제가 생겼을 때', items: [
@@ -470,8 +470,8 @@ export const t = {
         ] },
         { t: '熟练使用', items: [
           { t: '界面与按钮的含义', d: '每个字段的含义、默认值和使用场景。', page: 'screens' },
-          { t: '确认和修改候选', d: '检查并修改字幕、画面文字和剪辑。', page: 'screens', heading: '5. 確認・修正' },
-          { t: '导出', d: '输出的文件和完成界面的查看方法。', page: 'screens', heading: '6. 書き出し' },
+          { t: '检查与修改', d: '检查并修改字幕、画面文字和剪辑，然后批准并导出。', page: 'screens', heading: '5. 確認・修正：動画ごとの確認画面' },
+          { t: '成果物', d: '导出的视频、文件和完成界面的查看方法。', page: 'screens', heading: '6. 成果物' },
           { t: '术语表', d: '项目、候选、预览、QA 等术语。', page: 'guide', heading: '先に知っておく用語' },
         ] },
         { t: '遇到问题时', items: [

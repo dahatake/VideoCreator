@@ -44,7 +44,7 @@ public class LandscapeTests
         var assets = new List<SourceAsset> { new() { Id = "a1", ProjectId = "p", Path = "x.mp4", Sha256 = "x", Role = AssetRole.Main, Media = media } };
         var job = new Job { Id = "j", ProjectId = "p", PresetIds = ["P3"], Options = new JobOptions { Opening = true, Closing = true, Orientation = orientation } };
         var cand = new Candidate { Id = "c1", Segments = [new Interval(8.8, 40)], HookText = "1万円で帰れない", Headline = "100円だけで1万円" };
-        return PlanBuilder.BuildAsync(new PlanRequest(cand, Tr, Fixtures.Signals(Tr), P3, assets, assets[0], "p", job, new Dictionary<string, List<FaceSample>>(), null, null, Kit: Kit), Ct);
+        return PlanBuilder.BuildAsync(new PlanRequest(cand, Tr, Fixtures.Signals(Tr), P3, assets, assets[0], "p", job, new Dictionary<string, List<FaceSample>>(), null, new SummarySelector(), Kit: Kit), Ct);
     }
 
     [Fact] // the whole 16:9 frame is shown (no 9:16 crop, no blurred bands), the 16:9 bumpers are used and every telop stays inside the 5% title-safe area

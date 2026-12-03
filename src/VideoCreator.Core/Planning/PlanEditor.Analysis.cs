@@ -53,7 +53,10 @@ public static partial class PlanEditor
     {
         var parts = target.Split(':');
         if (parts.Length != 2 || !int.TryParse(parts[1], out var n) || n < 0) throw new ArgumentException($"unknown chapter {target}");
-        var title = ShortText(text, MaxChapterTitleLength, "見出し");
+        bool summary = parts[0] is "agenda" or "scene";
+        var title = ShortText(text, summary ? SceneDescriptionPlanner.MaxDescriptionWidth * 2 : MaxChapterTitleLength, "見出し");
+        if (summary && JapaneseText.DisplayWidth(title) > SceneDescriptionPlanner.MaxDescriptionWidth)
+            throw new ArgumentException($"概要文は全角換算{SceneDescriptionPlanner.MaxDescriptionWidth}字以内にしてください");
         List<SeriesChapter>? Pick(string kind) => kind switch { "agenda" => plan.TodayAgenda, "scene" => plan.SceneDescriptions, "series" => plan.Series?.Chapters, _ => null };
         var list = Pick(parts[0]);
         if (list == null || n >= list.Count) throw new KeyNotFoundException($"chapter {target} not found");

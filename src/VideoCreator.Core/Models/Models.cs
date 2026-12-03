@@ -605,6 +605,7 @@ public sealed record Telop
     public string Style { get; init; } = "Caption";
     public string? Animation { get; init; }
     public List<string> SourceWordIds { get; init; } = [];
+    public Interval? SummarySource { get; init; }
     public bool Approved { get; init; } = true;
     public bool Enabled { get; init; } = true;
     public int? Speaker { get; init; }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using VideoCreator.Asr;
 using VideoCreator.Audio;
@@ -19,6 +20,129 @@ public sealed class AudioHealthTests : IDisposable
     readonly string _root = Path.Combine(Path.GetTempPath(), "vc-audio-" + Guid.NewGuid().ToString("N")[..8]);
     static CancellationToken Ct => TestContext.Current.CancellationToken;
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
+
+    [Theory]
+    [InlineData(true, Architecture.Arm64, 13050, 12, 1, "env-arm64-cu134", "cu134", "win_arm64", "cuda")]
+    [InlineData(true, Architecture.Arm64, 13050, 8, 9, "env-arm64-cu134", "cu134", "win_arm64", "cuda")]
+    [InlineData(true, Architecture.Arm64, 13050, 10, 0, "env-x64-cu128", "cu128", "win_amd64", "cuda")]
+    [InlineData(true, Architecture.Arm64, 12080, 12, 0, "env-x64-cu128", "cu128", "win_amd64", "cuda")]
+    [InlineData(true, Architecture.X64, 12080, 12, 0, "env-x64-cu128", "cu128", "win_amd64", "cuda")]
+    [InlineData(true, Architecture.X64, 12040, 8, 6, "env-x64-cu124", "cu124", "win_amd64", "cuda")]
+    [InlineData(true, Architecture.X64, 11080, 7, 5, "env-x64-cu118", "cu118", "win_amd64", "cuda")]
+    [InlineData(true, Architecture.Arm64, 0, 0, 0, "env-x64-cpu", "cpu", "win_amd64", "cpu")]
+    [InlineData(true, Architecture.X64, 11000, 8, 6, "env-x64-cpu", "cpu", "win_amd64", "cpu")]
+    [InlineData(false, Architecture.Arm64, 0, 0, 0, "env", null, null, "cpu")]
+    public void Setup_selects_a_compatible_device_python_and_torch(
+        bool windows, Architecture architecture, int driver, int major, int minor, string env, string? tag, string? platform, string device)
+    {
+        var cuda = new CudaInfo(driver, major == 0 ? [] : [new CudaDevice(major, minor, "GPU-test")], "CUDA unavailable");
+        var runtime = PythonAudioRepairer.SelectSetupRuntime(windows, architecture, null, cuda);
+        Assert.Equal(env, runtime.EnvName);
+        Assert.Equal(tag, runtime.TorchTag);
+        Assert.Equal(platform, runtime.WheelPlatform);
+        Assert.Equal(device, runtime.Device);
+        Assert.Null(runtime.Error);
+    }
+
+    [Fact]
+    public void Setup_honors_explicit_cpu_and_reports_unavailable_or_invalid_cuda()
+    {
+        var gpu = new CudaInfo(13050, [new CudaDevice(12, 1, "GPU-test")], "");
+        var cpu = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "CPU", gpu);
+        Assert.Equal("cpu", cpu.Device);
+        Assert.Equal("env-x64-cpu", cpu.EnvName);
+        var missing = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "cuda", new CudaInfo(0, [], "driver missing"));
+        Assert.Contains("driver missing", missing.Error);
+        var invalid = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.X64, "gpu", gpu);
+        Assert.Contains("cpu または cuda", invalid.Error);
+    }
+
+    [Fact]
+    public void Setup_selects_a_compatible_device_from_multiple_visible_gpus()
+    {
+        var cuda = new CudaInfo(12080, [new CudaDevice(3, 5, "GPU-old"), new CudaDevice(12, 0, "GPU-new")], "");
+        var runtime = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.X64, null, cuda);
+        Assert.Equal("cuda", runtime.Device);
+        Assert.Equal("GPU-new", runtime.CudaDevice);
+        Assert.Equal("cu128", runtime.TorchTag);
+        var arm = new CudaInfo(13050, [new CudaDevice(8, 6, "GPU-emulated"), new CudaDevice(12, 1, "GPU-native")], "");
+        var native = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, null, arm);
+        Assert.Equal("env-arm64-cu134", native.EnvName);
+        Assert.Equal("GPU-native", native.CudaDevice);
+    }
+
+    [Fact]
+    public void Setup_keeps_the_old_environment_and_uses_a_version_specific_ready_marker()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var scripts = Path.Combine(_root, "scripts");
+        Directory.CreateDirectory(Path.Combine(scripts, "vcrepair"));
+        var oldPython = Path.Combine(_root, "env", "Scripts", "python.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(oldPython)!);
+        File.WriteAllText(oldPython, "");
+        File.WriteAllText(Path.Combine(_root, $"ready-v{AudioRepair.Version}.json"), "{}");
+        var repairer = new PythonAudioRepairer(Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1"), new(), _root, scripts);
+        Assert.NotEqual(oldPython, repairer.PythonPath);
+        Assert.NotNull(repairer.SetupNeeded);
+        Directory.CreateDirectory(Path.GetDirectoryName(repairer.PythonPath)!);
+        File.WriteAllText(repairer.PythonPath, "");
+        Assert.NotNull(repairer.SetupNeeded);
+        File.WriteAllText(repairer.ReadyFile, "{}");
+        Assert.Null(repairer.SetupNeeded);
+        Assert.True(File.Exists(oldPython));
+    }
+
+    [Fact]
+    public async Task Bundled_arm64_soxr_wheel_is_shipped_and_checked_before_install()
+    {
+        var shipped = Path.Combine(Fixtures.RepoRoot, "audio-repair");
+        Assert.EndsWith(PythonAudioRepairer.SoxrArm64Wheel,
+            await PythonAudioRepairer.BundledWheelAsync(shipped, PythonAudioRepairer.SoxrArm64Wheel, PythonAudioRepairer.SoxrArm64Sha256, Ct));
+        var scripts = Path.Combine(_root, "scripts");
+        await Assert.ThrowsAsync<PipelineException>(() =>
+            PythonAudioRepairer.BundledWheelAsync(scripts, PythonAudioRepairer.SoxrArm64Wheel, PythonAudioRepairer.SoxrArm64Sha256, Ct));
+        Directory.CreateDirectory(Path.Combine(scripts, "wheels"));
+        await File.WriteAllTextAsync(Path.Combine(scripts, "wheels", PythonAudioRepairer.SoxrArm64Wheel), "tampered", Ct);
+        await Assert.ThrowsAsync<PipelineException>(() =>
+            PythonAudioRepairer.BundledWheelAsync(scripts, PythonAudioRepairer.SoxrArm64Wheel, PythonAudioRepairer.SoxrArm64Sha256, Ct));
+    }
+
+    [Fact]
+    public void Gpu_setup_requires_the_selected_cuda_build_and_a_ready_gpu_model()
+    {
+        var gpu = new CudaInfo(13050, [new CudaDevice(12, 1, "GPU-test")], "");
+        var runtime = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, null, gpu);
+        const string ready = """VC {"torch":"2.14.0+cu134","torchaudio":"2.11.0+cu134","cuda":true,"device":"cuda","models":"ready","timing":"ready"}""";
+        PythonAudioRepairer.ValidatePreparedWorker(ready, runtime);
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"cuda\":true", "\"cuda\":false"), runtime));
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"device\":\"cuda\"", "\"device\":\"cpu\""), runtime));
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("2.14.0+cu134", "2.6.0+cpu"), runtime));
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("2.11.0+cu134", "2.11.0+cpu"), runtime));
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"timing\":\"ready\"", "\"timing\":\"failed\""), runtime));
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker("not JSON", runtime));
+    }
+
+    [Fact]
+    public async Task Setup_failure_keeps_stderr_when_stdout_is_long()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var repairer = new PythonAudioRepairer(Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1"), new(), _root, null);
+        var command = Environment.GetEnvironmentVariable("ComSpec") ?? throw new InvalidOperationException("ComSpec is not set");
+        var error = await Assert.ThrowsAsync<PipelineException>(() => repairer.RunToolAsync(command,
+            ["/d", "/c", "echo important-error 1>&2 & for /l %n in (1,1,150) do @echo stdout & exit /b 7"], new Dictionary<string, string>(), Ct));
+        Assert.Contains("important-error", error.Message);
+    }
+
+    [Fact]
+    public void Managed_python_paths_support_windows_long_and_network_paths()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var local = Path.Combine(_root, "env", "Scripts", "python.exe");
+        var extended = @"\\?\" + Path.GetFullPath(local);
+        Assert.Equal(extended, PythonAudioRepairer.LongPath(local));
+        Assert.Equal(extended, PythonAudioRepairer.LongPath(extended));
+        Assert.Equal(@"\\?\UNC\server\share\python.exe", PythonAudioRepairer.LongPath(@"\\server\share\python.exe"));
+    }
 
     /// <summary>A resonance around 700 Hz excited by noise with a syllable-like loudness: smooth, like a voice, so the second difference is small everywhere.</summary>
     static float[] Voice(double seconds, int seed, double peak = 0.3, bool pauses = true)

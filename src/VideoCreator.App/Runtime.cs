@@ -87,7 +87,7 @@ public sealed class Runtime
         LlmProvider = o.LocalOnly ? "none" : saved is "azure-openai" or "copilot" or "none" ? saved : o.Llm.Provider;
     }
 
-    static string? FindUp(string name)
+    internal static string? FindUp(string name)
     {
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
             if (Directory.Exists(Path.Combine(d.FullName, name))) return Path.Combine(d.FullName, name);

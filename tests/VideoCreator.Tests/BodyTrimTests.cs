@@ -171,20 +171,77 @@ public sealed class BodyTrimTests
         var p = Fixtures.Presets["P4"];
         var candidate = new Candidate { Id = "body", Segments = [new(5, 295)] };
         var job = new Job { Id = "j", ProjectId = "p", PresetIds = [p.Id], Options = new() { Bgm = "none", Sfx = false, SceneDescriptions = sceneDescriptions, TodayAgenda = agenda, BodyTrim = new(main.Id, 5, 295) } };
-        var (plan, _) = await PlanBuilder.BuildAsync(new(candidate, new() { Provider = "none", Duration = 300 },
-            new() { Silences = [new(10, 290)] }, p, [main], main, "p", job, new Dictionary<string, List<FaceSample>>(), null, null),
-            TestContext.Current.CancellationToken);
+        var request = new PlanRequest(candidate, new() { Provider = "none", Duration = 300 },
+            new() { Silences = [new(10, 290)] }, p, [main], main, "p", job, new Dictionary<string, List<FaceSample>>(), null, null);
+        if (sceneDescriptions || agenda)
+        {
+            // Without AI or speech there is no grounded summary; a placeholder heading must not be shown instead.
+            var error = await Assert.ThrowsAsync<PlanException>(() => PlanBuilder.BuildAsync(request, TestContext.Current.CancellationToken));
+            Assert.Equal("E-TELOP-SUMMARY", error.Code);
+            return;
+        }
+        var (plan, _) = await PlanBuilder.BuildAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(290, plan.Duration);
         Assert.Equal(new Interval(5, 295), plan.BodyRange);
         Assert.Equal(5, plan.Timeline[0].MasterIn);
         Assert.Equal(295, plan.Timeline[^1].MasterOut);
         Assert.All(plan.Timeline, c => Assert.Equal(1, c.Speed));
-        if (sceneDescriptions) Assert.Equal(new SeriesChapter(0, "本編"), Assert.Single(plan.SceneDescriptions!));
-        else Assert.Null(plan.SceneDescriptions);
-        if (agenda) Assert.Equal(new SeriesChapter(0, "本編"), Assert.Single(plan.TodayAgenda!));
-        else Assert.Null(plan.TodayAgenda);
+        Assert.Null(plan.SceneDescriptions);
+        Assert.Null(plan.TodayAgenda);
         Assert.Equal((290d, 290d, double.PositiveInfinity), QaEngine.DurationRange(plan, p));
         Assert.Equal((p.Target.Min, p.Target.Max, 180d), QaEngine.DurationRange(plan with { BodyRange = null }, p));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Today_topics_and_scene_cards_use_grounded_summaries(bool sceneDescriptions, bool agenda)
+    {
+        var main = Asset();
+        var p = Fixtures.Presets["P4"];
+        var candidate = new Candidate { Id = "body", Segments = [new(2, 18)] };
+        var job = new Job { Id = "j", ProjectId = "p", PresetIds = [p.Id], Options = new() { Bgm = "none", Sfx = false, SceneDescriptions = sceneDescriptions, TodayAgenda = agenda, BodyTrim = new(main.Id, 2, 18) } };
+        var llm = new SummaryOnly("""{"items":[{"index":0,"text":"最初の発話から結論までを確認しています。"}]}""");
+        var (plan, _) = await PlanBuilder.BuildAsync(new(candidate, Speech(), Fixtures.Signals(Speech()), p, [main], main, "p", job,
+            new Dictionary<string, List<FaceSample>>(), null, llm), TestContext.Current.CancellationToken);
+
+        const string summary = "最初の発話から結論までを確認しています。";
+        if (sceneDescriptions) Assert.Equal(summary, Assert.Single(plan.SceneDescriptions!).Title);
+        else Assert.Null(plan.SceneDescriptions);
+        if (agenda) Assert.Equal(summary, Assert.Single(plan.TodayAgenda!).Title);
+        else Assert.Null(plan.TodayAgenda);
+    }
+
+    [Fact]
+    public async Task Headline_is_a_complete_summary_even_when_optional_scene_overlays_are_off()
+    {
+        var main = Asset();
+        var p = Fixtures.Presets["P4"];
+        var candidate = new Candidate { Id = "body", Segments = [new(2, 18)], Headline = "最初の発話から" };
+        var job = new Job { Id = "j", ProjectId = "p", PresetIds = [p.Id], Options = new() { Bgm = "none", Sfx = false, BodyTrim = new(main.Id, 2, 18) } };
+        var request = new PlanRequest(candidate, Speech(), Fixtures.Signals(Speech()), p, [main], main, "p", job,
+            new Dictionary<string, List<FaceSample>>(), null, null);
+        var error = await Assert.ThrowsAsync<PlanException>(() => PlanBuilder.BuildAsync(request, TestContext.Current.CancellationToken));
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+
+        var llm = new SummaryOnly("""{"items":[{"index":0,"text":"最初の発話から結論までを確認しています。"}]}""");
+        var (plan, _) = await PlanBuilder.BuildAsync(request with { Llm = llm }, TestContext.Current.CancellationToken);
+        var headline = Assert.Single(plan.Telops, t => t.Type == TelopType.Headline);
+        Assert.Equal("最初の発話から結論までを確認しています。", headline.Text);
+        Assert.Equal(new Interval(0, plan.Duration), headline.SummarySource);
+        Assert.Null(plan.SceneDescriptions);
+        Assert.Null(plan.TodayAgenda);
+        Assert.Empty(TelopGrounding.Problems(headline, plan.Timeline, Speech()));
+    }
+
+    sealed class SummaryOnly(string response) : VideoCreator.Selection.IHighlightSelector
+    {
+        public string Name => "test";
+        public string Model => "test";
+        public Task<VideoCreator.Selection.LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct) =>
+            schemaName == "scene_descriptions" ? Task.FromResult(response) : throw new NotSupportedException(schemaName);
     }
 
     [Fact]

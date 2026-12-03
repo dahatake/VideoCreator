@@ -42,6 +42,11 @@ Audio repair (downloaded to the user's PC on first use, not bundled): Sidon spee
   facebook/w2v-bert-2.0 feature extractor settings (MIT), PyTorch / torchaudio (BSD-3-Clause, https://pytorch.org),
   uv (MIT or Apache-2.0, https://github.com/astral-sh/uv), and the Python packages in audio-repair/requirements.txt under their own licenses.
   Check the license of every downloaded component before redistributing it with the app.
+python-soxr 1.1.0 for Windows ARM64 (bundled as audio-repair/wheels/soxr-1.1.0-cp312-abi3-win_arm64.whl; installed
+  into the audio repair Python on Windows ARM64, where PyPI has no build): LGPL-2.1-or-later, with libsoxr (LGPL-2.1-or-later)
+  and PFFFT (BSD-like) linked statically. License texts are inside the wheel (soxr-1.1.0.dist-info/licenses).
+  Source: https://github.com/dofuuz/python-soxr (sdist soxr-1.1.0.tar.gz, SHA-256
+  9f228ae21c78fa9359ca98d8a5e8e91f30639e438e574133dace62c5b5309e44); rebuild it with scripts/build-soxr-arm64.ps1.
 Windows builds also include the DirectML redistributable used by ONNX Runtime
 (GPU acceleration). Its license and notices are under licenses/DirectML-*.
 macOS builds use the CPU build of ONNX Runtime and do not include DirectML.

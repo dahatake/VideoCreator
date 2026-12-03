@@ -112,6 +112,15 @@ public static class PlanOptimizer
                 .Where(n => !known.Contains(n) && !spoken.Contains(n, StringComparison.Ordinal)).ToList();
             return unspoken.Count == 0 ? null : $"発話にない語は固有名詞に加えません（{string.Join("、", unspoken.Take(3))}）";
         }
+        if (op.Op == "set_chapter_title" && op.Target?.StartsWith("agenda:", StringComparison.Ordinal) == true
+            && int.TryParse(op.Target["agenda:".Length..], out var index)
+            && plan.TodayAgenda is { } agenda && index >= 0 && index < agenda.Count)
+        {
+            double end = index + 1 < agenda.Count ? agenda[index + 1].Start : plan.Duration;
+            var source = Around(plan, ctx, agenda[index].Start, end);
+            if (string.IsNullOrWhiteSpace(source)) return "概要文の根拠となる発話がありません";
+            if (SceneDescriptionPlanner.Problem(op.Text ?? "", source, plan.Language) is { } problem) return problem;
+        }
         if (op.Op is "set_chapter_title" or "set_demo_step" or "set_demo_title")
         {
             var old = string.Join(" ", plan.TodayAgenda?.Select(c => c.Title) ?? []) + string.Join(" ", plan.SceneDescriptions?.Select(c => c.Title) ?? [])
@@ -153,12 +162,12 @@ public static class PlanOptimizer
                     {
                         var t = $"{kind}:{i}";
                         targets.Add(t);
-                        var end = i + 1 < list.Count ? list[i + 1].Start : list[i].Start + 30;
+                        var end = i + 1 < list.Count ? list[i + 1].Start : plan.Duration;
                         lines.AppendLine($"id: {t}\n現在の見出し: {list[i].Title}\nこの区間の発話: {Around(plan, ctx, list[i].Start, end)}\n");
                     }
                 }
                 Add("agenda", plan.TodayAgenda);
-                return new($"set_chapter_title（target=id, text=新しい見出し。{PlanEditor.MaxChapterTitleLength} 文字以内、できれば 18 文字以内の名詞句。発話の話題を端的に）", lines.ToString(), ["set_chapter_title"], targets, "chapter");
+                return new($"set_chapter_title（target=id, text=区間全体の発話を根拠に、単独で意味が通る具体的な概要の一文。句点を含め全角換算 {SceneDescriptionPlanner.MaxDescriptionWidth} 字以内。名詞句・途中で切れた文・省略は禁止。否定や条件を保ち、発話にない事実を足さない）", lines.ToString(), ["set_chapter_title"], targets, "chapter");
             }
             case "names":
             {

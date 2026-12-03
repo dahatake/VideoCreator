@@ -1,6 +1,9 @@
+using System.Text.Json;
+using VideoCreator.Media;
 using VideoCreator.Models;
 using VideoCreator.Planning;
 using VideoCreator.Qa;
+using VideoCreator.Rendering;
 using VideoCreator.Selection;
 
 namespace VideoCreator.Tests;
@@ -28,23 +31,367 @@ public class SceneDescriptionTests
         var descriptions = await SceneDescriptionPlanner.DescribeAsync(topics, clips, transcript, [], llm, notes, CancellationToken.None);
 
         Assert.Equal(["話の背景と、会話がつながらない原因を確認しています。", "次の話題に移っています。"], descriptions.Select(x => x.Title));
-        Assert.Contains("会話のつながり", llm.User);
-        Assert.Contains("会話の背景を説明しています", llm.User);
-        Assert.Contains("話がつながらない原因を調べています", llm.User);
-        Assert.DoesNotContain("次の話題に移っています", llm.User.Split("index: 1")[0]);
+        using var input = JsonDocument.Parse(llm.Users.Single());
+        var first = input.RootElement[0];
+        Assert.Equal("会話のつながり", first.GetProperty("topic").GetString());
+        var source = first.GetProperty("transcript").GetString()!;
+        Assert.Contains("会話の背景を説明しています", source);
+        Assert.Contains("話がつながらない原因を調べています", source);
+        Assert.DoesNotContain("次の話題に移っています", source);
         Assert.Empty(notes);
     }
 
     [Fact]
-    public async Task Missing_ai_uses_a_complete_sentence_based_on_the_topic()
+    public async Task Missing_ai_does_not_disguise_a_fragment_as_a_summary()
     {
         var topic = new SeriesChapter(0, "話がつながらない原因");
         var notes = new List<string>();
 
-        var descriptions = await SceneDescriptionPlanner.DescribeAsync([topic], [], new Transcript { Provider = "test" }, [], null, notes, CancellationToken.None);
+        var error = await Assert.ThrowsAsync<PlanException>(() =>
+            SceneDescriptionPlanner.DescribeAsync([topic], [], new Transcript { Provider = "test" }, [], null, notes, CancellationToken.None));
 
-        Assert.Equal("「話がつながらない原因」について話す場面です。", descriptions.Single().Title);
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("会場が広すぎたので")]
+    [InlineData("会場が広すぎたので。")]
+    [InlineData("会場の広さと移動の苦労。")]
+    [InlineData("会場が広く…")]
+    [InlineData("会場が広く...")]
+    [InlineData("「会場」について話す場面です。")]
+    [InlineData("会場について話しています。")]
+    [InlineData("会場を紹介します。")]
+    [InlineData("会話の要点を確認しています。")]
+    [InlineData("会場は広いです。移動に苦労しました。")]
+    [InlineData("Googleの会場は広いです。")]
+    [InlineData("移動に99分かかりました。")]
+    [InlineData("会場がとても広く会場と会場の間を歩いて移動するのに思ったよりも長い時間がかかりました。")]
+    public async Task Invalid_summaries_are_rewritten_not_cut_or_completed_with_punctuation(string invalid)
+    {
+        const string summary = "会場が広く、移動に苦労しました。";
+        var llm = new DescriptionSelector(Response((0, invalid)), Response((0, summary)));
+        var notes = new List<string>();
+        var result = await Describe(llm, notes);
+
+        Assert.Equal(summary, result.Single().Title);
+        Assert.Equal(2, llm.Users.Count);
+        Assert.Contains("不適合", llm.Users[1]);
         Assert.NotEmpty(notes);
+    }
+
+    [Fact]
+    public async Task Retry_preserves_valid_summaries_and_requests_only_missing_or_invalid_indices()
+    {
+        var topics = new[] { new SeriesChapter(0, "前半"), new SeriesChapter(5, "後半") };
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。"), (1, "移動の")),
+            Response((1, "移動に苦労しました。")));
+        var result = await SceneDescriptionPlanner.DescribeAsync(topics, Clips(), Speech(), [], llm, [], CancellationToken.None);
+
+        Assert.Equal(["会場は広いです。", "移動に苦労しました。"], result.Select(c => c.Title));
+        using var input = JsonDocument.Parse(llm.Users[1].Split("\n次の不適合")[0]);
+        Assert.Equal(1, input.RootElement.GetArrayLength());
+        Assert.Equal(1, input.RootElement[0].GetProperty("index").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("""{"items":[]}""")]
+    [InlineData("""{"items":[{"index":0,"text":"会場は広いです。"},{"index":0,"text":"会場は広いです。"}]}""")]
+    [InlineData("""{"items":[{"index":9,"text":"会場は広いです。"}]}""")]
+    [InlineData("""{"items":[{"index":0,"text":null}]}""")]
+    [InlineData("not json")]
+    public async Task Invalid_responses_fail_explicitly_after_one_retry(string response)
+    {
+        var llm = new DescriptionSelector(response);
+        var notes = new List<string>();
+        var error = await Assert.ThrowsAsync<PlanException>(() => Describe(llm, notes));
+
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+        Assert.Equal(2, llm.Users.Count);
+        Assert.NotEmpty(notes);
+    }
+
+    [Fact]
+    public async Task Full_scene_context_including_its_ending_is_sent_without_substring_truncation()
+    {
+        var tr = Speech() with
+        {
+            Sentences = [new(0, 0, 5, new string('広', 1700), 1, 0, 0),
+                new(1, 5, 10, "最後は移動に苦労しました。", 1, 1, 1)],
+        };
+        var llm = new DescriptionSelector(Response((0, "移動に苦労しました。")));
+        await SceneDescriptionPlanner.DescribeAsync([new(0, "会場の")], Clips(), tr, [], llm, [], CancellationToken.None);
+
+        using var input = JsonDocument.Parse(llm.Users.Single());
+        var source = input.RootElement[0].GetProperty("transcript").GetString()!;
+        Assert.Contains(new string('広', 1700), source);
+        Assert.EndsWith("最後は移動に苦労しました。", source);
+    }
+
+    [Fact]
+    public async Task Batching_preserves_each_scene_including_a_single_large_scene()
+    {
+        var tr = Speech() with
+        {
+            Duration = 20,
+            Sentences = [new(0, 0, 10, new string('広', 13000) + "会場は広いです。", 1, 0, 0),
+                new(1, 10, 20, "移動に苦労しました。", 1, 1, 1)],
+        };
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。")), Response((1, "移動に苦労しました。")));
+        var clips = new[] { new Clip { ClipId = "c1", AssetId = "a", SrcIn = 0, SrcOut = 20 } };
+        var result = await SceneDescriptionPlanner.DescribeAsync([new(0, "会場"), new(10, "移動")], clips, tr, [], llm, [], CancellationToken.None);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal(2, llm.Users.Count);
+        using var input = JsonDocument.Parse(llm.Users[0]);
+        Assert.EndsWith("会場は広いです。", input.RootElement[0].GetProperty("transcript").GetString());
+    }
+
+    [Fact]
+    public async Task Cancellation_is_not_replaced_with_a_topic_template()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。")));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            SceneDescriptionPlanner.DescribeAsync([new(0, "会場")], Clips(), Speech(), [], llm, [], cts.Token));
+        Assert.Empty(llm.Users);
+    }
+
+    [Fact]
+    public async Task Missing_speech_does_not_turn_an_unverified_heading_into_a_claim()
+    {
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。")));
+        var error = await Assert.ThrowsAsync<PlanException>(() =>
+            SceneDescriptionPlanner.DescribeAsync([new(0, "会場は広い")], Clips(),
+                new Transcript { Provider = "none" }, [], llm, [], CancellationToken.None));
+
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+        Assert.Contains("根拠となる発話がありません", error.Message);
+        Assert.Empty(llm.Users);
+    }
+
+    [Fact]
+    public async Task Chapter_headlines_use_the_full_chapter_and_qa_rechecks_its_source()
+    {
+        var headlines = new[]
+        {
+            new Telop { Id = "h1", Type = TelopType.Headline, Start = 2, End = 5, Text = "会場が広すぎたので", Style = "Headline" },
+            new Telop { Id = "h2", Type = TelopType.Headline, Start = 5, End = 10, Text = "移動の", Style = "Headline" },
+        };
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。"), (1, "移動に苦労しました。")));
+        var summaries = await SceneDescriptionPlanner.DescribeHeadlinesAsync(headlines, [new(0, 5), new(5, 10)], Clips(), Speech(), [], llm, [], CancellationToken.None);
+
+        using var request = JsonDocument.Parse(llm.Users.Single());
+        Assert.Contains("会場は広いです。", request.RootElement[0].GetProperty("transcript").GetString());
+        Assert.DoesNotContain("移動に苦労", request.RootElement[0].GetProperty("transcript").GetString());
+        Assert.Equal("会場は広いです。", summaries[0].Text);
+        Assert.Equal(new Interval(0, 5), summaries[0].SummarySource);
+        Assert.Empty(TelopGrounding.Problems(summaries[0], Clips(), Speech()));
+        Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { Text = "移動に99分かかりました。" }, Clips(), Speech()));
+        Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { Text = "会場が広すぎたので" }, Clips(), Speech()));
+        Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { SummarySource = new(3, 5) }, Clips(), Speech()));
+        Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { SourceWordIds = ["w1"] }, Clips(), Speech()));
+    }
+
+    [Fact]
+    public async Task Headline_summary_requires_ai_and_speech_even_without_scene_cards()
+    {
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Start = 0, End = 10, Text = "会場の" };
+        var error = await Assert.ThrowsAsync<PlanException>(() =>
+            SceneDescriptionPlanner.DescribeHeadlinesAsync([headline], [new(0, 10)], Clips(), Speech(), [], null, [], CancellationToken.None));
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+    }
+
+    [Fact]
+    public async Task Headline_summary_rejects_a_source_range_that_does_not_cover_its_display()
+    {
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Start = 2, End = 6, Text = "会場の" };
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。")));
+
+        var error = await Assert.ThrowsAsync<PlanException>(() =>
+            SceneDescriptionPlanner.DescribeHeadlinesAsync([headline], [new(0, 5)], Clips(), Speech(), [], llm, [], CancellationToken.None));
+
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+        Assert.Contains("概要文の根拠区間が表示区間と一致しません", error.Message);
+    }
+
+    [Theory]
+    [InlineData(480, 270)]
+    [InlineData(1080, 1920)]
+    [InlineData(1920, 1080)]
+    public void Headline_summary_is_rendered_in_full_and_fits_the_safe_width(int width, int height)
+    {
+        const string summary = "会場が広いため、会場間の移動に長い時間がかかりました。";
+        var preset = Fixtures.Presets["P4"];
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Text = summary, Start = 0, End = 10, Style = "Headline", SummarySource = new(0, 10) };
+        var plan = new EditPlan
+        {
+            EditplanId = "summary", ProjectId = "p", Preset = preset.Ref, Canvas = new(width, height),
+            Timeline = Clips().ToList(), Audio = new() { Master = "a" }, Telops = [headline],
+        };
+        var ass = AssWriter.Write(plan, preset);
+        Assert.Contains(summary, ass);
+        var placement = TelopLayout.Resolve(plan, preset)["h"];
+        var geo = AssWriter.Geo(preset, plan.Canvas);
+        var (_, outline, scaleX) = AssWriter.Metrics("Headline", preset);
+        Assert.True(JapaneseText.DisplayWidth(summary) * placement.FontSize * AssWriter.GlyphRatio * scaleX / 100
+            <= width - geo.MarginL - geo.MarginR - 2 * outline);
+        Assert.Equal(headline.SummarySource, VideoCreator.Json.Deserialize<Telop>(VideoCreator.Json.Serialize(headline)).SummarySource);
+    }
+
+    [Fact]
+    public async Task Libass_renders_the_end_of_the_headline_summary()
+    {
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("FFmpeg is required");
+        var dir = Path.Combine(Path.GetTempPath(), "vc-summary-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var preset = Fixtures.Presets["P4"];
+            var headline = new Telop
+            {
+                Id = "h", Type = TelopType.Headline, Text = "会場間の移動に時間がかかりました。",
+                Start = 0, End = 10, Style = "Headline", SummarySource = new(0, 10),
+            };
+            var plan = new EditPlan
+            {
+                EditplanId = "summary", ProjectId = "p", Preset = preset.Ref, Canvas = new(480, 270),
+                Timeline = Clips().ToList(), Audio = new() { Master = "a" }, Telops = [headline],
+            };
+            async Task<byte[]> Frame(string name, EditPlan p)
+            {
+                var ass = Path.Combine(dir, name + ".ass");
+                await File.WriteAllTextAsync(ass, AssWriter.Write(p, preset), new System.Text.UTF8Encoding(false));
+                using var output = new MemoryStream();
+                var result = await ff.RunFfmpegAsync(["-v", "error", "-f", "lavfi", "-i", "color=black:s=480x270:r=1:d=1",
+                    "-vf", $"subtitles={FFmpeg.FilterPath(ass)}:fontsdir={FFmpeg.FilterPath(ff.FontsDir)}",
+                    "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"], CancellationToken.None, stdout: output);
+                Assert.Equal(0, result.ExitCode);
+                return output.ToArray();
+            }
+            var positive = await Frame("positive", plan);
+            var negative = await Frame("negative", plan with { Telops = [headline with { Text = "会場間の移動に時間がかかりません。" }] });
+            Assert.Equal(480 * 270, positive.Length);
+            Assert.Equal(positive.Length, negative.Length);
+            Assert.False(positive.SequenceEqual(negative), "Changing the final predicate must change the rendered frame.");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Replanning_does_not_restore_legacy_or_stale_headline_fragments()
+    {
+        var preset = Fixtures.Presets["P4"];
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Text = "会場は広いです。", Start = 0, End = 10, Style = "Headline", SummarySource = new(0, 10) };
+        var plan = new EditPlan
+        {
+            EditplanId = "summary", ProjectId = "p", Preset = preset.Ref,
+            Timeline = Clips().ToList(), Audio = new() { Master = "a" }, Telops = [headline],
+        };
+        var legacy = plan with { Telops = [headline with { Text = "会場が広すぎたので", SummarySource = null }] };
+        Assert.Equal(headline.Text, Assert.Single(PlanEditor.Reapply(plan, legacy).Telops).Text);
+
+        var edited = PlanEditor.Apply(plan, [new("replace_text", "h", "会場が広く、移動に苦労しました。")]);
+        Assert.Equal(edited.Telops[0].Text, Assert.Single(PlanEditor.Reapply(plan, edited).Telops).Text);
+        Assert.Equal(headline.Text, Assert.Single(PlanEditor.Reapply(plan, edited, refreshCaptions: true).Telops).Text);
+        var changedSource = plan with { Timeline = [new Clip { ClipId = "c1", AssetId = "a", SrcIn = 10, SrcOut = 20 }] };
+        Assert.Equal(headline.Text, Assert.Single(PlanEditor.Reapply(changedSource, edited).Telops).Text);
+    }
+
+    [Fact]
+    public void Summary_headline_edits_are_rechecked_against_their_source_in_plan_qa()
+    {
+        var preset = Fixtures.Presets["P4"];
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Text = "会場は広いです。", Start = 2, End = 5, Style = "Headline", SummarySource = new(0, 5) };
+        var plan = new EditPlan
+        {
+            EditplanId = "summary", ProjectId = "p", Preset = preset.Ref,
+            Timeline = Clips().ToList(), Audio = new() { Master = "a" }, Telops = [headline],
+        };
+        QaStatus Status(EditPlan p) => QaEngine.PlanChecks(new(p, preset, Speech(), ["a"], [])).Single(q => q.CheckId == "H-11").Status;
+        Assert.Equal(QaStatus.Pass, Status(plan));
+        var invalid = PlanEditor.Apply(plan, [new("replace_text", "h", "移動に99分かかりました。")]);
+        Assert.Equal(QaStatus.Fail, Status(invalid));
+        var fragment = PlanEditor.Apply(plan, [new("replace_text", "h", "会場が広すぎたので")]);
+        Assert.Equal(QaStatus.Fail, Status(fragment));
+    }
+
+    [Fact]
+    public void Summary_warns_when_its_source_contains_an_omitted_negation()
+    {
+        var source = Speech() with { Sentences = [new(0, 0, 5, "会場は狭くありません。", 1, 0, 0)] };
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Text = "会場は狭いです。", Start = 0, End = 5, SummarySource = new(0, 5) };
+        Assert.True(TelopGrounding.NegationDropped(headline, Clips(), source));
+        Assert.False(TelopGrounding.NegationDropped(headline with { Text = "会場は狭くありません。" }, Clips(), source));
+    }
+
+    [Fact]
+    public void Summary_edits_allow_long_half_width_text_but_enforce_display_width()
+    {
+        const string english = "The event team explains how attendees move between venues.";
+        var plan = new EditPlan
+        {
+            EditplanId = "summary", ProjectId = "p", Preset = new("P4", "1"), Audio = new() { Master = "a" },
+            Telops = [new Telop { Id = "h", Type = TelopType.Headline, Text = "Old.", SummarySource = new(0, 10) }],
+            TodayAgenda = [new(0, "Old.")],
+        };
+        Assert.True(english.Length > 40);
+        var edited = PlanEditor.Apply(plan, [new("replace_text", "h", english), new("set_chapter_title", "agenda:0", english)]);
+        Assert.Equal(english, edited.Telops[0].Text);
+        Assert.Equal(english, edited.TodayAgenda![0].Title);
+        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(plan, [new("replace_text", "h", new string('あ', 37))]));
+        Assert.Throws<ArgumentException>(() => PlanEditor.Apply(plan, [new("set_chapter_title", "agenda:0", new string('あ', 37))]));
+    }
+
+    [Fact]
+    public async Task Masking_is_applied_to_the_summary_and_failed_validation_messages()
+    {
+        var tr = Speech() with { Sentences = [new(0, 0, 10, "会場で秘密製品を見ました。", 1, 0, 0)] };
+        var llm = new DescriptionSelector(Response((0, "会場で秘密製品を見ました。")));
+        var result = await SceneDescriptionPlanner.DescribeAsync([new(0, "会場")], Clips(), tr, ["秘密製品"], llm, [], CancellationToken.None);
+        Assert.Equal("会場で●●●●を見ました。", result.Single().Title);
+
+        llm = new DescriptionSelector(Response((0, "SecretProductは便利です。")));
+        var notes = new List<string>();
+        var error = await Assert.ThrowsAsync<PlanException>(() =>
+            SceneDescriptionPlanner.DescribeAsync([new(0, "会場")], Clips(), tr, ["SecretProduct"], llm, notes, CancellationToken.None));
+        Assert.DoesNotContain("SecretProduct", error.Message);
+        Assert.All(notes, note => Assert.DoesNotContain("SecretProduct", note));
+    }
+
+    [Theory]
+    [InlineData("en-US", "The venue is large.", "The venue is large.")]
+    [InlineData("zh-CN", "会场很大。", "会场很大。")]
+    [InlineData("ko-KR", "행사장이 넓습니다.", "행사장이 넓습니다.")]
+    public async Task Summaries_keep_the_video_language(string language, string source, string summary)
+    {
+        var tr = Speech() with { Language = language, Sentences = [new(0, 0, 10, source, 1, 0, 0)] };
+        var llm = new DescriptionSelector(Response((0, summary)));
+        var result = await SceneDescriptionPlanner.DescribeAsync([new(0, "topic")], Clips(), tr, [], llm, [], CancellationToken.None);
+        Assert.Equal(summary, result.Single().Title);
+    }
+
+    [Theory]
+    [InlineData(1920, 1080)]
+    [InlineData(1080, 1920)]
+    public async Task Generated_summary_reaches_ass_intact_and_at_readable_size(int width, int height)
+    {
+        const string summary = "会場が広いため、会場間の移動に長い時間がかかりました。";
+        var tr = Speech() with { Sentences = [new(0, 0, 10, summary, 1, 0, 0)] };
+        var llm = new DescriptionSelector(Response((0, summary)));
+        var scenes = await SceneDescriptionPlanner.DescribeAsync([new(0, "会場の")], Clips(), tr, [], llm, [], CancellationToken.None);
+        var preset = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "summary", ProjectId = "p", Preset = preset.Ref, Canvas = new(width, height),
+            Timeline = Clips().ToList(), Audio = new() { Master = "a" }, SceneDescriptions = scenes,
+        };
+        var title = AssWriter.Write(plan, preset).Split('\n').First(l => l.StartsWith("Dialogue: 12,") && l.Contains(",SceneDescription,"));
+        Assert.Equal(summary, title[(title.LastIndexOf('}') + 1)..].Replace(@"\N", "").TrimEnd('\r'));
+        var match = System.Text.RegularExpressions.Regex.Match(title, @"\\fs(\d+)");
+        Assert.True(int.Parse(match.Groups[1].Value) >= AssWriter.SceneDescriptionArea(plan.Canvas).TitleFont * 0.7);
     }
 
     [Fact]
@@ -61,17 +408,66 @@ public class SceneDescriptionTests
         Assert.True(PlanOptimizer.Applies(plan with { TodayAgenda = [new(0, "今日のテーマ")] }, "chapters"));
     }
 
-    sealed class DescriptionSelector(string response) : IHighlightSelector
+    [Theory]
+    [InlineData("会場が広すぎたので", false)]
+    [InlineData("会場が広く、移動に苦労しました。", true)]
+    public async Task Optimizing_today_topics_keeps_complete_grounded_summaries(string proposed, bool accepted)
+    {
+        var preset = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "ep", ProjectId = "p", Preset = preset.Ref,
+            Timeline = Clips().ToList(), Audio = new() { Master = "a" },
+            TodayAgenda = [new(0, "会場の様子を確認しました。")],
+        };
+        var tr = Speech() with
+        {
+            Words = [new("w1", 0, 5, "会場は広いです。", 1), new("w2", 5, 10, "移動に苦労しました。", 1)],
+        };
+        var llm = new OptimizeSelector(proposed);
+        var result = await PlanOptimizer.RunAsync(new(plan, preset, tr, ["a"], []), "chapters", llm, CancellationToken.None);
+
+        Assert.Equal(accepted ? proposed : "会場の様子を確認しました。", result.Plan.TodayAgenda![0].Title);
+        Assert.Contains("概要の一文", llm.User);
+        if (!accepted) Assert.NotEmpty(result.Skipped);
+    }
+
+    static Clip[] Clips() => [new() { ClipId = "c1", AssetId = "a", SrcIn = 0, SrcOut = 10 }];
+    static Transcript Speech() => new()
+    {
+        Provider = "test", Language = "ja-JP", Duration = 10,
+        Sentences = [new(0, 0, 5, "会場は広いです。", 1, 0, 0), new(1, 5, 10, "移動に苦労しました。", 1, 1, 1)],
+    };
+    static string Response(params (int Index, string Text)[] items) =>
+        JsonSerializer.Serialize(new { items = items.Select(i => new { index = i.Index, text = i.Text }) });
+    static Task<List<SeriesChapter>> Describe(DescriptionSelector llm, List<string> notes) =>
+        SceneDescriptionPlanner.DescribeAsync([new(0, "会場が広すぎたので")], Clips(), Speech(), [], llm, notes, CancellationToken.None);
+
+    sealed class DescriptionSelector(params string[] responses) : IHighlightSelector
     {
         public string Name => "test";
         public string Model => "test";
-        public string User { get; private set; } = "";
+        public List<string> Users { get; } = [];
         public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotImplementedException();
         public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
         {
             Assert.Equal("scene_descriptions", schemaName);
+            Users.Add(user);
+            return Task.FromResult(responses[Math.Min(Users.Count - 1, responses.Length - 1)]);
+        }
+    }
+
+    sealed class OptimizeSelector(string text) : IHighlightSelector
+    {
+        public string Name => "test";
+        public string Model => "test";
+        public string User { get; private set; } = "";
+        public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
+        {
+            Assert.Equal("plan_optimize", schemaName);
             User = user;
-            return Task.FromResult(response);
+            return Task.FromResult(JsonSerializer.Serialize(new { ops = new[] { new { op = "set_chapter_title", target = "agenda:0", text, value = 0 } } }));
         }
     }
 }

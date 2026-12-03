@@ -17,11 +17,11 @@
 
 ### 用于 Viva Engage 的 AI 图像
 
-在“[设置]”界面的 Microsoft Foundry 中，选择或输入图像模型（GPT Image / FLUX-1.1-pro 等 OpenAI 兼容 Images API）的部署名称，也可以从 Azure Resource Manager 找到的部署中选择。Foundry 连接同时支持 Entra ID 和 API 密钥。在“2 模式”中只需用开关选择生成／不生成。默认为“不生成”，设置保存在项目中。图像是导出产物，因此不是按生成编辑计划的任务的值，而是按**导出时的项目设置**（`PipelineRunner.EngageImageSettings`）判定（生成后再启用也无需重新生成）。即使聊天连接的是 Copilot，图像也使用 Foundry 连接。不使用 LLM 的模式下无法生成。
+在“[设置]”界面的 Microsoft Foundry 中，选择或输入图像模型（GPT Image / FLUX-1.1-pro 等 OpenAI 兼容 Images API）的部署名称，也可以从 Azure Resource Manager 找到的部署中选择。Foundry 连接同时支持 Entra ID 和 API 密钥。在“1 编辑设置”的模式列中只需用开关选择生成／不生成。默认为“不生成”，设置保存在项目中。图像是导出产物，因此不是按生成编辑计划的任务的值，而是按**导出时的项目设置**（`PipelineRunner.EngageImageSettings`）判定（生成后再启用也无需重新生成）。即使聊天连接的是 Copilot，图像也使用 Foundry 连接。不使用 LLM 的模式下无法生成。
 
-直接使用“6 导出”中的 Viva Engage 帖子，并追加“主持人和员工正兴奋地谈论这个话题”的动漫风格、居中构图的指示（这就是指定提示词）。由于 FLUX 等模型只理解英语，会先用已配置的 LLM 把指定提示词改写为英语场景描述（不含品牌名和文字）再发送（没有 LLM 或失败时按指定提示词原样发送）。尺寸先请求 5:1 的 1440×288，若只支持固定尺寸的模型（GPT Image）以 400/422 拒绝，则改为请求 1536×1024。无论哪种，都通过保持纵横比的缩放和居中裁剪生成 **1000×200 px 的 PNG**，并把指定提示词和实际发送的提示词记录到 `.engage-image.json`。不更改视频剪辑的缩略图。
+直接使用导出时生成的 Viva Engage 帖子，并追加“主持人和员工正兴奋地谈论这个话题”的动漫风格、居中构图的指示（这就是指定提示词）。由于 FLUX 等模型只理解英语，会先用已配置的 LLM 把指定提示词改写为英语场景描述（不含品牌名和文字）再发送（没有 LLM 或失败时按指定提示词原样发送）。尺寸先请求 5:1 的 1440×288，若只支持固定尺寸的模型（GPT Image）以 400/422 拒绝，则改为请求 1536×1024。无论哪种，都通过保持纵横比的缩放和居中裁剪生成 **1000×200 px 的 PNG**，并把指定提示词和实际发送的提示词记录到 `.engage-image.json`。不更改视频剪辑的缩略图。
 
-产物为 `<视频名>.engage.png`（`engage_image`），以及记录帖子、发送的提示词、部署名称和尺寸的 `<视频名>.engage-image.json`（`engage_image_prompt`）。可在导出界面的文件列表中预览和保存。重新生成帖子时图像也会重新生成，并产生额外费用（不包含在现有的语音识别、聊天估算中）。只把帖子文本发送到设置的目标，不会把视频或真实人物照片发送给图像模型。连接不完整、模型错误和图像转换失败都会明确显示，不会用替代缩略图当作成功。
+产物为 `<视频名>.engage.png`（`engage_image`），以及记录帖子、发送的提示词、部署名称和尺寸的 `<视频名>.engage-image.json`（`engage_image_prompt`）。可在“成果物”界面的文件列表中预览和保存。重新生成帖子时图像也会重新生成，并产生额外费用（不包含在现有的语音识别、聊天估算中）。只把帖子文本发送到设置的目标，不会把视频或真实人物照片发送给图像模型。连接不完整、模型错误和图像转换失败都会明确显示，不会用替代缩略图当作成功。
 
 验证：`EngageImageTests` 在 HTTP 边界确认请求尺寸（优先 5:1，回退到固定尺寸）、英语化后的发送提示词和指定提示词（帖子＋追加文字），并用真实 FFmpeg 转换合成图像，再用 ffprobe 测得 1000×200。`ProjectGenerationSettingsTests` 确认设置的持久化以及禁用时不生成。真实云端的图像质量和人物构图取决于模型输出，请在生成后的预览中确认。
 
@@ -710,7 +710,7 @@ series-1.1.0提示亦明确只有前行完整陈述问句、后行不承前才�
 Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属Job，文件render_id目录互不覆盖。
 
 - GET /api/projects/{id}/patterns列模式名设置状态候选批准已导数是否处理中，在素材模式页“已制作的模式”。
-- “从此配置重做”读配置可改再生成新Job，derived_from_job_id留源；步骤已完成素材、模式、生成、候选、检查修改均可返回。
+- “从此配置重做”读配置可改再生成新Job，derived_from_job_id留源；已完成步骤（编辑设置、生成、检查与修改）均可返回。
 - DELETE /api/jobs/{jobId}由JobDeletion删该Job候选计划全部预览正式及Artifact/render（进回收站，也处理旧exports/render）、preview、rejected/render、QA；保素材权利BGM他Job缓存及项目文件夹。
 - 生成导出预览重建中409 E-JOB-BUSY，文件删不了不改DB E-FILE-IN-USE。保存位置指被删Job则回素材模式。
 - [PatternTests.cs](../../../tests/VideoCreator.Tests/PatternTests.cs)验证删一保另素材文件、忙拒、文件不能删不变；真实Edge Playwright测列表继承删除确认步骤链接。
@@ -775,18 +775,19 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
 
 ## 18. 逐条检查一个模式生成的多个视频，并批量导出
 
-同Job有候选或系列多条。“5检查修改”逐条，“6导出”批量已批。后端原hash批准及全件预检任一不可则零启动不变，仅添界面流程。
+同Job有候选或系列多条。“检查与修改”逐条，在候选列表批量导出已批。后端原hash批准及全件预检任一不可则零启动不变，仅添界面流程。
 
-- 顺序：标题下同Job前后／含状态选单。主“批准并下一视频（名）”找下个未批，到尾回头且排当前。批准后重读列表，因此他页进展不回已批；其他全批则主批准进导出。当前同内容已批不重复记录，硬失败任何批准禁。单条旧批准并导出。
-- 进度：候选含系列、导出列“批准n/N，已导m/N”，逐未检查／已批／需重批／导中／已导；步骤检查首未批、导出列表链接。
-- 列表#/job/{id}/exports默认选已批未导，用同批API。workflow-state存step exports且job_id必需，仅ready/done，不可edit_plan_id/render_id，下次恢复；完成可回候选检查其他或导出列表。
+- 顺序：标题下同Job前后／含状态选单。主“批准并下一视频（名）”找下个未批，到尾回头且排当前。批准后重读列表，因此他页进展不回已批；其他全批则主“批准并在列表中导出”，回到含批量导出栏的候选列表。当前同内容已批不重复记录，硬失败任何批准禁。单条旧批准并导出。
+- 进度：候选含系列、成果物列表“批准n/N，已导m/N”，逐未检查／已批／需重批／导中／已导；步骤“检查与修改”链接候选列表，“成果物”链接成果物列表；候选列表有“检查下一个”与“查看成果物（已导出 N 段）”按钮。
+- 成果物列表#/job/{id}/exports（标题“成果物（N 段）”）：只读显示逐视频结果（成品、保存位置、字幕、缩略图、投稿文案），无批准按钮、导出选择和批量导出；未导出视频显示“尚未导出。请在检查与修改中批准并导出。”及链接。批量导出在候选列表“导出已批准视频”（默认选已批未导，用同批API）。workflow-state存step exports且job_id必需，仅ready/done，不可edit_plan_id/render_id，下次恢复；完成界面可用“返回检查与修改列表”“成果物列表”返回。
 - router递增routeGuard防旧页迟API覆盖新页。
 - 验证：
   - [ProjectWorkflowResumeTests.cs](../../../tests/VideoCreator.Tests/ProjectWorkflowResumeTests.cs)exports往返、带edit_plan_id422；全293过。
-  - [verify-multi-export.mjs](../../../ui/verify-multi-export.mjs) 使用真实 Edge 和 Playwright，API 为模拟响应。三条视频 Job 共 23 项检查，对应 PRD AT-18：显示进度、切换视频、只批准当前视频后进入下一个、不重复批准已批准内容、最后一个视频进入导出列表、步骤链接、仅默认选择已批准未导出内容、一次批量请求导出所选视频、检查期间另一界面已批准时不再返回它，以及批量拒绝时零启动并逐视频显示硬性失败项。
+  - [verify-multi-export.mjs](../../../ui/verify-multi-export.mjs) 使用真实 Edge 和 Playwright，API 为模拟响应。三条视频 Job 共 23 项检查，对应 PRD AT-18：显示进度、切换视频、只批准当前视频后进入下一个、不重复批准已批准内容、最后一个视频返回候选列表批量导出、四步步骤栏链接、仅默认选择已批准未导出内容、一次批量请求导出所选视频、成果物列表无批准导出操作并保存 exports、检查期间另一界面已批准时不再返回它，以及批量拒绝时零启动并逐视频显示硬性失败项。
   - verify-acceptance十一单条批准先于导、[verify-qa-approval.mjs](../../../ui/verify-qa-approval.mjs)十七全过；前者workflow-state新增后缺mock停，已补。
-- 限制：按排名部分串行非并行，选择不存。
-- code统一PRD1.2.6 Q10b：逐候选同单render依未批→批后改→硬失败→忙。detail逐code，硬含check结果、忙含render_id；全局取所有最先404 NOT-FOUND→409 NOT-APPROVED→409 PLAN-STALE→422 QA-HARDFAIL→409 EXPORT-BUSY。只选一即同单。旧忙硬皆NOT-APPROVED；现列表硬下列项。ApprovalExportTests验证硬忙单批同、混因全局和逐code。
+- 限制：按排名部分串行非并行，批量导出选择不存。
+- 步骤整理（PRD 1.2.8）：步骤栏由六阶段（素材、模式、生成、候选、检查与修改、导出）改为四步（编辑设置、生成、检查与修改、成果物）。按后期流程（编辑→检查与批准→交付），批准与导出（单条、批量）在“检查与修改”进行，“成果物”只读。项目界面＝“1 编辑设置”，生成中 Job＝“2 生成”，候选列表与逐视频检查＝“3 检查与修改”，成果物列表与导出进度／完成（`#/render/{id}`）＝“4 成果物”。服务端 API 与工作位置阶段（`candidates`、`exports` 等）不变。
+- code统一PRD1.2.6 Q10b：逐候选同单render依未批→批后改→硬失败→忙。detail逐code，硬含check结果、忙含render_id；全局取所有最先404 NOT-FOUND→409 NOT-APPROVED→409 PLAN-STALE→422 QA-HARDFAIL→409 EXPORT-BUSY。只选一即同单。旧忙硬皆NOT-APPROVED；现候选列表硬下列项。ApprovalExportTests验证硬忙单批同、混因全局和逐code。
 
 ## 19. 多首 BGM、按场景选曲与不干扰人声的自动音量
 

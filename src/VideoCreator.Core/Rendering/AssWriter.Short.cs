@@ -103,7 +103,7 @@ public static partial class AssWriter
             if (speaker >= 0) style = $"CapS{speaker + 1}";
             var (size, outline, scaleX) = ShortMetrics(style, p);
             var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
-            var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL));
+            var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL, t.SummarySource != null ? 1 : 24));
             if (placement.Positioned && t.Type != TelopType.Caption) fit = placement.FontSize;   // a moved caption keeps its per-line size
             var fx = Fx(t, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY);
             // no red keywords inside captions: at feed size OCR misread them even with a white stroke (§24), and the keyword pops up as an emphasis telop anyway

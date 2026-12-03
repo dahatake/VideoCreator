@@ -3,10 +3,14 @@ using System.Net.Sockets;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.Configuration.Json;
 using VideoCreator.App;
+using VideoCreator.Audio;
+using VideoCreator.Media;
+using VideoCreator.Pipeline;
 
+var prepareAudio = args.Contains("--prepare-audio", StringComparer.OrdinalIgnoreCase);
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = args,
+    Args = args.Where(a => !a.Equals("--prepare-audio", StringComparison.OrdinalIgnoreCase)).ToArray(),
     // Published content (including a self-extracted bundle) must not depend on the caller's working directory.
     ContentRootPath = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")) ? AppContext.BaseDirectory : null,
 });
@@ -28,6 +32,36 @@ var options = builder.Configuration.GetSection(AppOptions.Section).Get<AppOption
 builder.Services.AddSingleton(options);
 
 var instance = SingleInstance.TryAcquire(options.ResolvedDataDir);
+if (prepareAudio)
+{
+    if (instance == null)
+    {
+        Console.Error.WriteLine("Stop VideoCreator before preparing audio repair for the same data folder.");
+        Environment.ExitCode = 1;
+        return;
+    }
+    using (instance)
+    {
+        try
+        {
+            options.AudioRepair.AutoSetup = true;
+            var ff = FFmpeg.Locate(options.FfmpegBin, options.FontsDir, AppContext.BaseDirectory);
+            var repairer = new PythonAudioRepairer(ff, options.AudioRepair, Path.Combine(options.ResolvedDataDir, "audio-repair"),
+                Runtime.FindUp("audio-repair"), Console.WriteLine);
+            await repairer.EnsureReadyAsync(null, CancellationToken.None);
+            Console.WriteLine("Audio repair is ready.");
+        }
+        // Any failure (including an HttpClient timeout, which surfaces as TaskCanceledException) is reported as a
+        // one-line message with exit code 1, so setup.ps1 / get-audio-repair.ps1 show FAIL instead of a crash.
+        catch (Exception ex)
+        {
+            var reason = ex is OperationCanceledException ? "a download timed out. Check the network and run it again." : ex.Message;
+            Console.Error.WriteLine("Audio repair setup failed: " + reason);
+            Environment.ExitCode = 1;
+        }
+    }
+    return;
+}
 if (instance == null)
 {
     using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };

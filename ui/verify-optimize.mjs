@@ -22,7 +22,10 @@ const plan = {
   inserts: [], today_agenda: [{ start: 0, title: '導入' }, { start: 10, title: 'まとめ' }], scene_descriptions: null,
   program_name: '番組', proper_nouns: ['Copilot'],
   demo: { title: 'デモ', steps: [{ number: 1, start: 0, end: 10, title: '開く' }], fast: [], frames: [], overview_end: 0, summary_start: 20 },
-  telops: [{ id: 't1', type: 'emphasis', start: 1, end: 3, text: '強調', enabled: true, approved: true, source_word_ids: ['w'] }],
+  telops: [
+    { id: 't1', type: 'emphasis', start: 1, end: 3, text: '強調', enabled: true, approved: true, source_word_ids: ['w'] },
+    { id: 'h1', type: 'headline', start: 2, end: 10, text: '会場の移動に苦労しました。', enabled: true, approved: true, source_word_ids: [], summary_source: { t0: 0, t1: 10 } },
+  ],
   provenance: { job_id: 'job-o', candidate_id: 'c-o' },
 };
 const view = () => ({ plan, plan_hash: 'h', qa: [], final_render_stale: false, preview_stale: false });
@@ -57,6 +60,10 @@ try {
   check(await page.locator('select.clip-tr').count() === 1, 'Only joins between scenes have a scene-change control');
   check(await page.locator('input.chapter-title').count() === 2 && !text.includes('シーンの説明') && !text.includes('章（前編・後編）')
     && await page.locator('input.sfx-gain').count() === 2 && await page.locator('input.demo-step').count() === 1, 'Only today’s topics are editable under headings and chapters');
+  check(await page.locator('input.chapter-title').first().getAttribute('maxlength') === '72'
+    && await page.locator('input.telop[data-id="h1"]').getAttribute('maxlength') === '72', 'Summary inputs accept longer half-width sentences');
+  check((await page.locator('[data-evidence="h1"]').textContent()).includes('本編 0.0〜10.0 秒')
+    && await page.locator('select.evidence-select[data-id="h1"]').count() === 0, 'Summary evidence displays the source interval, not a quotation selector');
 
   await page.locator('select.clip-tr').selectOption('0.6');
   await page.waitForFunction(() => true);

@@ -58,6 +58,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   // Capture the clipboard API boundary without overwriting the user's system clipboard.
   await page.addInitScript(() => {
+    localStorage.setItem('vc.help.tourSeen', '1'); // the first-run tour would send the page home
     window.copied = [];
     window.copyFails = false;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
@@ -180,9 +181,12 @@ try {
   await page.waitForFunction(() => document.querySelector('.post-text')?.value.includes('別の案'));
   check(await panels.nth(0).locator('[data-key="engage_image"] img').getAttribute('src') !== oldImageUrl, 'Regenerating a post refreshes its associated AI image preview');
   check((await panels.nth(1).locator('.post-text[data-key="youtube"]').inputValue()).includes('保存済み'), 'Regeneration updates only the selected video');
-  await page.locator('#batchExport').click();
+  check(await page.locator('#batchExport, .appr-btn, .exp-pick').count() === 0, 'Deliverables screen offers no approve or export controls');
+  check(await page.locator('.export-item').nth(2).locator('.exp-text a[href="#/ep/ep-3"]').count() === 1, 'A not-yet-exported video links back to Review & edit');
+  thirdDone = true; // exported from the Review & edit list
+  await page.reload();
   await page.waitForFunction(() => document.querySelectorAll('.final-video').length === 3);
-  check(true, 'Newly finished batch export gains a player without navigating or reloading');
+  check(true, 'A video exported in Review & edit appears with a player in Deliverables');
   check(!postRequests.some(r => r.n === 3), 'Missing post text does not trigger implicit generation');
   await panels.nth(2).locator('.post-create').click();
   await panels.nth(2).locator('.post-text').first().waitFor();
