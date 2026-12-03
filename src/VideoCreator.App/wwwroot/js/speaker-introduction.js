@@ -4,7 +4,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
   let selected = 0, image = null, frameRequest = 0, drag = null;
   let search = null, candidate = null, autoTimer = null, seekTimer = null;
   const videos = assets.filter(a => a.media.width > 0 && a.media.height > 0);
-  const group = root.closest('[data-group="pack"]');
+  const group = root.closest('[data-group="speaker"]');
   const $ = selector => root.querySelector(selector);
   const labels = () => ({ x: trUi('speaker.x'), y: trUi('speaker.y'), width: trUi('speaker.width'), height: trUi('speaker.height') });
   const originalMedia = () => {

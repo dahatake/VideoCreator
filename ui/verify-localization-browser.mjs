@@ -186,6 +186,7 @@ try {
   busyLanguageChange = false;
 
   const sound = page.locator('[data-group="sound"]'), pack = page.locator('[data-group="pack"]');
+  const speaker = page.locator('[data-group="speaker"]');
   assert.equal(await sound.locator('#tsukkomi, #tsukkomiStyleBox').count(), 0, 'reaction controls are not in Audio');
   assert.equal(await pack.locator('#tsukkomi').count(), 1, 'reaction toggle is in Opening/closing/transitions');
   assert.equal(await pack.locator('#tsukkomiStyleBox').count(), 1, 'reaction presentation accompanies the toggle');
@@ -238,6 +239,8 @@ try {
     assert.equal(await page.locator('#pname').textContent(), 'UNSAVED 日本語', `${locale}: user name untouched`);
     assert.equal(await pack.locator('#tsukkomi').count(), 1, `${locale}: reaction toggle in packaging`);
     assert.equal(await sound.locator('#tsukkomi, #tsukkomiStyleBox').count(), 0, `${locale}: reaction controls absent from audio`);
+    assert.equal(await speaker.locator('summary h3').textContent(), catalogs[locale]['speaker.sectionTitle'], `${locale}: speaker section title`);
+    assert.equal(await page.locator('#sum-speaker').textContent(), catalogs[locale].m323, `${locale}: speaker section summary`);
     assert.equal(await pack.locator('#tsukkomi').locator('..').locator('[slot="label"]').textContent(), catalogs[locale].m203);
     assert.equal(await pack.locator('#tsukkomiStyleLabel').textContent(), catalogs[locale].m218);
     await page.waitForFunction(() => document.querySelector('#tsukkomi')?.hasAttribute('aria-labelledby'));

@@ -89,19 +89,26 @@ def run(job):
     for d in drops:
         c = d["channel"]; g0 = int(round(d["t0"] * SR)); g1 = g0 + int(round(d["duration_ms"] * SR / 1000))
         entry = {"channel": c, "t0": d["t0"], "duration_ms": d["duration_ms"], "handling": "interpolated"}
-        if d["duration_ms"] > dropouts.SHORT_MS and d["speech_context"]:
+        if d["duration_ms"] > dropouts.SHORT_MS:
+            filled = False
             damaged_src = channels == 2 and any(s["channel"] == 1 - c and s["kind"] == "periodic" and s["t0"] <= d["t0"] <= s["t1"] for s in segments)
-            if channels == 2 and d["other_channel_alive"] and not damaged_src:
+            if d["speech_context"] and channels == 2 and d["other_channel_alive"] and not damaged_src:
                 a, b = max(0, g0 - 6 * SR), min(n, g1 + 6 * SR)
                 tgt = np.array(out[a:b, c], dtype=np.float64); other = np.array(out[a:b, 1 - c], dtype=np.float64)
                 r = dropouts.crossfill(tgt, other, g0 - a, g1 - a)
                 if r is not None and r[1] >= 2.0:
-                    out[g0 - 480:g1 + 480, c] = r[0].astype(np.float32)
-                    entry.update(handling="filled-from-other-microphone", fit_db=round(r[1], 1), review=True)
+                    out[max(0, g0 - 480):g1 + 480, c] = r[0].astype(np.float32)[max(0, 480 - g0):]
+                    entry.update(handling="filled-from-other-microphone", fit_db=round(r[1], 1))
+                    filled = True
+            if not filled:
+                # every gap is filled: continue the voice from both sides across it
+                a, b = max(0, g0 - 4096), min(n, g1 + 4096)
+                seg = np.array(out[a:b, c], dtype=np.float64)
+                if dropouts.bridge(seg, g0 - a, g1 - a):
+                    out[g0:g1, c] = seg[g0 - a:g1 - a].astype(np.float32)
+                    entry.update(handling="bridged")
                 else:
-                    entry.update(handling="could-not-fill", review=True)
-            else:
-                entry.update(handling="could-not-fill", review=True)
+                    entry.update(handling="no-sound-around", review=True)
         result["dropouts"].append(entry)
     out.flush()
 

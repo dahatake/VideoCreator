@@ -1271,6 +1271,8 @@ async function project(id, showSettings = false) {
               <div><fluent-button type="submit" size="small">${trUi('bgm.sharedAdd')}</fluent-button></div>
               <div id="sharedBgmMsg" aria-live="polite"></div>
             </form></details>`)}
+        ${group('speaker', trUi('speaker.sectionTitle'), `
+          <div id="speakerIntroduction" class="stack"></div>`, { open: false })}
         ${group('pack', trUi('m225'), `
           ${(() => {
             const sign = (v, d) => v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(d)}`;
@@ -1288,7 +1290,6 @@ async function project(id, showSettings = false) {
               ${pending.length && kitView.enhance?.state !== 'running' && !pending.every(x => x.enhancement) ? `<p class="caption warnc">${trUi('m233')}<fluent-button size="small" id="enhanceBtn">${trUi('m234')}</fluent-button></p>` : ''}`;
           })()}
           ${field(trUi('m238'), `<fluent-switch slot="input" id="openingSw" ${opts.opening ? 'checked' : ''} ${kitView.opening ? '' : 'disabled'}></fluent-switch>`)}
-          <div id="speakerIntroduction" class="stack"></div>
           ${field(trUi('m239'), `<fluent-switch slot="input" id="closingSw" ${opts.closing ? 'checked' : ''} ${kitView.closing ? '' : 'disabled'}></fluent-switch>`)}
           ${field(trUi('m240'), `<fluent-switch slot="input" id="cardsSw" ${opts.scene_cards ? 'checked' : ''}></fluent-switch>`)}
           ${field(trUi('sceneDescription.title'), `<fluent-switch slot="input" id="sceneDescriptionsSw" aria-describedby="sceneDescriptionsHelp" ${opts.scene_descriptions ? 'checked' : ''}></fluent-switch>`)}
@@ -1553,6 +1554,7 @@ async function project(id, showSettings = false) {
     const bgm = $('#bgm'), bgmName = opts.bgm === 'auto' ? trUi('m169') : opts.bgm === 'none' ? trUi('m041') : opts.bgm === 'scene' ? trUi('m320') : bgm?.selectedOptions[0]?.textContent.trim() ?? trUi('m321');
     set('sound', [`BGM ${bgmName}`, trUi('m324', [opts.sfx ? trUi('m322') : trUi('m323')]), ...(opts.mask_words.length ? [trUi('m328', [opts.mask_words.length])] : [])].join(trUi('m329')));
     set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')]), trUi('sceneDescription.summary', [opts.scene_descriptions ? (opts.program_name ? `${trUi('m330')} (${trUi('sceneDescription.programSummary', [opts.program_name])})` : trUi('m330')) : trUi('m041')]), trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327')].join(trUi('m329')));
+    set('speaker', opts.speaker_introduction.enabled ? trUi('speaker.summary', [opts.speaker_introduction.people.length]) : trUi('m323'));
     set('analysis', reuseAnalysis ? trUi('m334') : trUi('m335'));
   };
   $$('.setgroup').forEach(g => g.addEventListener('toggle', () => {

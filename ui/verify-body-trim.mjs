@@ -103,7 +103,21 @@ try {
   await page.setViewportSize({ width: 1540, height: 1100 });
 
   const packGroup = page.locator('[data-group="pack"]');
+  const speakerGroup = page.locator('[data-group="speaker"]');
+  assert.equal(await speakerGroup.locator('summary h3').textContent(), '登壇者紹介');
+  assert.equal(await speakerGroup.evaluate(el => el.nextElementSibling?.dataset.group), 'pack', 'speaker introductions are a sibling of packaging');
+  assert.equal(await packGroup.locator('#speakerIntroduction').count(), 0);
+  assert.equal(await speakerGroup.locator('#speakerIntroduction').count(), 1);
+  assert.equal(await packGroup.evaluate(el => el.open), false);
+  assert.equal(await speakerGroup.evaluate(el => el.open), false);
+  assert.equal(await page.locator('#sum-speaker').textContent(), 'オフ');
   await packGroup.locator('summary').first().click();
+  await speakerGroup.locator('summary').evaluate(el => el.scrollIntoView({ block: 'center' }));
+  const speakerHeading = await speakerGroup.locator('summary').boundingBox();
+  const packHeading = await packGroup.locator('summary').first().boundingBox();
+  const settingsViewport = await page.locator('[data-panel="settings"] .col-body').boundingBox();
+  assert.ok(speakerHeading.y >= settingsViewport.y && packHeading.y + packHeading.height <= settingsViewport.y + settingsViewport.height,
+    'both headings remain visible together when packaging is expanded');
   const sceneDescriptions = page.locator('#sceneDescriptionsSw');
   assert.equal(await sceneDescriptions.evaluate(el => el.checked), false);
   assert.equal(await page.locator('#programNameRow').isHidden(), true);
@@ -134,6 +148,12 @@ try {
   assert.equal(await agenda.evaluate(el => el.checked), true);
   await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('上部のシーン説明'));
 
+  assert.equal(await speakerGroup.evaluate(el => el.open), false, 'opening packaging does not open the speaker section');
+  await packGroup.locator('summary').first().click();
+  await speakerGroup.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await speakerGroup.evaluate(el => el.open), true, 'the speaker section is keyboard operable');
+  assert.equal(await packGroup.evaluate(el => el.open), false);
   await page.locator('#speakerEnabled').check();
   await page.locator('#speakerAdd').click();
   const person = index => page.locator(`[data-person="${index}"]`);
@@ -143,6 +163,7 @@ try {
   await person(1).locator('[data-key="name"]').fill('右の氏名');
   await person(1).locator('[data-key="title"]').fill('右の肩書');
   await person(1).locator('[data-key="title"]').blur();
+  assert.equal(await page.locator('#sum-speaker').textContent(), '登壇者紹介 2人');
   await page.waitForFunction(() => document.querySelector('#speakerSearchMsg')?.textContent.includes('候補：5秒') &&
     document.querySelector('#speakerUseScene') && !document.querySelector('#speakerUseScene').disabled);
   assert.equal(await page.locator('#speakerTime').inputValue(), '0', 'a suggestion never silently changes the selected time');
@@ -159,15 +180,33 @@ try {
   const searchCount = writes.filter(w => w.path.endsWith('/speaker-scene')).length;
   await page.reload();
   await person(1).waitFor();
+  assert.equal(await speakerGroup.evaluate(el => el.open), true, 'the speaker section remains open after reload');
+  assert.equal(await packGroup.evaluate(el => el.open), false, 'packaging stays closed independently after reload');
   assert.equal(await page.locator('#speakerTime').inputValue(), '5', 'the selected scene survives reopening');
   await page.waitForTimeout(400);
   assert.equal(writes.filter(w => w.path.endsWith('/speaker-scene')).length, searchCount, 'a saved nonzero time is not automatically replaced');
+
+  let releaseScene;
+  sceneWait = new Promise(resolve => { releaseScene = resolve; });
+  const searchBeforeClose = page.waitForRequest(req => req.url().endsWith('/speaker-scene'));
+  await page.locator('#speakerFind').click();
+  await searchBeforeClose;
+  await packGroup.locator('summary').first().click();
+  await packGroup.locator('summary').first().click();
+  assert.match(await page.locator('#speakerSearchMsg').textContent(), /検索しています/, 'packaging does not cancel a speaker search');
+  await speakerGroup.locator('summary').click();
+  await page.waitForFunction(() => !document.querySelector('[data-group="speaker"]').open &&
+    document.querySelector('#speakerSearchMsg').textContent === '');
+  releaseScene();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#speakerSuggestion').evaluate(el => el.hidden), true, 'closing the speaker section cancels its search');
+  assert.equal(await page.locator('#speakerTime').inputValue(), '5');
+  await speakerGroup.locator('summary').click();
 
   await page.locator('#speakerLater').click();
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   assert.equal(await page.locator('#speakerTime').inputValue(), '10');
   assert.equal(project.generation_settings.speaker_introduction.source_t, 10);
-  let releaseScene;
   sceneWait = new Promise(resolve => { releaseScene = resolve; });
   const waitingSearch = page.waitForRequest(req => req.url().endsWith('/speaker-scene'));
   await page.locator('#speakerFind').click();
@@ -249,7 +288,7 @@ try {
   assert.equal(await page.locator('#speakerEnabled').isChecked(), true);
   if (process.env.VC_SPEAKER_SHOT) await page.locator('#speakerIntroduction').screenshot({ path: process.env.VC_SPEAKER_SHOT });
   await page.addScriptTag({ content: axe.source });
-  const speakerViolations = await page.evaluate(async () => (await axe.run(document.getElementById('speakerIntroduction'), {
+  const speakerViolations = await page.evaluate(async () => (await axe.run(document.querySelector('[data-group="speaker"]'), {
     runOnly: { type: 'rule', values: ['label', 'button-name', 'aria-valid-attr', 'aria-valid-attr-value'] },
   })).violations);
   assert.deepEqual(speakerViolations, [], 'speaker controls are labeled');
@@ -258,6 +297,18 @@ try {
   await page.locator('#speakerEnabled').uncheck();
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   assert.equal(project.generation_settings.speaker_introduction.enabled, false);
+  assert.equal(await page.locator('#sum-speaker').textContent(), 'オフ');
+  await speakerGroup.locator('summary').click();
+  await packGroup.locator('summary').first().click();
+  await page.waitForFunction(() => {
+    const groups = JSON.parse(localStorage.getItem('vc.genGroups'));
+    return groups.pack === true && groups.speaker === false;
+  });
+  await page.reload();
+  await page.locator('#gen').waitFor();
+  assert.equal(await packGroup.evaluate(el => el.open), true, 'packaging can remain open when the speaker section is closed');
+  assert.equal(await speakerGroup.evaluate(el => el.open), false, 'the speaker section remains closed after reload');
+  assert.equal(await page.locator('#sum-speaker').textContent(), 'オフ');
 
   const trimGroup = page.locator('[data-group="trim"]');
   const firstPattern = page.locator('#presets [role=checkbox][data-id="P4"]');
@@ -356,6 +407,9 @@ try {
   await toggle('source').click();
   await toggle('pattern').click();
   await page.setViewportSize({ width: 390, height: 900 });
+  await speakerGroup.locator('summary').scrollIntoViewIfNeeded();
+  const narrowSpeaker = await speakerGroup.locator('summary').boundingBox();
+  assert.ok(narrowSpeaker.x >= 0 && narrowSpeaker.x + narrowSpeaker.width <= 390, 'the speaker heading fits on narrow screens');
   await page.locator('#trim-start').scrollIntoViewIfNeeded();
   const narrowInput = await page.locator('#trim-start').boundingBox();
   assert.ok(narrowInput.x >= 0 && narrowInput.x + narrowInput.width <= 390, 'settings remain reachable on narrow screens');

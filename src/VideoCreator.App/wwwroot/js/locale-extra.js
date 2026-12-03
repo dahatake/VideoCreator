@@ -2,6 +2,7 @@ export const additional = {
   'step.settings': ['編集設定', 'Edit settings', '编辑设置', '편집 설정'],
   'step.deliverables': ['成果物', 'Deliverables', '成果物', '결과물'],
   'deliverables.notYet': ['まだ書き出していません。{0}で承認して書き出してください。', 'Not exported yet. Approve and export it in {0}.', '尚未导出。请在{0}中批准并导出。', '아직 내보내지 않았습니다. {0}에서 승인하고 내보내세요.'],
+  'speaker.sectionTitle': ['登壇者紹介', 'Speaker introductions', '讲者介绍', '발표자 소개'],
   'speaker.title': ['登壇者紹介（左から順に）', 'Speaker introductions (left to right)', '讲者介绍（从左到右）', '발표자 소개(왼쪽부터)'],
   'speaker.help': ['人物の身元は推定しません。氏名・肩書と範囲を画面の左から順に入力してください。オープニング後（ない場合は本編前）に1人ずつ動画を切り抜いて拡大します。背景除去・自動追尾はしません。元音声は使わず、設定したBGMを流します（BGMなしなら無音）。次回の生成から反映します。', 'No identity is inferred. Enter names, titles and regions from left to right. Each person’s video crop plays after the opening (or before the body). No background removal or automatic tracking. Source dialogue is muted; configured BGM plays, or silence without BGM. Applies to the next generation.', '不推断身份。请从左到右输入姓名、职务和区域。片头后（无片头则正文前）逐人裁剪并放大视频。不去背景或自动跟踪。不播放原声，使用所设背景音乐（未设则静音）。下次生成生效。', '신원을 추정하지 않습니다. 왼쪽부터 이름·직함·영역을 입력하세요. 오프닝 뒤(없으면 본편 앞)에 한 명씩 영상을 잘라 확대합니다. 배경 제거·자동 추적은 하지 않습니다. 원음 대신 설정한 BGM을 재생하며 없으면 무음입니다. 다음 생성부터 적용됩니다.'],
   'speaker.source': ['人物が映る動画', 'Recording showing the people', '人物所在视频', '인물이 나오는 영상'],
