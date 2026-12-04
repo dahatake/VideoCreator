@@ -49,17 +49,17 @@ Not summarized READMEs/historical prose:
 
 ## (3) Methods and tools
 
-The `seed.cs`, `capture.mjs`, and `validate.mjs` helpers below were used during the original work and are not included in the current repository. These are historical execution records; see [verification and maintenance](verification.md) for available documentation checks and screenshot-recreation limitations.
+The `seed.cs`, `capture.mjs`, and `validate.mjs` helpers below are bundled in [users-guide/tools](../tools). See [verification and maintenance](verification.md#recreating-screenshots) for how to run them and the latest execution record.
 
 | Method | Tools | Application |
 |---|---|---|
 | Task analysis/shortest path | Source reading/real UI | [Quickstart](quickstart.md): prepare → readiness → assets → generate → review → export |
 | Extract UI contract | grep/source reading | [Screens](screens.md): meaning/default/use cases |
 | Isolated execution | `VideoCreator__DataDir`, `__ProjectsDir`, `__Port`, synthetic `seed.cs` | Reproduce screens/outputs without user data/cloud |
-| Automatic screenshots | Playwright + Edge `capture.mjs` | Embed real PNGs in SVG, mask paths |
+| Automatic screenshots | Playwright + Edge `capture.mjs` | Embed real PNGs in SVG, overlay numbered red frames on the explained areas, mask paths |
 | Diagram production | Handwritten SVG with title/desc | Five: overview/components/pipeline/timelines/QA |
 | Output inspection | ffprobe/API retrieval | Codec/resolution/audio/duration/output keys |
-| Mechanical documentation checks | `validate.mjs`, `git diff --check` | Links/anchors/XML/embedded PNG/text bounds/rendering |
+| Mechanical documentation checks | `validate.mjs`, `verify-localized-docs.mjs`, `git diff --check` | SVG syntax/title/desc/embedded PNG/no external refs, translation structure, links/anchors |
 
 ## (4) What beyond you or me demonstrates correctness?
 
@@ -68,7 +68,7 @@ The `seed.cs`, `capture.mjs`, and `validate.mjs` helpers below were used during 
 | Actual app | Screens are real, not imagined | Done: automatic Edge capture |
 | Outputs/ffprobe | Promised artifacts really exist: H.264/AAC, 1080×1920, eight outputs | Done |
 | Automatic app QA | Hard export conditions | Done: all pass on synthetic footage |
-| Browser SVG/XML parser | Diagrams intact, text in bounds | Done: all 20 |
+| Browser SVG/XML parser | Diagrams intact, text in bounds | Done: 23 per language XML-validated; screen figures rendered to PNG and inspected |
 | Link validator | Internal/source links resolve | Done |
 | Build/existing tests | Described contracts match code | Partial: build passed; full tests not rerun |
 | Independent novice | Can export with guide alone | **Not done**; step 6 of [checklist](verification.md#update-checklist) |
@@ -93,10 +93,10 @@ The `seed.cs`, `capture.mjs`, and `validate.mjs` helpers below were used during 
 |---|---|---|
 | 1. README preparation/actions/outputs | [README](overview.md#first-time-users-preparation--operation--deliverables), [overview](images/overview.svg) | Eight actual keys, ffprobe formats ([record](verification.md#execution-checks-performed)) |
 | 2. Quickstart | [quickstart.md](quickstart.md) | Actual synthetic rights → P4 → review → export UI |
-| 3. Screens/captures | [screens.md](screens.md), 15 screen SVGs ([original images](../images)) | `capture.mjs`; embedded-PNG/render validation |
+| 3. Screens/captures | [screens.md](screens.md), 18 numbered screen SVGs ([images](images)) with a table under each | `capture.mjs` captured all four languages from the real app and verified generation, final QA and output keys (PASS) |
 | 4. Troubleshooting | [troubleshooting.md](troubleshooting.md), [QA](images/qa-gates.svg) | Conditions checked against [QaEngine.cs](../../src/VideoCreator.Core/Qa/QaEngine.cs); executed QA passed |
 | 5. Technical reference | [reference](technical-reference.md#1-components), [components](images/components.svg), [pipeline](images/pipeline.svg), [timelines](images/timelines.svg), [configuration/API](configuration-api.md) | Zero-warning/error build; routes/settings source-checked |
-| 6. SVG | Five schematics + fifteen screens = twenty | `validate.mjs`: SVG-only, XML/title/desc/external refs/overflow/rendering |
+| 6. SVG | Five schematics + eighteen screens = twenty-three per language | `validate.mjs`: XML/title/desc, no external refs or scripts, embedded PNG |
 | 7. Verification records | [verification.md](verification.md) | Validator PASS; unverified scope stated |
 | 8. Existing changes preserved | — | Application changes not reverted |
 

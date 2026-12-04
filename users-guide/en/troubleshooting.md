@@ -44,7 +44,7 @@
 | `E-SOL-INFEASIBLE` | No feasible range; try more speech/longer footage or another pattern |
 | `E-TELOP-SUMMARY`, scene summary could not be generated | An AI connection is required. Invalid summaries, including overlength text, receive up to two targeted repairs (three attempts including the initial generation), with the previous text, measured width and validation reason sent to AI for failed scenes only. The limit remains 36 full-width-equivalent characters, including punctuation. If generation still fails, check the scene number, measurements and validation reason shown; configure a missing connection or check the transcript and range when source speech is absent, then regenerate. Truncated subtitles and templates never count as success. Series generation also preserves this error instead of replacing it with the duration-related `E-SOL-INFEASIBLE` |
 | P7/P10 fails | Check simultaneous sources, audio, roles, sync; distinguish screen/presenter for P10 |
-| Series fails | Check speech source, supported pattern, count/duration; review within-topic split warnings |
+| Series fails | First confirm an AI connection (Microsoft Foundry or GitHub Copilot) in Settings; in LLM-free mode chapter headings cannot be written and generation stops with `E-TELOP-SUMMARY`. Then check speech source, supported pattern, count/duration; review within-topic split warnings |
 | “Preview is outdated” | Plan changes are saved; refresh preview before judging |
 | `E-NOT-APPROVED` | Review/approve unapproved videos. Batch errors list each video's reason (unapproved, modified, plan-QA failure, exporting); any failure starts nothing. Code is first applicable reason, matching single export |
 | `E-EXPORT-BUSY` | Wait for that plan's export (individual/batch) |

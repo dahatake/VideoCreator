@@ -16,13 +16,17 @@
 node scripts\verify-localized-docs.mjs
 ```
 
-2026-11-17の検証記録は **14原文×4言語＝56 Markdown、35 SVG** が対象です。現在同梱の[verify-localized-docs.mjs](../scripts/verify-localized-docs.mjs)は、未追跡の新規文書も含むファイル一覧、翻訳の構造・要件ID、ローカルリンク・アンカー、同一文書への4言語切り替えを検証し、実際の件数を出力します。SVGのXML・PNG・文字領域・Edge描画に使った `validate.mjs` は同梱されておらず、このコマンドでは検証しません。後述の9文書・211リンク・20図も旧構成での過去の結果であり、現在の検証件数ではありません。
+2026-11-17の検証記録は **14原文×4言語＝56 Markdown、35 SVG** が対象です。[verify-localized-docs.mjs](../scripts/verify-localized-docs.mjs)は、未追跡の新規文書も含むファイル一覧、翻訳の構造・要件ID、ローカルリンク・アンカー、同一文書への4言語切り替えを検証し、実際の件数を出力します。画面SVGの構文・埋め込みPNG・タイトルと説明の有無は、同梱の[validate.mjs](tools/validate.mjs)で検証します（翻訳文書の検査も同時に行います）。
+
+```powershell
+node users-guide\tools\validate.mjs
+```
 
 同時に行ったUI側の別検証では、835翻訳資源×4言語、LocalizationTests 29件、4言語の実ブラウザー操作（P1〜P11、P11シーン、共有BGM、ファイル選択とキーボード操作）が合格しました。アプリ内表示とOS・ブラウザー標準の選択画面の言語は別です。新しいクラウド要求は行っていません。文書検証だけでSpeech認識精度や最終動画品質を再実測したという意味ではありません。
 
 ## 一次資料と検証範囲
 
-このガイドは2026-11-08の作業ツリーを調査したものです。作業中に存在したアプリ変更を取り消さず、実装・設定・テストを根拠に説明しました。Gitに未コミットの変更も含むため、特定リリースタグに対する仕様保証ではありません。
+このガイドは、2026-12-05の作業ツリーのアプリを実際に起動して操作し、実装・設定・テストと照合して更新しました。特定のリリースタグに対する仕様保証ではありません。画面の文言・初期値・表示条件は [app.js](../src/VideoCreator.App/wwwroot/js/app.js) と表示中の画面を、処理の可否は実際の実行結果を優先しました。
 
 | 説明対象 | 確認方法 |
 |---|---|
@@ -31,23 +35,20 @@ node scripts\verify-localized-docs.mjs
 | API・承認・処理条件 | [Api.cs](../src/VideoCreator.App/Api.cs)、[JobQueue](../src/VideoCreator.App/JobQueue.cs)、既存[HTTP例](../src/VideoCreator.App/exports.http) |
 | モデル・処理・出力 | [Models](../src/VideoCreator.Core/Models/Models.cs)、[PipelineRunner](../src/VideoCreator.Core/Pipeline/PipelineRunner.cs)、Renderer、QaEngine |
 | Azureの前提 | Microsoft Learnの[Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create)と、実装内の接続・認証コード |
-| 画面SVG | 実アプリをEdgeで表示し、PNGをSVG内へ埋め込む。模式図とは区別 |
+| 画面SVG | 実アプリをEdgeで操作して撮影し、PNGと番号付きの赤枠をSVGに収める（[capture.mjs](tools/capture.mjs)）。模式図とは区別 |
 | 説明・図の整合性 | ローカルリンク・見出しアンカー・XML・画像埋め込み・文字領域・ブラウザー描画の機械検証 |
 
 ### 今回の実行確認
 
-- 通常のRelease出力先が起動済みプロセスにロックされていたため、そのプロセスを停止せず**独立したartifacts出力先**でビルド。成功（警告0、エラー0）。
-- 専用DataDir・ProjectsDir・portで起動し、health応答と必要フィルタの検出を確認。
-- 合成動画＋書き起こしキャッシュを用い、実UIの権利確認→P4候補生成→確認画面→直接最終書き出しを実行。
-- 最終QAのハード結果がすべてpassであることを確認。
-- `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3` の8キーがあり、対応APIで空でないファイルを取得できることを確認。
-- 実際のファイルをffprobeで確認：H.264、1080×1920、AAC、48kHz、2ch。P4の出力は27.20秒、QA測定値は−14.0 LUFS、−12.5 dBTP（正弦波fixtureの結果であり実発話の音質評価ではない）。
-- 同じ素材から2本のシリーズ候補を生成して、シリーズの構造と画面を確認。
-- ガイドの全SVGとローカルリンクを当時の `validate.mjs`（現在は未同梱）で確認。
+- 起動中のアプリの出力をロックしないよう、**独立したartifacts出力先**にReleaseビルド（警告0、エラー0）。
+- 4つの表示言語（日本語・英語・韓国語・簡体字中国語）それぞれについて、空の専用ディレクトリに[seed.cs](tools/seed.cs)で合成素材を作り、専用DataDir・ProjectsDir・ポート・LLM不使用で起動して[capture.mjs](tools/capture.mjs)を実行。4言語とも合格。
+- 各言語で、実UIの権利確認→P4の候補生成→確認画面→最終書き出しまでを操作し、最終QAのハード項目がすべて合格であることを確認。
+- `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3` の8キーを対応APIで取得できることを確認。
+- **AI に接続しないままシリーズをオンにして生成すると、章の見出しを作れず `E-TELOP-SUMMARY` で止まる**ことを4言語で確認。このため、シリーズには AI の接続が必要であると各文書に明記しました（以前の記録にあった「LLMなしでシリーズ候補を生成」は現在の動作では再現しません）。
+- ブラウザーのページエラーが0件であることを確認。
+- 画面の文言と文書を照合し、ずれを修正（例：「今日のテーマ」「シーンの説明」の設定場所、プロジェクトを開いたときの再開位置、パターンの複数選択、ショート動画の欄、書き出し完了画面の構成、候補画面の「ほかの候補を出す」）。アプリ内ヘルプの「シーンの説明」がオープニング・クロージングにも表示すると読める記述だったため、実装（表示しない）に合わせてヘルプ文を修正。
 
-最終検証結果：**Markdown 9ファイル（ルートREADMEと[制作方針](documentation-brief.md)を含む）、ローカルリンク・アンカー211件、SVG 20点（模式図5点・実画面15点）**。XML、埋め込みPNG、図の文字領域、Edgeでの描画、ヘルパースクリプトの構文、差分の空白チェックがすべて成功しました。最終キャプチャではSRTの時刻書式、ASSのEvents、編集計画のCanvas/Timeline、サムネイルのPNG形式、MP4のコーデック・解像度・音声形式・P4尺も検証しています。
-
-**今回実行していないこと**：実Azure/Copilotへの素材送信、実発話の認識精度試験、全P1〜P10の生成、すべてのOSダイアログ・保存先移動・削除・一括承認の操作、リポジトリ全テストの再実行、SNSへの投稿、第三者の初心者によるユーザビリティ評価。これらの機能説明はソースと既存テストを根拠とし、今回の実行済み結果とは区別します。
+**今回実行していないこと**：実Azure/Copilotへの素材送信、AI接続時のシリーズ生成と候補の内容、実発話の認識精度試験、全パターンの生成、すべてのOSダイアログ・保存先移動・削除の操作、SNSへの投稿、第三者の初心者によるユーザビリティ評価。これらの機能説明はソースと既存テストを根拠とし、今回の実行済み結果とは区別します。
 
 音量等のQAが通る合成データを使ったことは、本物の音声との内容一致を検証した証拠ではありません。実利用では、自分の許諾済み素材で最初の1本を確認してください。
 
@@ -67,7 +68,13 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ## スクリーンショットの再作成
 
-当時使用した `seed.cs` と `capture.mjs` は現在のリポジトリには同梱されていないため、以下は構成の参考記録です。画面の自動再作成はこの手順だけでは実行できません。fixtureを別途用意できた場合のみ専用環境で起動し、手動で取得してください。実行可能なUI回帰確認は前節を参照してください。
+[users-guide/tools](tools) の3つのスクリプトで、ガイドの画面図をいつでも作り直せます。図の番号と[画面説明](screens.md)の表は対応しているため、UIを変えたら図と表を一緒に更新します。
+
+| スクリプト | 役割 |
+|---|---|
+| [seed.cs](tools/seed.cs) | 空のディレクトリに260秒の合成動画（テストパターン＋正弦波）、プロジェクト「guide-demo」、書き起こしキャッシュを作る |
+| [capture.mjs](tools/capture.mjs) | 専用インスタンスを操作して各画面を撮影し、赤枠と番号を重ねたSVGを出力。生成・最終QA・8つの出力キー・AIなしのシリーズ停止も検証し、最後に `PASS` を表示 |
+| [validate.mjs](tools/validate.mjs) | SVGの構文・埋め込みPNG・タイトルと説明・外部参照の禁止、翻訳文書の構造を検査 |
 
 ### 1. 前提
 
@@ -77,51 +84,54 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ### 2. 隔離fixtureを準備
 
-当時の `seed.cs` は既存データのあるフォルダーを拒否する仕様でした。fixtureを別途用意する場合も、新しい空のディレクトリを使います。
+[seed.cs](tools/seed.cs) は既存データのあるフォルダーを拒否します。言語ごとに新しい空のディレクトリを使ってください（撮影中に候補・書き出しを作るため、同じデータを使い回すと画面が変わります）。
 
-当時生成したのは260秒のテストパターン動画と正弦波、プロジェクト／素材のDB記録、[talk_transcript.json](../tests/VideoCreator.Tests/Fixtures/talk_transcript.json)を130秒ずらして2回並べた書き起こしキャッシュです。字幕は**この正弦波を認識した結果ではありません**。初回の130秒fixtureは無音カット後に2本分の最小尺を満たさなかったため、延長しました。
+```powershell
+dotnet run --file users-guide\tools\seed.cs -- C:\Temp\VideoCreatorGuideCapture
+```
 
-fixtureを作り直す場合は現在のASRキャッシュ方式・辞書・ASR Nameとの一致を確認してください。検証用エンドポイントを実利用に転用しないでください。
+作られるのは260秒のテストパターン動画と正弦波、プロジェクト／素材のDB記録、[talk_transcript.json](../tests/VideoCreator.Tests/Fixtures/talk_transcript.json)を130秒ずらして2回並べた書き起こしキャッシュです。字幕は**この正弦波を認識した結果ではありません**。初回の130秒fixtureは無音カット後に2本分の最小尺を満たさなかったため、延長しました。
+
+ASRキャッシュの方式・辞書・ASR Nameが変わったら、seed.csのキャッシュキーも合わせて更新してください。検証用エンドポイントを実利用に転用しないでください。
 
 ### 3. 専用ポートで起動
 
-別のPowerShellで次を実行します。起動中のアプリや本物のプロジェクトのDataDirは指定しません。追加のDictionary環境変数など、実利用の上書き設定が残っていない新しいターミナルを使います。
+まず、起動中のアプリの出力と競合しないよう、リポジトリ内の独立した出力先にビルドします（FFmpeg・フォントはリポジトリの `tools` から見つけるため、出力先はリポジトリの中にします）。
+
+```powershell
+dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
+```
+
+次に、新しいPowerShellで次を実行します。起動中のアプリや本物のプロジェクトのDataDirは指定しません。追加のDictionary環境変数など、実利用の上書き設定が残っていないターミナルを使います。ビルド出力から直接起動するため、静的ファイル（wwwroot）を解決できるよう `ASPNETCORE_ENVIRONMENT=Development` も指定します。
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
 $env:VideoCreator__ProjectsDir = 'C:\Temp\VideoCreatorGuideCapture\projects'
 $env:VideoCreator__Port = '18765'
+$env:VideoCreator__AllowPortFallback = 'false'
 $env:VideoCreator__OpenBrowser = 'false'
 $env:VideoCreator__LocalOnly = 'true'
 $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
-dotnet run --project src\VideoCreator.App -c Release
+$env:VideoCreator__Asr__Model = 'standard'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
 portが使用中なら別portを指定し、以後のURLもそろえます。LLMは無効、ASRはfixtureキャッシュを読みます。万一キャッシュが一致しない場合も外部サービスではなくloopbackの未使用ポートへの失敗になる構成です。
 
-起動済みバイナリと競合する場合は、独立した出力先でビルドして起動します。
-
-```powershell
-dotnet build src\VideoCreator.App\VideoCreator.App.csproj -c Release `
-  --artifacts-path C:\Temp\VideoCreatorGuideBuild
-dotnet C:\Temp\VideoCreatorGuideBuild\bin\VideoCreator.App\release\VideoCreator.App.dll `
-  --contentRoot "$PWD\src\VideoCreator.App"
-```
-
-これも上記の環境変数を指定した同じPowerShellから実行します。
-
 ### 4. 取得して検証
 
-fixtureを用意した専用環境の起動応答を確認し、ブラウザーで必要な画面を手動取得します。文書のリンク・翻訳構造と差分は、もう1つのターミナルで検証できます。
+起動したら、別のターミナルで言語を指定して撮影します。日本語は `users-guide/images`、ほかの言語は `users-guide/<言語>/images` に出力されます。1言語あたり数分かかります。
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:18765/api/health
+node users-guide\tools\capture.mjs http://127.0.0.1:18765 --lang ja
+node users-guide\tools\validate.mjs
 node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-当時の `capture.mjs` は `guide-demo` だけの専用環境、LLM不使用、ASR loopback endpointであることをチェックしてから操作していました。現在はこれらを手動確認し、個人名を含み得るCLIパスをマスクしたうえで、[images](images)内の画面SVGを更新します。SVGの構文・埋め込みPNG・文字領域・Edge描画は別途確認が必要です。画像取得後、起動用ターミナルでCtrl+Cを押し、不要になった専用作業ディレクトリだけを整理してください。
+capture.mjs はループバックのURL以外を拒否し、ユーザープロファイルのパスを灰色で隠します。最後に `PASS (ja): …` が表示されれば成功です。言語を変えるときは、アプリを止めてから新しい空のディレクトリで seed からやり直します。撮影後は起動用ターミナルでCtrl+Cを押し、専用ディレクトリとビルド出力を削除してください。
 
 ## 更新時のチェックリスト
 

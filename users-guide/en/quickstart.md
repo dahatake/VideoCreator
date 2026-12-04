@@ -96,10 +96,10 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 3. Check name, duration, resolution, audio; confirm rights for each asset.
 4. Choose **P4 Clip (long video → 30 seconds)**; a blue border indicates selection.
 5. In the right column, set **Output orientation** to **Portrait 9:16 (1080×1920)**. If you leave the default “Match the input”, a landscape video produces a landscape (1920×1080) result.
-6. Series off; **Standard** narrowing. BGM/openings are unnecessary initially.
+6. Series off (series requires an AI connection); **Standard** narrowing. BGM/openings are unnecessary initially.
 7. Read the destinations and cost estimate shown above the button, then **Create 3 candidates**.
 
-![Assets, patterns, generation in the real app](../images/screen-project.svg)
+![Assets, patterns, generation in the real app](images/screen-project.svg)
 
 This screen has three columns. Scroll within each to reveal lower controls. Settings in the right column are grouped; click a heading to expand or collapse it. The four-step indicator (**Edit settings → Generate → Review & edit → Deliverables**) shows progress; this screen is Edit settings. Click a completed step (✓) to return to that screen; you cannot jump ahead to steps not yet reached.
 
@@ -114,7 +114,7 @@ Generation (step Generate) shows overall/current-task progress. Finished candida
 
 Open **Review/edit**. After text changes, move focus out of the field to apply, then **Update preview** and review again. Correct transcription errors before manual subtitle edits: transcript corrections regenerate subtitles.
 
-![Real review screen](../images/screen-review.svg)
+![Real review screen](images/screen-review.svg)
 
 ## 6. Export and save
 
@@ -129,7 +129,7 @@ Both approval and export happen in step Review & edit. Check exported videos in 
 
 Finished files are saved in a **folder named after the pattern** (the pattern name shown on screen; with the English UI, e.g. `Highlight clip (long → 30 s)`) inside the project storage location (default `Videos\VideoCreator`). In the deliverables list, play/seek each completed final file. Inspect its absolute path; **Copy path** or **Open folder** opens storage. Individual completion screens offer the same operations and final QA.
 
-![Real export-completion screen](../images/screen-export.svg)
+![Real export-completion screen](images/screen-export.svg)
 
 | File | Purpose |
 |---|---|

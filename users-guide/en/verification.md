@@ -6,8 +6,6 @@
 
 [Start](start.md) / [Guide index](README.md) / [Detailed overview](overview.md) / [For engineers](technical-reference.md)
 
-
-
 [App README](start.md) / [Guide index](README.md) / [Technical reference](technical-reference.md) / [Documentation brief](documentation-brief.md)
 
 ## Four-language documentation migration checks (2026-11-17)
@@ -18,13 +16,17 @@ The employee entry is simplified; the [detailed overview](overview.md) preserves
 node scripts\verify-localized-docs.mjs
 ```
 
-The 2026-11-17 verification record covered **14 sources × 4 languages = 56 Markdown files, 35 SVG figures**. The currently included [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) checks new/untracked inventory, translation structure/requirement IDs, local links/anchors, and same-document four-language switching, reporting actual counts. The former `validate.mjs` helper is not included; this command does not check SVG XML/embedded PNGs/text bounds or Edge rendering. The 9-document/211-link/20-figure results below are also historical, not current counts.
+The 2026-11-17 verification record covered **14 sources × 4 languages = 56 Markdown files, 35 SVG figures**. [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) checks new/untracked inventory, translation structure/requirement IDs, local links/anchors, and same-document four-language switching, reporting actual counts. The bundled [validate.mjs](../tools/validate.mjs) checks screen SVG syntax, embedded PNGs, and the presence of a title and description (it also runs the translation checks).
+
+```powershell
+node users-guide\tools\validate.mjs
+```
 
 Separate UI checks in this change passed 835 resources × four languages, 29 LocalizationTests, and four-language browser workflows (all P1–P11, P11 scenes, shared BGM, file selection and keyboard use). App language is distinct from native OS/browser dialog language. No new cloud requests were made. Documentation checks do not remeasure Speech accuracy or final-video quality.
 
 ## Primary sources and verification scope
 
-This guide investigated the working tree on 2026-11-08, preserving application changes already present and grounding explanations in implementation, settings, and tests. It includes uncommitted changes, so it is not a specification guarantee for a particular release tag.
+This guide was updated on 2026-12-05 by launching and operating the app from the working tree and comparing it with the implementation, settings, and tests. It is not a specification guarantee for a particular release tag. For labels, defaults, and display conditions, [app.js](../../src/VideoCreator.App/wwwroot/js/app.js) and the live screen took priority; for whether processing works, actual run results took priority.
 
 | Subject | Verification |
 |---|---|
@@ -33,23 +35,20 @@ This guide investigated the working tree on 2026-11-08, preserving application c
 | API/approval/conditions | [Api.cs](../../src/VideoCreator.App/Api.cs), [JobQueue](../../src/VideoCreator.App/JobQueue.cs), [HTTP examples](../../src/VideoCreator.App/exports.http) |
 | Models/processing/output | [Models](../../src/VideoCreator.Core/Models/Models.cs), [PipelineRunner](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs), Renderer, QaEngine |
 | Azure prerequisites | Microsoft Learn [Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create), implementation connection/authentication code |
-| Screen SVGs | Actual app in Edge; PNG embedded in SVG, distinguished from schematics |
+| Screen SVGs | Captured by operating the real app in Edge; the PNG and numbered red frames are stored in the SVG ([capture.mjs](../tools/capture.mjs)). Distinguished from schematics |
 | Documentation/diagram consistency | Automated local links, heading anchors, XML, embedded images, text bounds, browser rendering |
 
 ### Execution checks performed
 
-- Normal Release output was locked by a running process; built to **independent artifacts output** without stopping it. Success, zero warnings/errors.
-- Launched dedicated DataDir/ProjectsDir/port; checked health/required filters.
-- Synthetic video + cached transcript: actual UI rights → P4 generation → review → direct final export.
-- All final hard QA results passed.
-- Eight output keys `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3`; nonempty files retrievable through APIs.
-- ffprobe: H.264, 1080×1920, AAC, 48 kHz, stereo. P4 27.20 seconds, −14.0 LUFS, −12.5 dBTP (sine-wave fixture, not speech-quality evaluation).
-- Generated two series candidates from the same source; checked series structure/screens.
-- All guide SVGs/local links checked with the original `validate.mjs` helper (not currently included).
+- Built Release to an **independent artifacts output** so a running app's output is not locked (zero warnings/errors).
+- For each of the four display languages (Japanese, English, Korean, Simplified Chinese), created synthetic assets with [seed.cs](../tools/seed.cs) in a new empty directory, launched with a dedicated DataDir/ProjectsDir/port and no LLM, and ran [capture.mjs](../tools/capture.mjs). All four languages passed.
+- In each language, operated the real UI through rights confirmation → P4 candidate generation → review → final export, and confirmed that all final hard QA items passed.
+- Confirmed that the eight keys `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3` are retrievable through the APIs.
+- Confirmed in all four languages that **generating with Series on and no AI connection stops with `E-TELOP-SUMMARY` because chapter headings cannot be written**. Each document now states that series requires an AI connection (the earlier record of “series candidates generated without an LLM” does not reproduce with the current behavior).
+- Confirmed zero browser page errors.
+- Compared the on-screen text with the documents and fixed differences (for example, where “Today's topics” and “Scene descriptions” are set, where opening a project resumes, multi-selection of patterns, the short-video field, the layout of the export-finished screen, and “Generate other candidates” on the candidates screen). The in-app help for scene descriptions could be read as showing them on the opening/closing; it was corrected to match the implementation (not shown).
 
-Final original-guide verification: **9 Markdown files (including root README and [brief](documentation-brief.md)), 211 local links/anchors, 20 SVGs (5 schematics, 15 actual screens)**. XML, embedded PNGs, diagram text bounds, Edge rendering, helper syntax, and whitespace checks all passed. Final capture also checked SRT time syntax, ASS Events, plan Canvas/Timeline, PNG thumbnails, MP4 codec/resolution/audio/P4 duration.
-
-**Not performed:** sending footage to real Azure/Copilot, real-speech recognition accuracy, every P1–P10 generation, every OS dialog/storage move/deletion/batch-approval operation, full repository tests, social posting, independent novice usability testing. These feature explanations use source/existing tests, distinct from this execution evidence.
+**Not performed:** sending footage to real Azure/Copilot, series generation and candidate content with AI connected, real-speech recognition accuracy, generation of every pattern, every OS dialog/storage move/deletion, social posting, independent novice usability testing. These feature explanations use source/existing tests, distinct from this execution evidence.
 
 Passing loudness QA on synthetic data does not prove speech/content correspondence. Check your first real authorized source yourself.
 
@@ -69,7 +68,13 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ## Recreating screenshots
 
-The original `seed.cs` and `capture.mjs` helpers are not included in the current repository, so the following is a reference record of the setup. These steps alone cannot recreate screenshots automatically. Start a dedicated environment only after separately preparing fixtures, then capture manually. See the preceding section for runnable UI regression checks.
+The three scripts in [users-guide/tools](../tools) recreate the guide's screen figures at any time. The figure numbers correspond to the tables in [screens](screens.md), so update figures and tables together when the UI changes.
+
+| Script | Role |
+|---|---|
+| [seed.cs](../tools/seed.cs) | Creates a 260-second synthetic video (test pattern + sine tone), the “guide-demo” project, and a transcript cache in an empty directory |
+| [capture.mjs](../tools/capture.mjs) | Operates the dedicated instance, captures each screen, and writes SVGs with red frames and numbers. Also verifies generation, final QA, the eight output keys, and that series stops without AI; prints `PASS` at the end |
+| [validate.mjs](../tools/validate.mjs) | Checks SVG syntax, embedded PNGs, title/description, no external references, and the structure of translated documents |
 
 ### 1. Prerequisites
 
@@ -79,51 +84,54 @@ Run PowerShell from repository root; replace example paths with your workspace p
 
 ### 2. Prepare isolated fixtures
 
-The original `seed.cs` rejected folders with existing data. Use a new empty directory when separately preparing fixtures too.
+[seed.cs](../tools/seed.cs) rejects folders with existing data. Use a new empty directory for each language (capturing creates candidates and exports, so reusing data changes the screens).
 
-The original helper created a 260-second test-pattern/sine-wave video, project/asset DB records, and [talk_transcript.json](../../tests/VideoCreator.Tests/Fixtures/talk_transcript.json) repeated twice with 130-second offset. Subtitles are **not recognition of the sine wave**. The first 130-second fixture could not satisfy two minimum-length parts after silence removal, so it was extended.
+```powershell
+dotnet run --file users-guide\tools\seed.cs -- C:\Temp\VideoCreatorGuideCapture
+```
 
-When rebuilding fixtures, check compatibility with the current ASR cache implementation, dictionary, and ASR Name. Do not reuse verification endpoints in production.
+It creates a 260-second test-pattern/sine-wave video, project/asset DB records, and [talk_transcript.json](../../tests/VideoCreator.Tests/Fixtures/talk_transcript.json) repeated twice with a 130-second offset as the transcript cache. Subtitles are **not recognition of the sine wave**. The first 130-second fixture could not satisfy two minimum-length parts after silence removal, so it was extended.
+
+If the ASR cache scheme, dictionary, or ASR Name changes, update the cache key in seed.cs accordingly. Do not reuse verification endpoints in production.
 
 ### 3. Start on a dedicated port
 
-In another fresh PowerShell, without real-use overrides such as extra Dictionary variables; never point at a running app's/real project's DataDir:
+First build to an independent output inside the repository so it does not conflict with a running app (FFmpeg and fonts are found from the repository's `tools`, so the output must be inside the repository).
+
+```powershell
+dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
+```
+
+Then run the following in a fresh PowerShell without real-use overrides such as extra Dictionary variables; never point at a running app's or real project's DataDir. Because the app starts directly from the build output, also set `ASPNETCORE_ENVIRONMENT=Development` so static files (wwwroot) resolve.
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
 $env:VideoCreator__ProjectsDir = 'C:\Temp\VideoCreatorGuideCapture\projects'
 $env:VideoCreator__Port = '18765'
+$env:VideoCreator__AllowPortFallback = 'false'
 $env:VideoCreator__OpenBrowser = 'false'
 $env:VideoCreator__LocalOnly = 'true'
 $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
-dotnet run --project src\VideoCreator.App -c Release
+$env:VideoCreator__Asr__Model = 'standard'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
 Choose another port if busy and update all URLs. LLM disabled; ASR reads fixtures. Even a cache mismatch fails at unused loopback rather than an external service.
 
-If running binaries conflict, build/launch independent output:
-
-```powershell
-dotnet build src\VideoCreator.App\VideoCreator.App.csproj -c Release `
-  --artifacts-path C:\Temp\VideoCreatorGuideBuild
-dotnet C:\Temp\VideoCreatorGuideBuild\bin\VideoCreator.App\release\VideoCreator.App.dll `
-  --contentRoot "$PWD\src\VideoCreator.App"
-```
-
-Use the same PowerShell with the above environment variables.
-
 ### 4. Capture and validate
 
-After confirming readiness of the dedicated environment with separately prepared fixtures, capture the required screens manually in the browser. Check documentation links, translation structure, and whitespace in another terminal:
+After launch, capture in another terminal with the language specified. Japanese goes to `users-guide/images`; other languages go to `users-guide/<language>/images`. Each language takes a few minutes.
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:18765/api/health
+node users-guide\tools\capture.mjs http://127.0.0.1:18765 --lang en
+node users-guide\tools\validate.mjs
 node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-The original `capture.mjs` checked a dedicated `guide-demo`-only environment, no LLM, and loopback ASR before operating. Now verify those conditions manually and mask CLI paths potentially containing personal names before updating screen SVGs in original [images](../images). SVG syntax, embedded PNGs, text bounds, and Edge rendering require separate checks. After capture, Ctrl+C in launch terminal; clean only the dedicated working directory when no longer needed.
+capture.mjs rejects non-loopback URLs and greys out user-profile paths. Success ends with `PASS (en): …`. To switch languages, stop the app and start again from seed with a new empty directory. After capturing, press Ctrl+C in the launch terminal and delete the dedicated directory and build output.
 
 ## Update checklist
 

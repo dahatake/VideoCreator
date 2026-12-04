@@ -6,8 +6,6 @@
 
 [开始使用](start.md) / [指南目录](README.md) / [详细概览](overview.md) / [工程师参考](technical-reference.md)
 
-
-
 [应用 README](start.md) / [指南目录](README.md) / [技术参考](technical-reference.md) / [制作方针](documentation-brief.md)
 
 ## 四语言文档迁移验证（2026-11-17）
@@ -18,13 +16,17 @@
 node scripts\verify-localized-docs.mjs
 ```
 
-2026-11-17 的验证记录覆盖 **14 原文×4 语言＝56 个 Markdown、35 个 SVG**。当前附带的 [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) 检查未跟踪的新文件清单、翻译结构与需求 ID、本地链接与锚点、同文档四语言切换，并输出实际数量。当时用于 SVG XML、内嵌 PNG、文字边界与 Edge 渲染的 `validate.mjs` 未附带，此命令不检查这些项目。下文的9文档、211链接、20图也是旧结构的历史结果，并非当前数量。
+2026-11-17 的验证记录覆盖 **14 个原文×4 种语言＝56 个 Markdown、35 个 SVG**。[verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) 会验证包括未跟踪新文档在内的文件清单、译文结构与需求 ID、本地链接与锚点，以及同一文档的四语言切换，并输出实际数量。界面 SVG 的语法、内嵌 PNG、标题和说明是否存在，由随附的 [validate.mjs](../tools/validate.mjs) 验证（同时执行译文检查）。
+
+```powershell
+node users-guide\tools\validate.mjs
+```
 
 本次另行进行的 UI 验证通过了835资源×4语言、29项 LocalizationTests，以及四语言浏览器流程（全部 P1～P11、P11场景、共享 BGM、文件选择与键盘操作）。应用语言与系统／浏览器原生对话框语言不同。没有发起新的云请求；文档验证不代表重新实测了 Speech 识别准确率或最终视频质量。
 
 ## 一手资料与验证范围
 
-本指南调查了 2026-11-08 的工作树。未撤销工作期间存在的应用更改，说明依据实现、配置和测试。由于也包含未提交到 Git 的更改，不是对特定发布标签的规格保证。
+本指南于 2026-12-05 实际启动并操作工作树中的应用，并与实现、设置和测试对照后更新。这不是针对特定发布标签的规格保证。界面文字、默认值和显示条件以 [app.js](../../src/VideoCreator.App/wwwroot/js/app.js) 和实际界面为准；能否处理以实际运行结果为准。
 
 | 说明对象 | 确认方法 |
 |---|---|
@@ -33,25 +35,22 @@ node scripts\verify-localized-docs.mjs
 | API、批准与处理条件 | [Api.cs](../../src/VideoCreator.App/Api.cs)、[JobQueue](../../src/VideoCreator.App/JobQueue.cs)、现有 [HTTP 示例](../../src/VideoCreator.App/exports.http) |
 | 模型、处理与输出 | [Models](../../src/VideoCreator.Core/Models/Models.cs)、[PipelineRunner](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs)、Renderer、QaEngine |
 | Azure 前提 | Microsoft Learn 的 [Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create) 和实现中的连接及认证代码 |
-| 界面 SVG | 用 Edge 显示真实应用，将 PNG 嵌入 SVG，区别于示意图 |
+| 界面 SVG | 在 Edge 中操作真实应用截图，将 PNG 和带编号的红框保存在 SVG 中（[capture.mjs](../tools/capture.mjs)）。与示意图区分 |
 | 说明与图的一致性 | 对本地链接、标题锚点、XML、图像嵌入、文字区域及浏览器渲染进行机械验证 |
 
 ### 本次执行确认
 
-- 常规 Release 输出位置被已运行进程锁定，因此未停止该进程，而使用**独立 artifacts 输出位置**构建。成功（0 警告、0 错误）。
-- 使用专用 DataDir、ProjectsDir 和端口启动，确认 health 响应和所需滤镜检测。
-- 使用合成视频＋转写缓存，在真实 UI 执行权利确认→P4 候选生成→检查界面→直接最终导出。
-- 确认最终 QA 硬性结果全部 pass。
-- 确认存在 `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3` 八个键，可通过对应 API 获取非空文件。
-- 用 ffprobe 确认实际文件：H.264、1080×1920、AAC、48kHz、2ch。P4 输出 27.20 秒，QA 测量 −14.0 LUFS、−12.5 dBTP（正弦波 fixture 结果，不是真实讲话音质评价）。
-- 从相同素材生成两条系列候选，检查系列结构和界面。
-- 使用当时的 `validate.mjs`（当前未附带）检查指南全部 SVG 和本地链接。
+- 为避免锁定正在运行的应用的输出，以 Release 构建到**独立的 artifacts 输出位置**（警告 0、错误 0）。
+- 对四种显示语言（日语、英语、韩语、简体中文）分别用 [seed.cs](../tools/seed.cs) 在新的空目录中创建合成素材，以专用 DataDir、ProjectsDir、端口和不使用 LLM 的方式启动，并运行 [capture.mjs](../tools/capture.mjs)。四种语言均通过。
+- 在每种语言中通过真实 UI 完成权利确认→P4 候选生成→检查界面→最终导出，并确认最终 QA 的硬性项目全部通过。
+- 确认可通过相应 API 获取 `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3` 这 8 个键。
+- 在四种语言中确认：**未连接 AI 时开启系列生成，因无法生成章节标题而以 `E-TELOP-SUMMARY` 停止**。因此已在各文档中写明系列需要 AI 连接（以前记录中的“未使用 LLM 生成系列候选”在当前行为下无法复现）。
+- 确认浏览器页面错误为 0。
+- 对照界面文字与文档并修正差异（例如“今日主题”“场景说明”的设置位置、打开项目时继续的位置、模式多选、短视频栏、导出完成界面的构成、候选界面的“生成其他候选”）。应用内“场景说明”的帮助可能被理解为片头和片尾也显示，已按实现（不显示）修改帮助文字。
 
-最终验证结果：**9 个 Markdown 文件（含根 README 和[制作方针](documentation-brief.md)）、211 个本地链接与锚点、20 个 SVG（5 张示意图、15 张实际界面）**。XML、嵌入 PNG、图中文字区域、Edge 渲染、辅助脚本语法和差异空白检查全部成功。最终截图还验证了 SRT 时间格式、ASS Events、编辑计划 Canvas/Timeline、缩略图 PNG 格式、MP4 编解码器、分辨率、音频格式和 P4 时长。
+**本次未执行：** 向真实 Azure/Copilot 发送素材、连接 AI 时的系列生成及候选内容、真实讲话识别精度测试、全部模式的生成、所有 OS 对话框以及保存位置移动和删除操作、SNS 发布、第三方新手的可用性评估。这些功能说明以源代码和现有测试为依据，与本次执行结果区分。
 
-**本次未执行**：向真实 Azure/Copilot 发送素材、真实讲话识别精度测试、全部 P1～P10 生成、所有 OS 对话框／保存位置迁移／删除／批量批准操作、重新运行仓库全套测试、社交平台投稿、由第三方初学者进行可用性评价。相关功能说明依据源代码和已有测试，与本次实际执行结果区分。
-
-使用能通过音量等 QA 的合成数据，并不能证明验证了与真实语音内容的一致性。实际使用请先用自己获授权的素材检查第一个视频。
+使用能通过响度等 QA 的合成数据，并不能证明与真实语音的内容一致。实际使用时，请用自己已获许可的素材确认第一条视频。
 
 ## 导出产物 UI 回归确认（2026-11-11 追加）
 
@@ -69,7 +68,13 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ## 重新制作截图
 
-当时使用的 `seed.cs` 和 `capture.mjs` 未附带在当前仓库中，因此以下是环境配置的参考记录。仅靠这些步骤无法自动重建截图。只有另行准备好 fixture 后才能启动专用环境并手动截图。可运行的 UI 回归检查请参阅上一节。
+使用 [users-guide/tools](../tools) 中的 3 个脚本，可随时重新生成指南的界面图。图中编号与[界面说明](screens.md)中的表格对应，因此 UI 变化时请同时更新图和表。
+
+| 脚本 | 作用 |
+|---|---|
+| [seed.cs](../tools/seed.cs) | 在空目录中创建 260 秒合成视频（测试图案＋正弦波）、项目“guide-demo”和转写缓存 |
+| [capture.mjs](../tools/capture.mjs) | 操作专用实例截取各界面，输出叠加红框和编号的 SVG。同时验证生成、最终 QA、8 个输出键以及无 AI 时系列会停止，最后显示 `PASS` |
+| [validate.mjs](../tools/validate.mjs) | 检查 SVG 语法、内嵌 PNG、标题和说明、禁止外部引用，以及译文文档结构 |
 
 ### 1. 前提
 
@@ -79,51 +84,54 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ### 2. 准备隔离 fixture
 
-当时的 `seed.cs` 会拒绝已有数据的文件夹。另行准备 fixture 时也请使用新的空目录。
+[seed.cs](../tools/seed.cs) 会拒绝已有数据的文件夹。请为每种语言使用新的空目录（截图过程中会创建候选和导出，重复使用同一数据会使界面发生变化）。
 
-当时生成了 260 秒测试图视频与正弦波、项目／素材 DB 记录，以及将 [talk_transcript.json](../../tests/VideoCreator.Tests/Fixtures/talk_transcript.json) 偏移 130 秒重复排列两次的转写缓存。字幕**不是识别该正弦波得到的结果**。最初 130 秒 fixture 在移除静音后无法满足两条视频的最短时长，因此延长。
+```powershell
+dotnet run --file users-guide\tools\seed.cs -- C:\Temp\VideoCreatorGuideCapture
+```
 
-重新制作 fixture 时，请确认与当前 ASR 缓存实现、词典及 ASR Name 一致。不要将验证端点用于实际使用。
+生成的内容包括 260 秒测试图案视频和正弦波、项目／素材的 DB 记录，以及将 [talk_transcript.json](../../tests/VideoCreator.Tests/Fixtures/talk_transcript.json) 错开 130 秒排列两次的转写缓存。字幕**并非识别该正弦波的结果**。最初 130 秒的 fixture 在移除静音后无法满足两条的最短时长，因此进行了延长。
+
+如果 ASR 缓存方式、词典或 ASR Name 发生变化，请同时更新 seed.cs 中的缓存键。不要将验证用端点用于实际使用。
 
 ### 3. 使用专用端口启动
 
-在另一个 PowerShell 执行以下命令，不要指定运行中应用或真实项目的 DataDir。使用没有遗留 Dictionary 等实际覆盖环境配置的新终端。
+首先，为避免与正在运行的应用的输出冲突，构建到仓库内的独立输出位置（FFmpeg 和字体从仓库的 `tools` 查找，因此输出位置必须在仓库内）。
+
+```powershell
+dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
+```
+
+然后在新的 PowerShell 中执行以下命令。不要指定正在运行的应用或真实项目的 DataDir。请使用没有残留额外 Dictionary 环境变量等实际使用覆盖设置的终端。由于直接从构建输出启动，还需指定 `ASPNETCORE_ENVIRONMENT=Development` 以解析静态文件（wwwroot）。
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
 $env:VideoCreator__ProjectsDir = 'C:\Temp\VideoCreatorGuideCapture\projects'
 $env:VideoCreator__Port = '18765'
+$env:VideoCreator__AllowPortFallback = 'false'
 $env:VideoCreator__OpenBrowser = 'false'
 $env:VideoCreator__LocalOnly = 'true'
 $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
-dotnet run --project src\VideoCreator.App -c Release
+$env:VideoCreator__Asr__Model = 'standard'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
-端口占用时指定其他端口，后续 URL 保持一致。禁用 LLM，ASR 读取 fixture 缓存。即使缓存不匹配，也只会请求回环未用端口并失败，而不会访问外部服务。
-
-若与已运行二进制冲突，使用独立输出位置构建和启动。
-
-```powershell
-dotnet build src\VideoCreator.App\VideoCreator.App.csproj -c Release `
-  --artifacts-path C:\Temp\VideoCreatorGuideBuild
-dotnet C:\Temp\VideoCreatorGuideBuild\bin\VideoCreator.App\release\VideoCreator.App.dll `
-  --contentRoot "$PWD\src\VideoCreator.App"
-```
-
-也在配置上述环境变量的同一个 PowerShell 中执行。
+端口被占用时请指定其他端口，并同步修改之后的 URL。LLM 已禁用，ASR 读取 fixture 缓存。即使缓存不一致，也只会在 loopback 的未使用端口上失败，而不会连接外部服务。
 
 ### 4. 获取并验证
 
-确认已准备 fixture 的专用环境启动响应后，在浏览器中手动获取所需界面。文档链接、翻译结构与空白可在另一个终端检查。
+启动后，在另一个终端中指定语言进行截图。日语输出到 `users-guide/images`，其他语言输出到 `users-guide/<语言>/images`。每种语言需要几分钟。
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:18765/api/health
+node users-guide\tools\capture.mjs http://127.0.0.1:18765 --lang zh-CN
+node users-guide\tools\validate.mjs
 node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-当时的 `capture.mjs` 会检查环境仅含 `guide-demo`、不使用 LLM、ASR 为回环端点后才操作。当前需手动确认这些条件，遮盖可能包含个人名称的 CLI 路径，再更新[原始 images](../images)中的界面 SVG。SVG 语法、内嵌 PNG、文字边界与 Edge 渲染需另行检查。获取图像后，在启动终端按 Ctrl+C，仅清理已不需要的专用工作目录。
+capture.mjs 会拒绝非 loopback 的 URL，并以灰色遮盖用户配置文件路径。最后显示 `PASS (zh-CN): …` 即为成功。切换语言时，请停止应用，并使用新的空目录从 seed 重新开始。截图完成后，在启动终端按 Ctrl+C，并删除专用目录和构建输出。
 
 ## 更新检查清单
 

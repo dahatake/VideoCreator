@@ -10,6 +10,7 @@ __pycache__/
 # third-party tools downloaded by scripts/get-tools.ps1
 tools/
 !/site/tools/
+!/users-guide/tools/
 
 # node
 ui/node_modules/

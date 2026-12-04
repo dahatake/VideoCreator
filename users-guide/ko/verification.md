@@ -6,8 +6,6 @@
 
 [처음 시작](start.md) / [가이드 목차](README.md) / [상세 개요](overview.md) / [엔지니어용](technical-reference.md)
 
-
-
 [앱 README](start.md) / [가이드 목차](README.md) / [기술 참조](technical-reference.md) / [제작 방침](documentation-brief.md)
 
 ## 4개 언어 문서 이동 검증(2026-11-17)
@@ -18,13 +16,17 @@
 node scripts\verify-localized-docs.mjs
 ```
 
-2026-11-17 검증 기록의 대상은 **원문14개×4언어＝Markdown56개, SVG35개**입니다. 현재 포함된 [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs)는 미추적 새 파일 목록, 번역 구조·요구 ID, 로컬 링크·앵커, 같은 문서의 4언어 전환을 검사하고 실제 건수를 출력합니다. SVG XML·내장 PNG·글자 영역·Edge 렌더링에 사용한 `validate.mjs`는 포함되어 있지 않으며 이 명령은 해당 항목을 검사하지 않습니다. 아래 9문서·211링크·20그림도 이전 구조의 과거 결과이며 현재 건수가 아닙니다.
+2026-11-17 검증 기록은 **원문 14개×4개 언어＝Markdown 56개, SVG 35개**가 대상입니다. [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs)는 추적되지 않은 새 문서를 포함한 파일 목록, 번역 구조·요구 사항 ID, 로컬 링크·앵커, 같은 문서의 4개 언어 전환을 검증하고 실제 건수를 출력합니다. 화면 SVG의 구문·내장 PNG·제목과 설명의 유무는 포함된 [validate.mjs](../tools/validate.mjs)로 검증합니다(번역 문서 검사도 함께 실행).
+
+```powershell
+node users-guide\tools\validate.mjs
+```
 
 별도 UI 검증은 리소스835개×4언어, LocalizationTests29개, 4언어 브라우저 작업(P1~P11 전체, P11 장면, 공통 BGM, 파일 선택·키보드 조작)에 합격했습니다. 앱 언어와 OS·브라우저 기본 대화상자 언어는 다릅니다. 새 클라우드 요청은 하지 않았으며 문서 검증이 Speech 정확도·최종 영상 품질 재측정을 뜻하지는 않습니다.
 
 ## 1차 자료와 검증 범위
 
-이 가이드는 2026-11-08 작업 트리를 조사한 것입니다. 작업 중 존재한 앱 변경을 되돌리지 않고 구현·설정·테스트를 근거로 설명했습니다. Git에 커밋되지 않은 변경도 포함하므로 특정 릴리스 태그에 대한 사양 보증은 아닙니다.
+이 가이드는 2026-12-05 작업 트리의 앱을 실제로 실행·조작하고 구현·설정·테스트와 대조하여 갱신했습니다. 특정 릴리스 태그에 대한 사양 보증은 아닙니다. 화면 문구·기본값·표시 조건은 [app.js](../../src/VideoCreator.App/wwwroot/js/app.js)와 실제 화면을, 처리 가능 여부는 실제 실행 결과를 우선했습니다.
 
 | 설명 대상 | 확인 방법 |
 |---|---|
@@ -33,25 +35,22 @@ node scripts\verify-localized-docs.mjs
 | API·승인·처리 조건 | [Api.cs](../../src/VideoCreator.App/Api.cs), [JobQueue](../../src/VideoCreator.App/JobQueue.cs), 기존 [HTTP 예시](../../src/VideoCreator.App/exports.http) |
 | 모델·처리·출력 | [Models](../../src/VideoCreator.Core/Models/Models.cs), [PipelineRunner](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs), Renderer, QaEngine |
 | Azure 전제 | Microsoft Learn [Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create) 및 구현의 연결·인증 코드 |
-| 화면 SVG | 실제 앱을 Edge에서 표시하고 PNG를 SVG에 삽입. 개념도와 구분 |
+| 화면 SVG | 실제 앱을 Edge에서 조작해 촬영하고, PNG와 번호가 붙은 빨간 테두리를 SVG에 담음([capture.mjs](../tools/capture.mjs)). 모식도와 구별 |
 | 설명·그림의 일관성 | 로컬 링크·제목 앵커·XML·이미지 삽입·문자 영역·브라우저 렌더링 기계 검증 |
 
 ### 이번 실행 확인
 
-- 일반 Release 출력 위치가 실행 중 프로세스에 잠겨 해당 프로세스를 중지하지 않고 **독립 artifacts 출력 위치**로 빌드. 성공(경고 0, 오류 0).
-- 전용 DataDir·ProjectsDir·port로 실행하고 health 응답과 필수 필터 탐지 확인.
-- 합성 영상+전사 캐시로 실제 UI의 권리 확인→P4 후보 생성→확인 화면→직접 최종 내보내기 수행.
-- 최종 QA 하드 결과가 모두 pass임을 확인.
-- `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3` 8개 키와 대응 API에서 비어 있지 않은 파일을 얻을 수 있음 확인.
-- 실제 파일을 ffprobe로 확인: H.264, 1080×1920, AAC, 48kHz, 2ch. P4 출력은 27.20초, QA 측정값은 −14.0 LUFS, −12.5 dBTP(정현파 fixture 결과이며 실제 발화의 음질 평가는 아님).
-- 같은 원본으로 시리즈 후보 2편을 생성하고 시리즈 구조·화면 확인.
-- 가이드 전체 SVG와 로컬 링크를 당시의 `validate.mjs`(현재 미포함)로 확인.
+- 실행 중인 앱의 출력을 잠그지 않도록 **독립된 artifacts 출력 위치**에 Release 빌드(경고 0, 오류 0).
+- 4개 표시 언어(일본어·영어·한국어·중국어 간체) 각각에 대해, 빈 전용 디렉터리에 [seed.cs](../tools/seed.cs)로 합성 소재를 만들고 전용 DataDir·ProjectsDir·포트·LLM 미사용으로 실행한 뒤 [capture.mjs](../tools/capture.mjs)를 실행. 4개 언어 모두 통과.
+- 각 언어에서 실제 UI로 권리 확인→P4 후보 생성→확인 화면→최종 내보내기까지 조작하고, 최종 QA의 하드 항목이 모두 통과함을 확인.
+- `mp4` / `srt` / `ass` / `editplan` / `metadata` / `thumb1` / `thumb2` / `thumb3`의 8개 키를 해당 API로 가져올 수 있음을 확인.
+- **AI에 연결하지 않고 시리즈를 켜서 생성하면 장 제목을 만들 수 없어 `E-TELOP-SUMMARY`로 중단됨**을 4개 언어에서 확인. 따라서 시리즈에는 AI 연결이 필요하다고 각 문서에 명시했습니다(이전 기록의 「LLM 없이 시리즈 후보 생성」은 현재 동작에서 재현되지 않습니다).
+- 브라우저 페이지 오류가 0건임을 확인.
+- 화면 문구와 문서를 대조해 차이를 수정(예: 「오늘의 주제」「장면 설명」의 설정 위치, 프로젝트를 열 때 이어지는 위치, 패턴 복수 선택, 쇼트 동영상 칸, 내보내기 완료 화면 구성, 후보 화면의 「다른 후보 생성」). 앱 내 도움말의 「장면 설명」이 오프닝·클로징에도 표시된다고 읽힐 수 있어, 구현(표시하지 않음)에 맞게 도움말 문장을 수정.
 
-최종 검증 결과: **Markdown 9개(루트 README와 [제작 방침](documentation-brief.md) 포함), 로컬 링크·앵커 211개, SVG 20개(개념도 5개·실제 화면 15개)**. XML, 삽입 PNG, 그림 문자 영역, Edge 렌더링, 보조 스크립트 문법, 차이의 공백 검사 모두 성공했습니다. 최종 캡처에서는 SRT 시간 형식, ASS Events, 편집 계획 Canvas/Timeline, 썸네일 PNG 형식, MP4 코덱·해상도·음성 형식·P4 길이도 검증했습니다.
+**이번에 실행하지 않은 것:** 실제 Azure/Copilot으로 소재 전송, AI 연결 시의 시리즈 생성과 후보 내용, 실제 발화 인식 정확도 시험, 모든 패턴 생성, 모든 OS 대화 상자·저장 위치 이동·삭제 조작, SNS 게시, 제3자 초보자의 사용성 평가. 이 기능 설명은 소스와 기존 테스트를 근거로 하며 이번 실행 결과와 구별합니다.
 
-**이번에 실행하지 않은 것**: 실제 Azure/Copilot 원본 전송, 실제 발화 인식 정확도 시험, P1~P10 전체 생성, 모든 OS 대화 상자·저장 위치 이동·삭제·일괄 승인 조작, 저장소 전체 테스트 재실행, SNS 게시, 제3자 초보자의 사용성 평가. 이 기능 설명은 소스·기존 테스트를 근거로 하며 이번 실행 결과와 구분합니다.
-
-음량 등 QA를 통과하는 합성 데이터를 사용했다는 사실은 실제 음성 내용 일치를 검증한 증거가 아닙니다. 실제로는 허가받은 본인 원본으로 첫 동영상을 확인하세요.
+음량 등의 QA를 통과하는 합성 데이터를 사용한 것은 실제 음성과 내용이 일치한다는 증거가 아닙니다. 실제 사용에서는 직접 허가받은 소재로 첫 한 편을 확인하세요.
 
 ## 내보내기 결과물 UI 회귀 확인(2026-11-11 추가)
 
@@ -69,7 +68,13 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ## 스크린샷 재생성
 
-당시 사용한 `seed.cs`와 `capture.mjs`는 현재 저장소에 포함되어 있지 않으므로 아래는 구성 참고 기록입니다. 이 절차만으로 화면을 자동 재생성할 수 없습니다. fixture를 별도로 준비한 경우에만 전용 환경을 시작하고 수동으로 캡처하세요. 실행 가능한 UI 회귀 검사는 앞 절을 참조하세요.
+[users-guide/tools](../tools)의 스크립트 3개로 가이드의 화면 그림을 언제든 다시 만들 수 있습니다. 그림의 번호와 [화면 설명](screens.md)의 표가 대응하므로 UI가 바뀌면 그림과 표를 함께 갱신합니다.
+
+| 스크립트 | 역할 |
+|---|---|
+| [seed.cs](../tools/seed.cs) | 빈 디렉터리에 260초 합성 동영상(테스트 패턴＋사인파), 프로젝트 「guide-demo」, 전사 캐시를 만듦 |
+| [capture.mjs](../tools/capture.mjs) | 전용 인스턴스를 조작해 각 화면을 촬영하고 빨간 테두리와 번호를 겹친 SVG를 출력. 생성·최종 QA·8개 출력 키·AI 없는 시리즈 중단도 검증하고 마지막에 `PASS` 표시 |
+| [validate.mjs](../tools/validate.mjs) | SVG 구문·내장 PNG·제목과 설명·외부 참조 금지, 번역 문서 구조를 검사 |
 
 ### 1. 전제
 
@@ -79,51 +84,54 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 
 ### 2. 격리 fixture 준비
 
-당시 `seed.cs`는 기존 데이터가 있는 폴더를 거부했습니다. fixture를 별도로 준비할 때도 새 빈 디렉터리를 사용하세요.
+[seed.cs](../tools/seed.cs)는 기존 데이터가 있는 폴더를 거부합니다. 언어마다 새 빈 디렉터리를 사용하세요(촬영 중 후보·내보내기를 만들기 때문에 같은 데이터를 재사용하면 화면이 달라집니다).
 
-당시 생성한 내용은 260초 테스트 패턴 영상과 정현파, 프로젝트/원본 DB 기록, [talk_transcript.json](../../tests/VideoCreator.Tests/Fixtures/talk_transcript.json)을 130초 이동해 두 번 나열한 전사 캐시입니다. 자막은 **이 정현파를 인식한 결과가 아닙니다**. 처음의 130초 fixture는 무음 컷 후 2편 최소 길이를 충족하지 못해 연장했습니다.
+```powershell
+dotnet run --file users-guide\tools\seed.cs -- C:\Temp\VideoCreatorGuideCapture
+```
 
-fixture를 다시 만들 때는 현재 ASR 캐시 구현·사전·ASR Name과 일치하는지 확인하세요. 검증 엔드포인트를 실제 사용에 전용하지 마세요.
+만들어지는 것은 260초 테스트 패턴 동영상과 사인파, 프로젝트/소재 DB 기록, [talk_transcript.json](../../tests/VideoCreator.Tests/Fixtures/talk_transcript.json)을 130초 어긋나게 두 번 나열한 전사 캐시입니다. 자막은 **이 사인파를 인식한 결과가 아닙니다**. 처음의 130초 fixture는 무음 컷 후 두 편 분량의 최소 길이를 채우지 못해 연장했습니다.
+
+ASR 캐시 방식·사전·ASR Name이 바뀌면 seed.cs의 캐시 키도 함께 갱신하세요. 검증용 엔드포인트를 실제 사용에 전용하지 마세요.
 
 ### 3. 전용 포트 실행
 
-별도 PowerShell에서 다음을 실행합니다. 실행 중 앱이나 실제 프로젝트의 DataDir는 지정하지 않습니다. 추가 Dictionary 환경 변수 등 실제 사용의 재정의 설정이 남아 있지 않은 새 터미널을 사용하세요.
+먼저 실행 중인 앱의 출력과 충돌하지 않도록 리포지토리 안의 독립된 출력 위치에 빌드합니다(FFmpeg·글꼴을 리포지토리의 `tools`에서 찾으므로 출력 위치는 리포지토리 안이어야 합니다).
+
+```powershell
+dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
+```
+
+다음으로 새 PowerShell에서 아래를 실행합니다. 실행 중인 앱이나 실제 프로젝트의 DataDir는 지정하지 않습니다. 추가 Dictionary 환경 변수 등 실제 사용의 덮어쓰기 설정이 남아 있지 않은 터미널을 사용합니다. 빌드 출력에서 직접 실행하므로 정적 파일(wwwroot)을 찾을 수 있도록 `ASPNETCORE_ENVIRONMENT=Development`도 지정합니다.
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
 $env:VideoCreator__ProjectsDir = 'C:\Temp\VideoCreatorGuideCapture\projects'
 $env:VideoCreator__Port = '18765'
+$env:VideoCreator__AllowPortFallback = 'false'
 $env:VideoCreator__OpenBrowser = 'false'
 $env:VideoCreator__LocalOnly = 'true'
 $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
-dotnet run --project src\VideoCreator.App -c Release
+$env:VideoCreator__Asr__Model = 'standard'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
-port 사용 중이면 다른 port를 지정하고 이후 URL도 맞추세요. LLM은 비활성화, ASR은 fixture 캐시를 읽습니다. 캐시가 일치하지 않아도 외부 서비스가 아니라 loopback 미사용 포트에서 실패하도록 구성합니다.
-
-실행 중 바이너리와 충돌하면 독립 출력 위치에서 빌드·실행합니다.
-
-```powershell
-dotnet build src\VideoCreator.App\VideoCreator.App.csproj -c Release `
-  --artifacts-path C:\Temp\VideoCreatorGuideBuild
-dotnet C:\Temp\VideoCreatorGuideBuild\bin\VideoCreator.App\release\VideoCreator.App.dll `
-  --contentRoot "$PWD\src\VideoCreator.App"
-```
-
-이 역시 위 환경 변수를 지정한 같은 PowerShell에서 실행합니다.
+포트가 사용 중이면 다른 포트를 지정하고 이후 URL도 맞춥니다. LLM은 비활성이고 ASR은 fixture 캐시를 읽습니다. 캐시가 일치하지 않아도 외부 서비스가 아니라 loopback의 미사용 포트에서 실패하는 구성입니다.
 
 ### 4. 캡처·검증
 
-fixture를 준비한 전용 환경의 시작 응답을 확인하고 브라우저에서 필요한 화면을 수동으로 캡처합니다. 문서 링크·번역 구조와 공백은 다른 터미널에서 검사할 수 있습니다.
+실행한 뒤 다른 터미널에서 언어를 지정해 촬영합니다. 일본어는 `users-guide/images`, 다른 언어는 `users-guide/<언어>/images`에 출력됩니다. 언어당 몇 분 걸립니다.
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:18765/api/health
+node users-guide\tools\capture.mjs http://127.0.0.1:18765 --lang ko
+node users-guide\tools\validate.mjs
 node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-당시 `capture.mjs`는 `guide-demo`만 있는 전용 환경, LLM 미사용, ASR loopback endpoint임을 검사한 뒤 조작했습니다. 현재는 이 조건을 수동 확인하고 개인 이름이 포함될 수 있는 CLI 경로를 가린 뒤 [images](../images)의 화면 SVG를 갱신하세요. SVG 문법·내장 PNG·글자 영역·Edge 렌더링은 별도 확인이 필요합니다. 이미지 획득 후 시작 터미널에서 Ctrl+C를 누르고 불필요해진 전용 작업 디렉터리만 정리하세요.
+capture.mjs는 loopback이 아닌 URL을 거부하고 사용자 프로필 경로를 회색으로 가립니다. 마지막에 `PASS (ko): …`가 표시되면 성공입니다. 언어를 바꿀 때는 앱을 멈춘 뒤 새 빈 디렉터리로 seed부터 다시 합니다. 촬영 후에는 실행 터미널에서 Ctrl+C를 누르고 전용 디렉터리와 빌드 출력을 삭제하세요.
 
 ## 갱신 체크리스트
 

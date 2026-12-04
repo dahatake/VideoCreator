@@ -6,11 +6,9 @@
 
 [Start](start.md) / [Guide index](README.md) / [Detailed overview](overview.md) / [For engineers](technical-reference.md)
 
-
-
 [App README](start.md) / [Guide index](README.md) / [First video](quickstart.md) / [QA/errors](troubleshooting.md) / [Configuration/API](configuration-api.md)
 
-Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440×1000; long pages use full-page captures. Refer to the text for current locations and names. Controls vary with PC width, pattern, asset count. Scroll **inside each column**.
+Examples were captured from the current app in Microsoft Edge (1440 px wide) by the [capture script](../tools/capture.mjs) using synthetic assets. The **red frames and numbers** are overlaid for explanation; the table right below each figure lists what you can do there. Grey bars hide personal paths. Captures run without AI (LLM-free mode), so notices that AI is not configured appear on screens such as candidates. Asset names, transcripts and the project name are Japanese synthetic data regardless of the display language. Controls vary with PC width, pattern and asset count. Scroll **inside each column**.
 
 > **Display language:** app buttons and descriptions use your chosen app language. Native file/folder dialogs follow the operating system/browser language instead. Selected filenames are shown verbatim, not translated.
 
@@ -20,7 +18,8 @@ Examples captured the 2026-11-08 implementation in Microsoft Edge, viewport 1440
 |---|---|
 | Top-left VideoCreator logo | Project list; does not stop work |
 | Top-right transcription/selection | Current providers; availability also depends on connection/permissions |
-| Settings | AI selector, destinations, storage, tools |
+| Settings | AI selector, destinations, storage, help display, tools |
+| Screen theme | Switch light/dark; saved in the browser. Does not change the video |
 | Interface language | Select and save the display language in the browser without changing the video language. Use Tab to reach the selected language and arrow keys to switch |
 | Edit settings → Generate → Review & edit → Deliverables | Workflow position (four steps): blue current, check completed; completed steps can be clicked to go back; not navigation tabs |
 
@@ -30,7 +29,22 @@ Step-to-section map: 1 Edit settings = section 2; 2 Generate = section 3; 3 Revi
 
 ## 1. Project list
 
-![Project list](../images/screen-home.svg)
+![Project list](images/screen-home.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | VideoCreator logo | Return to this project list from any screen (running work keeps going) |
+| 2 | Mode summary | Check the current selection mode (e.g. no LLM) and the transcription service |
+| 3 | Settings | Open AI connections, storage, help display and environment info (section 7) |
+| 4 | Theme | Switch light/dark. Saved in this browser |
+| 5 | Display language | Choose 日本語, English, 简体中文 or 한국어 for the screens. The video language does not change |
+| 6 | Project name | Type the name of a new project |
+| 7 | Video language | Choose the language for transcription, captions and generated text |
+| 8 | New project | Create the project and open step 1 "Edit settings" |
+| 9 | Project card | Click the name to open at the step shown under "Resume at". Also shows creation time, assets, video language and latest generation |
+| 10 | Delete | Move the project to the Recycle Bin after confirmation (for cleanup) |
 
 | Component | Meaning/caution |
 |---|---|
@@ -42,9 +56,22 @@ Step-to-section map: 1 Edit settings = section 2; 2 Generate = section 3; 3 Revi
 
 ## 2. Edit settings (assets, pattern, generation settings)
 
-Step bar “1 Edit settings” (`#/p/{id}`, `#/p/{id}/settings`); the former Assets and Pattern steps are merged here. These are **three columns of one project screen**, not separate screens.
+Step bar “1 Edit settings” (`#/p/{id}/settings`). Clicking a project name in the list goes straight to the step shown as “Resume” on its card (candidates, deliverables, etc.); return here with “1 Edit settings” on the step bar or **Back to edit settings** on the candidates screen; the former Assets and Pattern steps are merged here. These are **three columns of one project screen**, not separate screens.
 
-![Three-column layout](../images/screen-project.svg)
+![Three-column layout](images/screen-project.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Step bar | Where you are in the four steps. Click a finished step to go back to it |
+| 2 | Rename | Change the project name (the folder does not move). The grey band below is the storage path, hidden in the image |
+| 3 | Video language | Transcription and caption language for this project. Existing results do not change |
+| 4 | 1. Choose assets | Add videos and confirm rights (left column) |
+| 5 | 2. Choose patterns | Choose the video style; several can be selected (center column) |
+| 6 | 3. Edit settings | Set orientation, audio, inserts and more (right column) |
+| 7 | "−" | Minimize the column; "+" on the narrow header restores it |
+| 8 | Create candidates | Start generation. Missing requirements are explained. The estimated cost is on the right |
 
 Use “−” in each column heading to minimize it and “+” on the narrow heading to reopen it. The remaining columns widen; minimizing all three exposes the workspace below. Expansion states are saved in this browser, and minimizing alone does not discard current inputs.
 
@@ -52,7 +79,18 @@ Top **Rename** opens save/cancel input. Storage path also appears. Renaming does
 
 ### Left: assets
 
-![Asset controls](../images/screen-assets.svg)
+![Asset controls](images/screen-assets.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Drop area | Drag and drop video files to add them (copied into the project) |
+| 2 | Choose files | Add videos from the file picker |
+| 3 | Teams/Zoom recordings | Check before adding to register meeting recordings (can be changed per asset later) |
+| 4 | Specify a full path | Reference the original by absolute path without copying |
+| 5 | Asset card | See name, length, resolution, fps, audio, codec and status |
+| 6 | Rights confirmation | Check after confirming copyright, likeness and other rights. Confirmed items cannot be changed |
 
 | Component | Meaning/decision |
 |---|---|
@@ -70,9 +108,20 @@ P7 needs ≥2 simultaneous cameras; P10 screen + presenter. Not synchronization 
 
 ### Center: patterns
 
-![Pattern controls](../images/screen-patterns.svg)
+![Pattern controls](images/screen-patterns.svg)
 
-Selected card has blue border. **Opening/tempo/captions/audio** describe policy; seconds are short main-content targets. “Example” links external footage, not guaranteed app output. Scroll to P10.
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Image creation | Whether to create the AI image for Viva Engage (off by default) |
+| 2 | Pattern list | Choose video styles. With several, each runs in turn and has its own results |
+| 3 | Checkbox | Select or clear the pattern (P4 is recommended first) |
+| 4 | Badges | Category and target length of the main part |
+| 5 | Opening/pace/captions/audio | The editing approach of the pattern |
+| 6 | Examples | Links to reference videos; not a promise of this app's output |
+
+Select with each card's checkbox; **multiple selection** is allowed and new projects start with P4. Multiple patterns are generated in turn; switch progress and results per pattern with “Patterns to view in this step” at the top of the candidates screen. The cost shown is for one pattern. **Opening/tempo/captions/audio** describe policy; seconds are short main-content targets. “Example” links external footage, not guaranteed app output. Scroll to P10.
 
 | ID | Name | Main target | Use |
 |---|---|---|---|
@@ -98,6 +147,19 @@ P14 (Demo video) is the default template for a demo video with commentary. From 
 
 These are not source durations. Inserts extend totals; series uses other rules. Preset `target.aspect` does not force the output orientation.
 
+At the end of the pattern list is **Short video (vertical 9:16)**. Separately from the other patterns, choose whether to make vertical phone videos (1080×1920, 15–60 s).
+
+![Bottom of the pattern list: P14 and short videos](images/screen-patterns-short.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | P14 Demo video | The last pattern; cuts only the sections where the screen recording shows operations |
+| 2 | Short video (vertical 9:16) | Choose Don't make (default), Make with the selected patterns, or Make only the short |
+| 3 | Make together | Runs after the selected patterns and reuses transcription and analysis. When making, also set the count (1–30, default 3) |
+| 4 | Description | 1080×1920, 15–60 s, hook in the first 2 s. Orientation, series and insert settings are not used |
+
 ### Right: edit settings
 
 #### Trim the beginning and end
@@ -108,13 +170,30 @@ Copy the manual suggestion to the inputs, review the picture and sound in the pr
 
 Regular output keeps the entire saved body, without internal cuts or speed changes. Series and shorts can also be generated and use only the saved body range. Secondary recordings with different start times follow the same body through their sync information; portions they do not cover use only the main video. If the audio source does not cover the body, or the main video changes, revise the boundaries or sync. Clear trimming to restore ordinary generation. Original files and previously generated videos remain unchanged. Separately configured inserts, including closing videos, are outside this source-trimming operation.
 
-![Basic generation controls](../images/screen-generation.svg)
+![Basic generation controls](images/screen-generation.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Trim start/end | Set the start and end of the main part. When closed, shows the saved range |
+| 2 | Output orientation | Match input / vertical 9:16 / landscape 16:9. For a vertical short from landscape footage, choose vertical 9:16 |
+| 3 | Center on people | For landscape talks, move in on the speaker (off by default) |
+| 4 | Split into a series | Split long footage into parts. Requires an AI connection (see the series image) |
+| 5 | Narrowing long videos | Economy / Standard / Full text: balance between what is sent to AI and cost |
+| 6 | Audio | BGM, sound effects and masked words (next image) |
+| 7 | Speaker introductions | Introduce speakers' names and titles from left to right |
+| 8 | Opening, closing, scene changes | Inserts, quips, scene descriptions and today's agenda |
+| 9 | Previous analysis | Reuse analysis from other patterns (recommended) or redo it from scratch |
+| 10 | Transmission | Where audio and text are sent, and where authentication happens |
+| 11 | Cost breakdown | Details of the amount sent and estimated cost (not a billing guarantee) |
+| 12 | Create candidates | Start generation |
 
 | Component | Meaning/caution |
 |---|---|
 | Output orientation | Match the input (default; landscape video → landscape 1920×1080, portrait → portrait 1080×1920) / Portrait 9:16 (1080×1920) / Landscape 16:9 (1920×1080). **To make a vertical short from a landscape video, choose “Portrait 9:16”.** Use opening/closing assets that match the orientation |
 | Focus on people (landscape) | Enable under Output orientation (off by default). In landscape conversation patterns, enlarge one or two stably detected people; when there is sufficient evidence linking two positions to speakers, smoothly move in on the speaker during a long turn and return. If uncertain, keep both people or the original framing; three or more people, screen footage and PiP are not reframed. Gaze and identity are not detected. Enlargement is limited by image quality, so a bust shot is not guaranteed. The setting affects the next generation, not existing candidates or exports. Review framing and speaker correspondence in the preview |
-| Divide into series | Off: highlights; on: whole source into consecutive parts |
+| Divide into series | Off: highlights; on: whole source into consecutive parts. **Requires an AI connection** (AI writes chapter headings; without it generation stops with `E-TELOP-SUMMARY`) |
 | By count | 2–20; balance lengths at topic boundaries |
 | By duration | 1–60 min, 0.5 min step; approximate, not identical |
 | Split estimate | After assets added; estimates after silence removal when transcript exists |
@@ -127,11 +206,29 @@ Regular output keeps the entire saved body, without internal cuts or speed chang
 
 Groups: Trim beginning / end, Output orientation, Series, Long-video narrowing, Audio, Speaker introductions, Opening/closing/transitions, Previous analysis. Click headings to expand/collapse; collapsed headings summarize settings (“BGM Auto / SFX On”). Reaction settings and their summary are in Opening/closing/transitions. Expansion persists in this browser. Packaging and Speaker introductions are initially collapsed. Long-video narrowing can always be expanded, collapsed and selected, even with series enabled or a warning displayed. Series generation uses full text regardless of that choice; the saved narrowing setting applies when series is turned off. If the main video changed or the saved range is invalid (`E-TRIM-RANGE`), set the body range again. Scroll to Created patterns.
 
-Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Specify one split method. **Each part must retain at least one minute after silence removal.** Teasers/recaps/headings/next previews make total duration differ from main splits.
+Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Series needs a Microsoft Foundry or GitHub Copilot connection in Settings because AI writes each chapter heading summary; in LLM-free mode generation stops with E-TELOP-SUMMARY. Specify one split method. **Each part must retain at least one minute after silence removal.** Teasers/recaps/headings/next previews make total duration differ from main splits.
 
 ### Lower right: audio, masking, inserts
 
-![Additional generation controls](../images/screen-generation-extras.svg)
+![Additional generation controls](images/screen-generation-extras.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | BGM | Leave to pattern / none / auto per scene / this track throughout |
+| 2 | Sound effects | Whether to use sound effects such as pops and booms |
+| 3 | Masked words | Words to show as ● in captions and bleep in audio, separated by commas |
+| 4 | Use app-wide BGM | Whether this project uses tracks registered for the whole app (on by default) |
+| 5 | Speaker introductions | Turn on to open fields for the video, start time, names and titles |
+| 6 | Add the opening | Insert the registered opening after the teaser (unavailable until registered) |
+| 7 | Add the closing | Insert the registered closing at the end |
+| 8 | Scene-change cards | 2–3 s quip cards at scene changes (AI text needs approval) |
+| 9 | Scene descriptions | Show one sentence about each scene at the top of the video (requires AI) |
+| 10 | Today's agenda | Show a list of all scenes after the opening (requires AI) |
+| 11 | Let AI suggest quips | P3 only; cannot export until approved |
+| 12 | Register opening/closing | Register Opening/Closing videos and card images from a folder for all projects |
+| 13 | Make scene-change images from video | Make / Don't make (default). Making extracts 2–6 images from a video |
 
 | Component | Meaning/caution |
 |---|---|
@@ -144,8 +241,8 @@ Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Specify one split 
 | Insert opening/closing | Available with shared registrations; opening after teaser, closing last |
 | Speaker introductions (left to right) | Enable in the separate Speaker introductions group. Select the recording, source start time and seconds per person (2–10, default 4). Add people from left to right with names (up to 40 characters) and organization/title (up to 100), at most 32 people. When the start is zero, adding regions automatically searches for a suggested scene; you can also select Find a scene showing everyone. Review the suggested image and select Use this scene; the start time is unchanged until you do. The local search samples every 5 seconds in the first minute and at up to about 20 later points, checking for a different detected face in every region at the start, middle and near the end of the introduction. Face detection can miss faces or produce false positives; if no suggestion is found or you prefer another scene, adjust the slider, the 5-second buttons or the numeric time manually. Select Preview this person, then drag a rectangle on the source frame or enter left/top/width/height percentages, keeping faces and hair inside. The still is an approximate composition preview; check exact padding, text wrapping and the entire introduction in the generated preview. No identity inference, background removal or automatic tracking. After any teaser and immediately after the opening (or before the body without one), each person's video plays in order from the same selected source time, cropped and enlarged, with white name/title text on a dark lower-left card. Different aspect ratios fit the whole crop over a blurred copy. Source dialogue is not repeated; configured BGM plays, or silence without BGM. Introductions add to total duration without shifting body captions against dialogue. Invalid input is reported by the settings save status; successfully saved settings apply to the next generation, not existing candidates. The Shorts-only template omits introductions. Review allows toggling individual introductions or the entire introduction type |
 | Transition cards | Brief still/text/SFX at changes; AI audience reaction/praise text requires approval |
-| Always show scene descriptions at the top | Select in “1. Sources” under “Opening / closing / scene transitions” (off by default). A translucent rounded card with a shadow appears at full size for about 5 seconds from the start of each scene, then shrinks into the upper-left or upper-right corner for about 6 more seconds before disappearing. It avoids faces without shrinking the picture and shows a number (01, 02…) and a summary in white. Scene boundaries come from series chapters or transcript topics, but the text is not a reused heading: AI reads the whole scene's speech and writes a concrete, self-contained sentence, including terminal punctuation, within 36 full-width display units (half-width Latin letters and digits count as 0.5). No caption-prefix truncation, noun phrases or ellipses; retain negation and conditions and add no unspoken facts. Invalid length, endings, numbers or names trigger one rewrite with feedback. Missing AI, missing speech or a failed rewrite produces an error, never a fragment or topic template; check the AI connection and transcript and regenerate. Automatic checks cannot guarantee all semantic accuracy or naturalness, so compare with the original speech. Descriptions follow cuts and speed changes and keep their numbers on transition cards; opening/closing show none. The optional program name (up to 40 characters, with masked words hidden) shares the number line. Summaries wrap to at most two lines and shrink to preserve the entire sentence, without rendering-time truncation. Verbatim captions are separate and unchanged; today's topics shows the same summaries. Check placement in the layout preview. Saved settings apply to the next generation's preview and final video, not existing candidates or exported videos. Verify the description and ensure the card does not cover important content |
-| Show today's topics after Opening | Enable under “1. Sources” → “Opening / closing / scene transitions” (off by default). Uses all body scene boundaries from series chapters or transcript topics, numbered in playback order. Each item shows the same self-contained AI summary of the whole scene's speech as scene descriptions, never a heading or truncated caption (missing AI or a failed rewrite produces an error). A translucent navy panel with a yellow heading, cyan numbers and white text overlays the body immediately after Opening, or at the beginning without Opening. Landscape uses two columns; portrait uses one. More items and long summaries continue on additional pages (8 seconds per page, shortened for a brief body; pauses during cards). Captions, audio and duration are unchanged; other overlay telops pause while visible. Saved for the next generation's preview and final video, not existing candidates. Check summaries against the actual content |
+| Always show scene descriptions at the top | Select in “3. Edit settings” under “Opening / closing / scene transitions” (off by default). A translucent rounded card with a shadow appears at full size for about 5 seconds from the start of each scene, then shrinks into the upper-left or upper-right corner for about 6 more seconds before disappearing. It avoids faces without shrinking the picture and shows a number (01, 02…) and a summary in white. Scene boundaries come from series chapters or transcript topics, but the text is not a reused heading: AI reads the whole scene's speech and writes a concrete, self-contained sentence, including terminal punctuation, within 36 full-width display units (half-width Latin letters and digits count as 0.5). No caption-prefix truncation, noun phrases or ellipses; retain negation and conditions and add no unspoken facts. Invalid length, endings, numbers or names trigger one rewrite with feedback. Missing AI, missing speech or a failed rewrite produces an error, never a fragment or topic template; check the AI connection and transcript and regenerate. Automatic checks cannot guarantee all semantic accuracy or naturalness, so compare with the original speech. Descriptions follow cuts and speed changes and keep their numbers on transition cards; opening/closing show none. The optional program name (up to 40 characters, with masked words hidden) shares the number line. Summaries wrap to at most two lines and shrink to preserve the entire sentence, without rendering-time truncation. Verbatim captions are separate and unchanged; today's topics shows the same summaries. Check placement in the layout preview. Saved settings apply to the next generation's preview and final video, not existing candidates or exported videos. Verify the description and ensure the card does not cover important content |
+| Show today's topics after Opening | Enable under “3. Edit settings” → “Opening / closing / scene transitions” (off by default). Uses all body scene boundaries from series chapters or transcript topics, numbered in playback order. Each item shows the same self-contained AI summary of the whole scene's speech as scene descriptions, never a heading or truncated caption (missing AI or a failed rewrite produces an error). A translucent navy panel with a yellow heading, cyan numbers and white text overlays the body immediately after Opening, or at the beginning without Opening. Landscape uses two columns; portrait uses one. More items and long summaries continue on additional pages (8 seconds per page, shortened for a brief body; pauses during cards). Captions, audio and duration are unchanged; other overlay telops pause while visible. Saved for the next generation's preview and final video, not existing candidates. Check summaries against the actual content |
 | Let AI suggest reactions | P3 only; read/approve before export |
 | Reaction presentation | Appears when enabled: Auto default (cards only at speech boundaries, overlays elsewhere; reasons in notes) / overlay / card (freeze 2–3 s, image/text/BGM). In P3 a card is a silent pause (off-white, dark text, no BGM or effect) and an overlay is a red box at the lower right from 0.6 s after the line for 2.4 s |
 | Register/reregister | Folder video names containing `Opening` / `Closing`, PNG/JPG card images; shared across projects |
@@ -169,7 +266,18 @@ Saved transcripts/word timecodes do not change. A changed dictionary triggers ne
 
 Step bar “2 Generate” (`#/job/{id}` while running).
 
-![Generating](../images/screen-progress.svg)
+![Generating](images/screen-progress.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Current task | What is happening now |
+| 2 | Overall bar | Overall progress (not a steady clock) |
+| 3 | Elapsed time | Elapsed time and remaining estimate |
+| 4 | Stage list | Proxy → transcription → signal analysis → selection → edit plan → preview |
+| 5 | Cancel | Stop generation (separate from cancelling an export) |
+| 6 | What happens meanwhile | Explanation of what each stage does |
 
 | Component | Meaning |
 |---|---|
@@ -186,7 +294,28 @@ Leaving the screen does not stop server work. On failure/cancel, read reasons an
 
 Step bar “3 Review & edit” list (`#/job/{id}`; heading “Review & edit (N candidates)”, or “Series (N)”). The former Candidates step is merged here: compare candidates, review and approve each video, and export approved videos from this screen.
 
-![Candidate comparison](../images/screen-candidates.svg)
+![Candidate comparison](images/screen-candidates.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Step bar | Now at "3 Review & edit"; you can also go to "Deliverables" |
+| 2 | Pattern shown in this step | Switch between patterns and earlier generations |
+| 3 | Show safe area | Show with dotted lines where the posting UI tends to overlap |
+| 4 | Back to edit settings | Return to step 1 to change patterns or generation settings |
+| 5 | Review progress | Approved and exported counts; review the next unapproved / view deliverables |
+| 6 | Badges | QA result, source seconds, signal-based and more |
+| 7 | Preview | Play at low resolution to check content and sound |
+| 8 | Scores | Hook, stands alone, payoff, emotion, audio energy, overall (0–10 guide) |
+| 9 | Adjustment log | Why ranges were adjusted or constrained |
+| 10 | Review & edit this candidate | Open the per-video review screen (section 5) |
+| 11 | Approve as is | Record that you reviewed the current edit plan |
+| 12 | Export | Mark approved videos to export |
+| 13 | Export approved videos | Select all approved / export selected videos (one at a time) |
+| 14 | Instruction chips | Insert instructions such as "Shorter" into the field |
+| 15 | Additional instructions | Write any instruction (may not apply without AI) |
+| 16 | Regenerate | "Find other candidates": look for different candidates |
 
 | Component | Meaning/caution |
 |---|---|
@@ -199,14 +328,22 @@ Step bar “3 Review & edit” list (`#/job/{id}`; heading “Review & edit (N c
 | QA badges | Plan passes/warnings versus final not-run |
 | Adjustment record | Corrections/constraint reasons |
 | Review & edit this candidate | Open its review screen (section 5) |
-| Regenerate with instructions | Find alternatives; semantic instructions may not apply without AI |
+| Generate other candidates | Pick a chip such as “Make it shorter” or “Use a different scene”, or type in “Additional instruction (optional)”, then press **Regenerate** to make new candidates; semantic instructions may not apply without AI |
 | Back to edit settings | Return to step “1 Edit settings” to change pattern/options |
 
 Series replaces rank/scores with first/middle/last or episode order, source main ranges, split reasons, chapters. Change count/duration in project and regenerate to alter boundaries.
 
-![Series settings](../images/screen-series-options.svg)
+![Series settings](images/screen-series-options.svg)
 
-![Series candidates](../images/screen-series.svg)
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Split into a series | Click the header to open or close. When closed, shows the current setting |
+| 2 | Switch | On splits the whole source into consecutive parts (requires AI) |
+| 3 | By number of parts | 2–20 parts |
+| 4 | By part length | 1–60 min (0.5 min steps). A guide; parts may differ in length |
+| 5 | Split estimate | Estimate based on assets and transcript |
 
 ### Approve and export (Export approved videos)
 
@@ -240,7 +377,24 @@ Step bar Review & edit links to this list; Deliverables links to the deliverable
 
 Per-video review screen of step “3 Review & edit” (`#/ep/{id}`). Header button **Back to the video list** returns to the candidate list.
 
-![Review/edit](../images/screen-review.svg)
+![Review/edit](images/screen-review.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Video selector | Switch between videos of the same pattern (‹ previous / next › also work) |
+| 2 | Next video | Open the next video |
+| 3 | Show safe area | Overlay the area the posting UI tends to cover |
+| 4 | Monitor | Play the edited preview |
+| 5 | Transport | Previous edit / play-pause / next edit and timecode |
+| 6 | Update preview | Re-render with your edits |
+| 7 | Inspector | View and fix the selected block (text, time, approval, visibility…) |
+| 8 | Timeline tools | Snap, visible range, zoom and fit |
+| 9 | Track names | Markers / T2 / T1 / V2 / V1 / A1–A3 rows |
+| 10 | T1 captions | Caption blocks. Drag an edge to change duration, the middle to move |
+| 11 | V1 video | Cuts, opening, cards, closing (cut points cannot be moved) |
+| 12 | Overview bar | Drag the middle to move the visible range, the edges to zoom |
 
 The screen uses the same layout as video editing apps: the monitor (preview) and the inspector on top, a full-width timeline below them, and the detailed lists (Audio/BGM, automatic checks, captions and transitions, AI analysis results) further down.
 
@@ -284,9 +438,41 @@ Individual check approval records review. Bulk approval actually approves captio
 
 Series boundaries cannot change here. Transcript UI currently replans, potentially producing a series restriction error. Correct series subtitles in caption rows; for underlying transcript correction, use a short workflow and inspect [API restrictions](configuration-api.md#editing-operations).
 
+Below the timeline are, from left to right, the audio/range/approval panel, Automatic checks, and Captions & scene changes.
+
+![Review: audio, range, approval, automatic checks](images/screen-review-panels.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Cut list (video/speed) | Check the source, length, speed and framing of each cut |
+| 2 | BGM | None / per scene / this track throughout |
+| 3 | Sound effects | Turn sound effects on or off |
+| 4 | Fix transcript | Correct misrecognized words and rebuild captions (timing unchanged) |
+| 5 | Range adjustment (by sentence) | Move start/end one sentence earlier or later |
+| 6 | Approval status | Unapproved / approved / edited after approval |
+| 7 | Approve and go to the next video | Approve, then open the next unapproved video |
+| 8 | Approve and return to the list | Approve and return to the candidate list |
+| 9 | Export just this one now | Approve and export only this video |
+| 10 | Approve all | Approve completed checks and all captions, cards and news items at once (read them first) |
+| 11 | Auto-repair with Copilot | With an AI connection, AI also fixes findings rules cannot. Without one, only rule-fixable items |
+| 12 | Passed / not run | Open to see passed checks and items checked at export |
+
 ### Caption table
 
-![Caption table](../images/screen-telops.svg)
+![Caption table](images/screen-telops.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Type switches | Show or hide captions, emphasis, headings and other types at once |
+| 2 | Table header | Approval/visibility, type, time, text, length, speed |
+| 3 | Row switch | Show or hide that row (disabled rows are dimmed) |
+| 4 | Start/end | Adjust display start and end in seconds. The time link above jumps there |
+| 5 | Text | Edit the text. Saved when focus leaves; automatic checks rerun |
+| 6 | Source utterance | Choose the utterance an emphasis or heading is based on |
 
 | Field/control | Meaning |
 |---|---|
@@ -301,6 +487,24 @@ Series boundaries cannot change here. Transcript UI currently replans, potential
 
 Restoring masked terms/numbers/names manually may fail QA. Prioritize readable faithful content, not merely clearing warnings.
 
+### AI analysis
+
+**AI analysis (review and edit everything)**, below the caption table, gathers what AI decided that you can change: scene order and transitions, program name and proper nouns, sound effects and more. With an AI connection, **Optimize with Copilot** in each section lets AI review that item and applies only fixes that add no unspoken words and do not worsen automatic checks. **Undo** reverts the result. Without AI, only rule-fixable items are fixed.
+
+![Review: AI analysis](images/screen-review-ai.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | AI analysis | Everything AI decided that you can change, in one place |
+| 2 | Optimize all with Copilot | AI reviews each item and applies only fixes that do not worsen automatic checks (undo available). Without an LLM, only rule-fixable items |
+| 3 | Scenes and transitions | The scenes AI chose; click a time to jump there |
+| 4 | Transition | Cut only / crossfade (up to 1 s) |
+| 5 | Program name and proper nouns | Words that must not be split by caption line breaks |
+| 6 | Proper nouns (one per line) | Add or remove words |
+| 7 | Sound effects | Change the volume of, or delete, the sound effects AI placed |
+
 ## 6. Deliverables
 
 Step bar “4 Deliverables”. View-only screen for exported videos and files; **it never starts an export** (no approve button, export checkbox or batch export). Approve and export in Review & edit.
@@ -308,6 +512,21 @@ Step bar “4 Deliverables”. View-only screen for exported videos and files; *
 ### Deliverables list
 
 Open via **View deliverables** in the candidate list (`#/job/{id}/exports`; heading “Deliverables (N videos)”). Reopens here after app restart. **Back to the Review & edit list** returns to the candidate list.
+
+![Step 4 Deliverables: deliverables list](images/screen-deliverables.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Back to the review list | Return to the candidate list |
+| 2 | Review progress | Approved and exported counts |
+| 3 | Review the next unapproved | Open the review screen of an unapproved video |
+| 4 | Per-video status | Exported, not reviewed, etc. Click a name to review it |
+| 5 | Approval status | Display only (approve in Review & edit) |
+| 6 | Review & edit | Open that video's review screen |
+| 7 | Exported video | Final video, location, post text and other deliverables |
+| 8 | Not yet exported | Shows a prompt to approve and export it in Review & edit |
 
 | Component | Meaning |
 |---|---|
@@ -325,7 +544,23 @@ Previous final remains inspectable during re-export. Edit-invalidated results ar
 
 ### Export progress and completion
 
-![Completion/files](../images/screen-export.svg)
+![Completion/files](images/screen-export.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Back links | Back to the review list / deliverables list |
+| 2 | Automatic checks | Hard-constraint passes for the final file (measured with ffprobe/loudnorm) |
+| 3 | Final video | Play at final quality (safe area can be shown) |
+| 4 | Video file location | Absolute path of the final file (greyed out in the image) |
+| 5 | Copy path | Copy the path to the clipboard |
+| 6 | Open folder | Open Explorer with the final file selected |
+| 7 | YouTube description | Copy for pasting with "Copy" (up to 5,000 characters) |
+| 8 | Viva Engage post | Internal post text (up to 10,000 characters) |
+| 9 | Make another version | Regenerate the post text |
+| 10 | Other deliverables | Open, save or preview captions (SRT/ASS), thumbnails, JSON and more |
+| 11 | Reload deliverables | Recheck after moving or deleting files |
 
 Opened from **Approve and export this content**, **Export only this video now** or **Open exported video** (`#/render/{id}`; step bar shows “4 Deliverables”). On cancel/failure/stale, **Back to review & edit** returns to the review screen. While exporting: composition, loudness, QA, related-file creation. Afterwards:
 
@@ -335,15 +570,24 @@ Opened from **Approve and export this content**, **Export only this video now** 
 | Hard-pass count | Plan/final results; row count differs from distinct IDs |
 | Final video | Review at final quality |
 | Location/copy/open folder | Absolute path, copy, select completed file in Explorer; messages on failure |
-| File links | Browser-open/save MP4/SRT/ASS/JSON/metadata |
-| Thumbnails | Three choices; set on platform yourself |
-| QA | ID/state/measurement/criterion/plan/final |
+| Other exported files (N) and previews | Expand to list MP4, captions (SRT/ASS), edit plan/metadata (JSON), post text, thumbnail candidates 1–3 and more. **Open**/**Save** per row; images preview inline, text via “Preview contents”. Choose a thumbnail yourself and set it on the platform |
 | Posting text (copy/paste) | Shared read-only snippets: YouTube ≤5,000 chars, Viva Engage ≤10,000, chapters `00:00 Title`. Counts, red over limit. Copy; revise at destination. Generate if absent; Create another proposal. Yellow rejected-word/reason warnings; chapter omission reason replaces chapter field |
-| Collapsed records | Commands/reproduction data; remove secrets/personal paths before sharing |
+| Automatic checks (QA) | Bottom of the page: each check's ID, result, measurement, criterion and stage (`plan` / `final`) |
 
 ## 7. Settings
 
-![Settings](../images/screen-settings.svg)
+![Settings](images/screen-settings.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Transmission notice | What is sent where (audio still goes to transcription without an LLM) |
+| 2 | AI selection mode | Microsoft Foundry / GitHub Copilot / no LLM. Applied immediately |
+| 3 | Microsoft Foundry | Authentication, endpoint and deployment names. Save with "Test and save" |
+| 4 | GitHub Copilot | Sign-in, model and reasoning effort |
+| 5 | Project storage | Scroll down for storage, help display and environment info (next image) |
+| 6 | Close | Close the dialog (not a save button) |
 
 | Component | Meaning/caution |
 |---|---|
@@ -363,6 +607,21 @@ Opened from **Approve and export this content**, **Export only this video now** 
 
 AI choice and connection settings persist in `DataDir/ai-settings.json` across restart, overriding startup configuration. Removing a saved connection restores its startup configuration. UI storage location settings persist in DB and take precedence. Do not manually move folders back after relocation; see [recovery cautions](troubleshooting.md#storage-and-backups).
 
-![Lower settings: storage/diagnostics, personal paths masked](../images/screen-settings-storage.svg)
+![Lower settings: storage/diagnostics, personal paths masked](images/screen-settings-storage.svg)
+
+What each numbered callout does:
+
+| No. | Where | What you can do |
+|---|---|---|
+| 1 | Current location | Where new projects are stored and how many exist (greyed out in the image) |
+| 2 | Check projects in the location | List projects in the folder and restore them by merging or overwriting |
+| 3 | New location | Type the folder path to use |
+| 4 | Choose folder… | Open the folder picker |
+| 5 | Move / don't move | Whether existing projects and files move to the new location |
+| 6 | Review | Check size, free space and issues (nothing changes yet) |
+| 7 | Show button tips | Show a tip when you hover or move with the keyboard |
+| 8 | Show the tour on first launch | When off, the tour never appears, even if unseen |
+| 9 | Replay the tour | Show the guided tour of the screens again |
+| 10 | Environment | Version, build, FFmpeg, missing filters, Copilot CLI and pattern count (hide personal paths before sharing) |
 ---
 
