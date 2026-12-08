@@ -192,7 +192,14 @@ app.UseStatusCodePages(async status =>
     await http.Response.WriteAsJsonAsync(new { error = new { code, message } });
 });
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        if (Path.GetExtension(ctx.File.Name) is ".html" or ".js" or ".css")
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+    },
+});
 Api.Map(app);
 
 _ = app.Services.GetRequiredService<Runtime>();   // fail fast on missing ffmpeg/presets

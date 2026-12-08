@@ -1012,6 +1012,7 @@ async function project(id, showSettings = false) {
     speaker_introduction: saved.speaker_introduction ?? { enabled: false, asset_id: assets.find(a => a.media.width > 0)?.id ?? '', source_t: 0, duration: 4, people: [] },
     audio_gap_cut: ['keep', 'all', 'selected'].includes(saved.audio_gap_cut) ? saved.audio_gap_cut : 'keep', audio_gap_ids: Array.isArray(saved.audio_gap_ids) ? saved.audio_gap_ids : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
+  const isShortOnly = () => opts.short === 'only' && !!shortPreset;
   setSteps(0);
   // gaps the sound repair could not fill (listed after the first repair); the choice of cutting them out is offered as soon as damage is known
   const gapId = (a, g) => `${a.id}:${Math.round(g.t0 * 1000)}`;
@@ -1181,7 +1182,8 @@ async function project(id, showSettings = false) {
             ${field(trUi('short.with'), '<fluent-radio slot="input" value="with"></fluent-radio>')}
             ${field(trUi('short.only'), '<fluent-radio slot="input" value="only"></fluent-radio>')}
           </fluent-radio-group>
-          <label class="caption" id="shortCountRow" ${opts.short === 'off' ? 'hidden' : ''}>${trUi('short.count')} <input class="native" type="number" id="shortCount" min="1" max="30" step="1" value="${esc(opts.short_count)}" style="width:72px" aria-label="${trUi('short.count')}"> ${trUi('short.countUnit')}</label>
+          <label class="caption" id="shortCountRow" ${opts.short === 'off' ? 'hidden' : ''}>${trUi('short.count')} <input class="native" type="number" id="shortCount" min="1" max="30" step="1" required value="${esc(opts.short_count)}" style="width:72px" aria-label="${trUi('short.count')}" aria-describedby="shortCountError"> ${trUi('short.countUnit')}</label>
+          <p class="caption warnc" id="shortCountError" role="status" hidden>${trUi('short.countInvalid')}</p>
           <p class="caption" id="short-help">${trUi('short.help', [shortPreset.target.duration_sec[0], shortPreset.target.duration_sec[1]])}</p>
         </section>` : ''}
         </div>
@@ -1554,20 +1556,29 @@ async function project(id, showSettings = false) {
     const trim = d.project.body_trim, currentTrim = trim?.asset_id === trimMain?.id ? trim : null;
     set('trim', trim && !currentTrim ? trUi('trim.mainChanged') : hasUnsavedTrim() ? trUi('trim.unsavedShort') :
       currentTrim ? trUi('trim.range', [currentTrim.start, currentTrim.end]) : trUi('trim.off'));
-    set('output', orientationLabel(opts.orientation));
-    set('series', !opts.series ? trUi('m316') : opts.series_by === 'parts' ? trUi('m317', [opts.parts]) : trUi('m318', [opts.part_minutes]));
-    set('scope', opts.series && !(opts.short === 'only' && shortPreset) ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
+    set('output', isShortOnly() ? trUi('out.portrait') : orientationLabel(opts.orientation));
+    set('series', isShortOnly() ? trUi('short.notUsed') : !opts.series ? trUi('m316') : opts.series_by === 'parts' ? trUi('m317', [opts.parts]) : trUi('m318', [opts.part_minutes]));
+    set('scope', opts.series && !isShortOnly() ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
     const bgm = $('#bgm'), bgmName = opts.bgm === 'auto' ? trUi('m169') : opts.bgm === 'none' ? trUi('m041') : opts.bgm === 'scene' ? trUi('m320') : bgm?.selectedOptions[0]?.textContent.trim() ?? trUi('m321');
     set('sound', [`BGM ${bgmName}`, trUi('m324', [opts.sfx ? trUi('m322') : trUi('m323')]), ...(opts.mask_words.length ? [trUi('m328', [opts.mask_words.length])] : [])].join(trUi('m329')));
-    set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')]), trUi('sceneDescription.summary', [opts.scene_descriptions ? (opts.program_name ? `${trUi('m330')} (${trUi('sceneDescription.programSummary', [opts.program_name])})` : trUi('m330')) : trUi('m041')]), trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327')].join(trUi('m329')));
-    set('speaker', opts.speaker_introduction.enabled ? trUi('speaker.summary', [opts.speaker_introduction.people.length]) : trUi('m323'));
+    const shortOnly = isShortOnly(), unusedPack = shortOnly ? trUi('short.notUsed') : null;
+    set('pack', [
+      trUi('m331', [unusedPack ?? (!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041'))]),
+      trUi('m332', [unusedPack ?? (!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041'))]),
+      trUi('m333', [unusedPack ?? (opts.scene_cards ? trUi('m330') : trUi('m041'))]),
+      trUi('sceneDescription.summary', [opts.scene_descriptions ? (opts.program_name ? `${trUi('m330')} (${trUi('sceneDescription.programSummary', [opts.program_name])})` : trUi('m330')) : trUi('m041')]),
+      trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]),
+      shortOnly && !shortPreset.telop.types.includes('tsukkomi') ? trUi('m326', [unusedPack]) :
+        opts.tsukkomi ? trUi('m326', [shortOnly ? trUi('m177') : { telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327'),
+    ].join(trUi('m329')));
+    set('speaker', isShortOnly() ? trUi('short.notUsed') : opts.speaker_introduction.enabled ? trUi('speaker.summary', [opts.speaker_introduction.people.length]) : trUi('m323'));
     set('analysis', reuseAnalysis ? trUi('m334') : trUi('m335'));
   };
   $$('.setgroup').forEach(g => g.addEventListener('toggle', () => {
     groupState[g.dataset.group] = g.open;
     saveGroupState();
   }));
-  const scopeCost = (list) => (list.find(s => s.scope === (opts.series && !(opts.short === 'only' && shortPreset) ? 'full' : opts.scope)) ?? list[1]).cost;
+  const scopeCost = (list) => (list.find(s => s.scope === (opts.series && !isShortOnly() ? 'full' : opts.scope)) ?? list[1]).cost;
   const showAnalysis = () => {
     const el = $('#analysisInfo'); if (!el) return;
     const a = estimate?.analysis;
@@ -1584,7 +1595,7 @@ async function project(id, showSettings = false) {
     const list = reuseAnalysis || !estimate.analysis ? estimate.scopes : estimate.analysis.redo_scopes;
     $$('#scopes [data-scope]').forEach(card => { const b = $('.scope-cost', card), sc = list.find(s => s.scope === card.dataset.scope); if (b && sc) b.textContent = trUi('m193', [jpy(sc.cost)]); });
     const c = scopeCost(list);
-    const multiple = opts.short === 'only' ? false : selectedIds.length + (opts.short === 'with' && shortPreset ? 1 : 0) > 1;
+    const multiple = isShortOnly() ? false : selectedIds.length + (opts.short === 'with' && shortPreset ? 1 : 0) > 1;
     $('#costShort').textContent = multiple ? trUi('patterns.costNote') : trUi('m341', [jpy(c)]);
     el.textContent = `${trUi('m343', [jpy(c), c.asr_minutes, reuseAnalysis && estimate.analysis?.transcript_cached ? trUi('m342') : '', formatNumber(c.llm_input_tokens), serverText(c.basis)])}${multiple ? ` ${trUi('patterns.costNote')}` : ''}`;
     updateSums();
@@ -1595,13 +1606,29 @@ async function project(id, showSettings = false) {
     showCost();
   });
   const seriesLabels = (n) => n === 2 ? [trUi('m344'), trUi('m345')] : n === 3 ? [trUi('m344'), trUi('m346'), trUi('m345')] : Array.from({ length: n }, (_, i) => trUi('m347', [i + 1]));
+  const shortCountValid = () => {
+    const input = $('#shortCount'), n = Number(input?.value);
+    return !!input && input.value !== '' && Number.isInteger(n) && n >= 1 && n <= 30;
+  };
+  const showShortCountError = () => {
+    const input = $('#shortCount'); if (!input) return;
+    const invalid = opts.short !== 'off' && !shortCountValid();
+    input.setAttribute('aria-invalid', String(invalid));
+    $('#shortCountError').hidden = !invalid;
+    const message = $('#genMsg');
+    if (!invalid && message.dataset.shortCountError) { message.innerHTML = ''; delete message.dataset.shortCountError; }
+  };
   const showSeries = () => {
-    const on = opts.series && !(opts.short === 'only' && shortPreset), byParts = opts.series_by === 'parts', min = Number(opts.part_minutes), parts = Number(opts.parts);
+    const only = isShortOnly(), on = opts.series && !only, byParts = opts.series_by === 'parts', min = Number(opts.part_minutes), parts = Number(opts.parts);
     $('#partMin').disabled = !on || byParts; $('#partCount').disabled = !on || !byParts;
     $$('input[name=seriesBy]').forEach(r => { r.disabled = !on; });
     $('#seriesHow').hidden = !on; updateSums();
     const el = $('#seriesInfo');
-    if (!on) { $('#gen').textContent = trUi('m291'); el.textContent = trUi('m348'); return; }
+    if (!on) {
+      $('#gen').textContent = only ? (shortCountValid() ? trUi('short.generateCount', [opts.short_count]) : trUi('short.generate')) : trUi('m291');
+      el.textContent = only ? trUi('short.seriesUnavailable') : trUi('m348');
+      return;
+    }
     $('#gen').textContent = byParts && parts >= 2 ? trUi('m349', [seriesLabels(parts).length, seriesLabels(parts).slice(0, 3).join(trUi('m329')), parts > 3 ? '…' : '']) : trUi('m350');
     if (!estimate) { el.textContent = trUi('m351'); return; }
     // the length after jump cuts is known once the video has been transcribed (any earlier generation); otherwise the raw length is used
@@ -1645,10 +1672,14 @@ async function project(id, showSettings = false) {
     $$('#presets .preset').forEach((card, i) => { const icon = card.querySelector('.lp-card-icon'), html = layoutIcon(mainPresets[i]); if (icon && html) icon.outerHTML = html; });
     showLayout();
   });
+  let refreshSpeakerAvailability = () => {};
   const showShort = () => {
-    const only = opts.short === 'only' && !!shortPreset, grid = $('#presets');
+    const only = isShortOnly(), grid = $('#presets');
     grid.classList.toggle('muted-box', only); grid.inert = only; $('#shortOnlyNote').hidden = !only;
     $('#shortSettingsNote').hidden = !only;
+    $('#seriesSw').disabled = only;
+    if ($('#enhanceBtn')) $('#enhanceBtn').disabled = only;
+    showShortCountError();
     const unused = [
       $('[data-group="output"]'), $('[data-group="series"]'), $('[data-group="speaker"]'),
       $('#shortBumpers'), $('#shortKit'), $('#shortCardImages'), $('#tsukkomiStyleBox'),
@@ -1662,11 +1693,15 @@ async function project(id, showSettings = false) {
       if (only) el.setAttribute('aria-disabled', 'true');
       else el.removeAttribute('aria-disabled');
     }
+    refreshSpeakerAvailability();
     showSeries();
   };
   showShort();
   $('#shortMode')?.addEventListener('change', () => { const v = $$('#shortMode fluent-radio').find(r => r.checked)?.value; if (v && v !== opts.short) { opts.short = v; $('#shortCountRow').hidden = v === 'off'; saveOpts(); showShort(); showCost(); } });
-  $('#shortCount')?.addEventListener('input', () => { const n = Number($('#shortCount').value); if (Number.isInteger(n) && n >= 1 && n <= 30) { opts.short_count = n; saveOpts(); } });
+  $('#shortCount')?.addEventListener('input', () => {
+    if (shortCountValid()) { opts.short_count = Number($('#shortCount').value); saveOpts(); }
+    showShortCountError(); showSeries();
+  });
   $('#maskWords').addEventListener('input', () => {
     opts.mask_words = $('#maskWords').value.split(/[,、，\n]/).map(s => s.trim()).filter(Boolean);
     clearTimeout(maskSaveTimer); maskSaveTimer = setTimeout(saveOpts, 250);
@@ -1685,7 +1720,7 @@ async function project(id, showSettings = false) {
     clearTimeout(maskSaveTimer); maskSaveTimer = setTimeout(saveOpts, 250);
   });
   $('#todayAgendaSw').addEventListener('change', (e) => { opts.today_agenda = e.target.checked; saveOpts(); });
-  wireSpeakerIntroduction($('#speakerIntroduction'), {
+  refreshSpeakerAvailability = wireSpeakerIntroduction($('#speakerIntroduction'), {
     value: opts.speaker_introduction, assets, esc, api, errorMessage, onChange: () => saveOpts(),
     landscape: () => {
       const media = (assets.find(a => a.audio_ref && a.media.audio_channels > 0) ?? assets.find(a => a.role === 'main') ?? assets[0])?.media;
@@ -2071,6 +2106,7 @@ async function project(id, showSettings = false) {
     choose(r);
   }));
   $('#gen').addEventListener('click', async () => {
+    delete $('#genMsg').dataset.shortCountError;
     if (notReady) {
       $('#genMsg').innerHTML = info(`${notReady}。`, 'warning');
       setPanelOpen($('.step-col[data-panel="source"]'), true);
@@ -2085,7 +2121,18 @@ async function project(id, showSettings = false) {
       return;
     }
     const { series, series_by, parts, part_minutes, short, ...rest } = opts;
-    const options = { ...rest, parts: series && series_by === 'parts' ? Number(parts) : null, part_minutes: series && series_by !== 'parts' ? Number(part_minutes) : null, reuse_analysis: reuseAnalysis };
+    if (shortPreset && short !== 'off' && !shortCountValid()) {
+      showShortCountError();
+      $('#genMsg').innerHTML = info(trUi('short.countInvalid'), 'warning');
+      $('#genMsg').dataset.shortCountError = 'true';
+      setPanelOpen($('.step-col[data-panel="pattern"]'), true);
+      $('#shortCount').focus();
+      return;
+    }
+    const only = isShortOnly();
+    const options = { ...rest, parts: !only && series && series_by === 'parts' ? Number(parts) : null, part_minutes: !only && series && series_by !== 'parts' ? Number(part_minutes) : null,
+      tsukkomi: only && !shortPreset.telop.types.includes('tsukkomi') ? false : rest.tsukkomi,
+      speaker_introduction: only ? null : rest.speaker_introduction, reuse_analysis: reuseAnalysis };
     if ((!shortPreset || short !== 'only') && !selectedIds.length) {
       $('#genMsg').innerHTML = info(trUi('patterns.required'), 'warning');
       setPanelOpen($('.step-col[data-panel="pattern"]'), true);

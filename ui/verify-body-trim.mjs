@@ -202,6 +202,31 @@ try {
   await page.waitForTimeout(400);
   assert.equal(writes.filter(w => w.path.endsWith('/speaker-scene')).length, searchCount, 'a saved nonzero time is not automatically replaced');
 
+  await page.locator('#speakerTime').fill('0');
+  await page.locator('#speakerTime').blur();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  let releaseShortSearch;
+  sceneWait = new Promise(resolve => { releaseShortSearch = resolve; });
+  const searchBeforeShort = page.waitForRequest(req => req.url().endsWith('/speaker-scene'));
+  await page.locator('#speakerFind').click();
+  await searchBeforeShort;
+  await page.locator('#shortMode fluent-radio[value="only"]').click();
+  releaseShortSearch();
+  await page.waitForFunction(() => document.querySelector('#speakerSearchMsg')?.textContent === '', null, { timeout: 3000 });
+  assert.equal(await page.locator('#speakerSuggestion').isHidden(), true, 'switching to shorts cancels a speaker search');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  const searchesInShortMode = writes.filter(w => w.path.endsWith('/speaker-scene')).length;
+  await page.reload();
+  await page.locator('#speakerEnabled').waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(writes.filter(w => w.path.endsWith('/speaker-scene')).length, searchesInShortMode,
+    'a disabled speaker section does not start automatic analysis after reload');
+  await page.locator('#shortMode fluent-radio[value="off"]').click();
+  await page.waitForFunction(() => document.querySelector('#speakerSearchMsg')?.textContent.includes('候補：5秒') &&
+    document.querySelector('#speakerUseScene') && !document.querySelector('#speakerUseScene').disabled);
+  await page.locator('#speakerUseScene').click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+
   let releaseScene;
   sceneWait = new Promise(resolve => { releaseScene = resolve; });
   const searchBeforeClose = page.waitForRequest(req => req.url().endsWith('/speaker-scene'));
@@ -356,6 +381,9 @@ try {
   await page.locator('#seriesSw').click();
   await page.waitForFunction(() => document.querySelector('#seriesSw').checked &&
     document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
+  await page.locator('#cardsSw').click();
+  await page.locator('#tsukkomi').click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
   const beforeShortOnly = structuredClone(project.generation_settings);
   await page.locator('#shortMode fluent-radio[value="only"]').click();
   const unusedShortControls = [
@@ -368,7 +396,7 @@ try {
     '#maskWords', '#bgmFile', '#useSharedBgm', '#sharedBgmFile',
     '#sceneDescriptionsSw', '#programName', '#todayAgendaSw', '#analysisReuse', '#gen',
   ];
-  const checkShortSettings = async () => {
+  const checkShortSettings = async (count = 3) => {
     assert.equal(await page.locator('#shortSettingsNote').isVisible(), true);
     for (const selector of ['[data-group="output"]', '[data-group="series"]', '[data-group="speaker"]', '#shortBumpers', '#shortKit', '#shortCardImages']) {
       assert.equal(await page.locator(selector).evaluate(el => el.classList.contains('muted-box') && el.getAttribute('aria-disabled') === 'true' && !el.hidden), true,
@@ -380,8 +408,16 @@ try {
     for (const selector of usableShortControls) {
       assert.equal(await page.locator(selector).evaluate(el => !!el.closest('[inert]')), false, `${selector} still works for shorts`);
     }
-    assert.equal(await page.locator('#gen').innerText(), '候補を3本つくる', 'ignored series does not change the generate label');
+    assert.equal(await page.locator('#seriesSw').evaluate(el => el.disabled), true, 'the series switch is disabled');
+    assert.equal(await page.locator('#partCount').isDisabled(), true, 'the series count is disabled');
+    assert.equal(await page.locator('#shortCount').isEnabled(), true, 'the short count remains editable');
+    assert.equal(await page.locator('#gen').innerText(), `候補を最大${count}本つくる`, 'the generate label reflects the short count, not the series count');
+    assert.match(await page.locator('#seriesInfo').textContent(), /2\. パターンを選ぶ/);
     assert.match(await page.locator('#costShort').innerText(), /2\.0/, 'shorts use the selected scope, not the ignored full-series scope');
+    assert.match(await page.locator('#sum-pack').textContent(), /場面転換カード ショートでは使用しません/);
+    assert.match(await page.locator('#sum-pack').textContent(), /ツッコミ ショートでは使用しません/);
+    assert.match(await page.locator('#sum-pack').textContent(), /上部のシーン説明 あり/);
+    assert.match(await page.locator('#sum-pack').textContent(), /今日のテーマ あり/);
   };
   await checkShortSettings();
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
@@ -389,6 +425,30 @@ try {
   await page.reload();
   await firstPattern.waitFor();
   await checkShortSettings();
+  for (const count of [1, 30, 7]) {
+    const savedCount = page.waitForResponse(r => r.url().endsWith('/generation-settings') &&
+      r.request().method() === 'PUT' && r.request().postDataJSON().short_count === count && r.ok());
+    await page.locator('#shortCount').fill(String(count));
+    await savedCount;
+    assert.equal(project.generation_settings.short_count, count);
+    assert.equal(await page.locator('#gen').innerText(), `候補を最大${count}本つくる`);
+  }
+  const jobsBeforeInvalidCount = writes.filter(w => w.path.endsWith('/jobs')).length;
+  for (const invalid of ['', '0', '31', '1.5']) {
+    await page.locator('#shortCount').fill(invalid);
+    assert.equal(await page.locator('#shortCount').getAttribute('aria-invalid'), 'true');
+    assert.equal(await page.locator('#shortCountError').isVisible(), true);
+    await page.locator('#gen').click();
+    assert.match(await page.locator('#genMsg').innerText(), /1〜30/);
+    assert.equal(writes.filter(w => w.path.endsWith('/jobs')).length, jobsBeforeInvalidCount, 'invalid counts cannot start a job');
+  }
+  await page.locator('#shortMode fluent-radio[value="off"]').click();
+  assert.equal(await page.locator('#shortCountError').isHidden(), true, 'an unused short count does not block the normal mode');
+  assert.equal(await page.locator('#genMsg').innerText(), '', 'the no-longer-applicable count warning is cleared');
+  await page.locator('#shortMode fluent-radio[value="only"]').click();
+  assert.equal(await page.locator('#shortCountError').isVisible(), true, 'the invalid count must be corrected when shorts are enabled');
+  await page.locator('#shortCount').fill('7');
+  assert.equal(await page.locator('#shortCountError').isHidden(), true);
   await packGroup.locator('summary').first().click();
   await page.locator('#cardsSw').click({ force: true });
   assert.equal(await page.locator('#cardsSw').evaluate(el => el.checked), beforeShortOnly.scene_cards, 'mouse input cannot toggle an inert Fluent switch');
@@ -401,10 +461,11 @@ try {
   await page.waitForFunction(old => document.querySelector('#sfx').checked !== old &&
     document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'), oldSfx);
   assert.equal(project.generation_settings.sfx, !oldSfx, 'usable settings still accept and save input');
-  brandKit = { registered: true, opening: { path: 'Opening.mp4', width: 1080, height: 1920, duration: 2 }, closing: null };
+  brandKit = { registered: true, opening: { path: 'Opening.mp4', width: 1080, height: 1920, duration: 2, needs: true }, closing: null };
   await page.reload();
   await firstPattern.waitFor();
-  await checkShortSettings();
+  await checkShortSettings(7);
+  assert.equal(await page.locator('#enhanceBtn').evaluate(el => el.disabled), true, 'unused bumper enhancement is disabled');
   for (const mode of ['with', 'off']) {
     await page.locator(`#shortMode fluent-radio[value="${mode}"]`).click();
     assert.equal(await page.locator('#shortSettingsNote').isHidden(), true);
@@ -416,17 +477,30 @@ try {
     assert.equal(await page.locator('#partMin').isDisabled(), true, 'restoring keeps the series input dependency');
     assert.equal(await page.locator('#openingSw').evaluate(el => el.disabled), false, 'a registered bumper becomes operable again');
     assert.equal(await page.locator('#closingSw').evaluate(el => el.disabled), true, 'a missing bumper stays disabled');
-    assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => el.disabled), true, 'an off switch keeps its style disabled');
+    assert.equal(await page.locator('#enhanceBtn').evaluate(el => el.disabled), false, 'bumper enhancement is restored');
+    assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => !!el.disabled), false, 'the enabled quip style is restored');
+    assert.match(await page.locator('#sum-pack').textContent(), /場面転換カード あり/, 'the saved packaging setting is shown again');
   }
   brandKit = { registered: false, opening: null, closing: null };
-  await page.locator('#seriesSw').click();
   await page.locator('#shortMode fluent-radio[value="only"]').click();
   await page.locator('#gen').click();
   await page.waitForURL('**/#/job/j-scope');
-  assert.deepEqual(writes.filter(w => w.path.endsWith('/jobs')).at(-1).body.preset_ids, ['P12']);
+  const shortOnlyJob = writes.filter(w => w.path.endsWith('/jobs')).at(-1).body;
+  assert.deepEqual(shortOnlyJob.preset_ids, ['P12']);
+  assert.equal(shortOnlyJob.options.short_count, 7, 'the selected short count reaches the job');
+  assert.equal(shortOnlyJob.options.parts, null, 'the saved series count is not submitted for shorts alone');
+  assert.equal(shortOnlyJob.options.part_minutes, null);
+  assert.equal(shortOnlyJob.options.tsukkomi, false, 'unused quips are not submitted for shorts alone');
+  assert.equal(shortOnlyJob.options.speaker_introduction, null, 'unused speaker settings are not submitted for shorts alone');
+  assert.equal(project.generation_settings.series, true, 'the series setting remains saved for other modes');
+  assert.equal(project.generation_settings.tsukkomi, true, 'the quip setting remains saved for other modes');
   await page.goto(`${base}/#/p/p-trim`);
   await firstPattern.waitFor();
   await page.locator('#shortMode fluent-radio[value="off"]').click();
+  if (!await packGroup.evaluate(el => el.open)) await packGroup.locator('summary').first().click();
+  await page.locator('#tsukkomi').click();
+  assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => el.disabled), true, 'an off switch keeps its style disabled');
+  await page.locator('#seriesSw').click();
   await firstPattern.click();
   writes.splice(0, writes.length);
   assert.equal(await trimGroup.evaluate(el => el.open), false, 'trim starts compact when unused');
@@ -642,6 +716,7 @@ try {
   const combinedJob = writes.filter(w => w.path.endsWith('/jobs')).at(-1);
   assert.deepEqual(combinedJob.body.preset_ids, [preset.id, shortPreset.id]);
   assert.ok(combinedJob.body.options.parts || combinedJob.body.options.part_minutes);
+  assert.equal(combinedJob.body.options.short_count, 7, 'the count also reaches a short made with a main pattern');
   assert.equal(project.body_trim.start, 4, 'generating both does not clear trim');
   await page.goto(`${base}/#/p/p-trim`);
   await page.locator('#seriesSw').waitFor();
@@ -668,12 +743,17 @@ try {
   await page.locator('#trim-analyze').waitFor();
 
   const settingsTitles = { en: '3. Edit settings', ko: '3. 편집 설정', 'zh-CN': '3. 编辑设置', ja: '3. 編集設定' };
+  const shortCountLabels = { en: 'Create up to 7 candidates', ko: '후보 최대 7개 만들기', 'zh-CN': '最多制作 7 条候选短视频', ja: '候補を最大7本つくる' };
+  await page.locator('#shortMode fluent-radio[value="only"]').click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   for (const locale of ['en', 'ko', 'zh-CN', 'ja']) {
     await page.locator(`#ui-language [data-language="${locale}"]`).click();
     await page.waitForFunction(({ locale: l, title }) => document.documentElement.lang === l &&
       document.querySelector('#h-gen')?.textContent.trim() === title && !document.querySelector('#trim-analyze')?.disabled,
     { locale, title: settingsTitles[locale] });
     assert.equal(await page.locator('#h-gen').innerText(), settingsTitles[locale]);
+    assert.equal(await page.locator('#gen').innerText(), shortCountLabels[locale]);
+    assert.equal(await page.locator('#seriesSw').evaluate(el => el.disabled), true);
     assert.equal(await panel('settings').locator('#trim-title').count(), 1);
     assert.ok(await page.locator('#trim-title').innerText());
   }

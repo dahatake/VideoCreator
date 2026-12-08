@@ -6,6 +6,8 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
   const videos = assets.filter(a => a.media.width > 0 && a.media.height > 0);
   const group = root.closest('[data-group="speaker"]');
   const $ = selector => root.querySelector(selector);
+  const available = () => !root.closest('[inert]');
+  let wasAvailable = available();
   const labels = () => ({ x: trUi('speaker.x'), y: trUi('speaker.y'), width: trUi('speaker.width'), height: trUi('speaker.height') });
   const originalMedia = () => {
     const asset = videos.find(a => a.id === value.asset_id);
@@ -51,15 +53,15 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
   }
   function scheduleAutoSearch() {
     clearTimeout(autoTimer);
-    if (!root.isConnected || group && !group.open || value.source_t !== 0 || !canSearch()) return;
+    if (!root.isConnected || !available() || group && !group.open || value.source_t !== 0 || !canSearch()) return;
     autoTimer = setTimeout(() => {
       autoTimer = null;
-      if (root.isConnected && (!group || group.open) && value.source_t === 0 && canSearch()) findScene();
+      if (root.isConnected && available() && (!group || group.open) && value.source_t === 0 && canSearch()) findScene();
     }, 300);
   }
   async function findScene() {
     cancelSearch();
-    if (!canSearch()) return;
+    if (!available() || !canSearch()) return;
     const active = { controller: new AbortController(), timedOut: false };
     const signature = searchSignature();
     search = active;
@@ -156,7 +158,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
   function loadFrame() {
     clearFrame();
     const revision = frameRequest;
-    if (!value.enabled || !value.asset_id) return;
+    if (!available() || !value.enabled || !value.asset_id) return;
     $('#speakerFrameMsg').textContent = trUi('speaker.loading');
     const next = new Image();
     next.onload = () => {
@@ -307,4 +309,11 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
   root.addEventListener('pointercancel', () => { drag = null; });
   group?.addEventListener('toggle', () => { if (group.open) scheduleAutoSearch(); else cancelSearch(); });
   render();
+  return () => {
+    const active = available();
+    if (active === wasAvailable) return;
+    wasAvailable = active;
+    if (!active) { clearTimeout(seekTimer); cancelSearch(); clearFrame(); }
+    else { loadFrame(); scheduleAutoSearch(); }
+  };
 }

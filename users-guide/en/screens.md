@@ -160,6 +160,8 @@ What each numbered callout does:
 | 3 | Make together | Runs after the selected patterns and reuses transcription and analysis. When making, also set the count (1–30, default 3) |
 | 4 | Description | 1080×1920, 15–60 s, hook in the first 2 s. Orientation, series and insert settings are not used |
 
+When making only shorts, set the maximum count (1–30) here. Series splitting, output orientation, landscape people focus, speaker introductions, openings/closings, scene cards and quips are disabled in “3. Edit settings”. Their saved values return when switching to another mode.
+
 ### Right: edit settings
 
 #### Trim the beginning and end

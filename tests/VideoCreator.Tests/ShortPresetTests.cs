@@ -90,7 +90,9 @@ public sealed class ShortPresetTests : IAsyncLifetime
         var s = P12.Apply(o);
         Assert.Null(s.SpeakerIntroduction);
         Assert.Equal(("portrait", false, false, false, null, "telop"), (s.Orientation, s.Opening, s.Closing, s.SceneCards, s.Parts, s.TsukkomiStyle));
+        Assert.False(s.Tsukkomi);
         Assert.False(s.IsSeries);
+        Assert.True((P12 with { Telop = P12.Telop with { Types = ["tsukkomi"] } }).Apply(o).Tsukkomi);
         Assert.Same(o, Fixtures.Presets["P6"].Apply(o));
     }
 
@@ -117,7 +119,7 @@ public sealed class ShortPresetTests : IAsyncLifetime
     public async Task Choosing_a_template_and_the_short_queues_two_linked_jobs()
     {
         AddLandscapeSource();
-        using var response = await Start(["P6", "P12"], new { opening = false, closing = false, orientation = "landscape", bgm = "none", reuse_analysis = false });
+        using var response = await Start(["P6", "P12"], new { opening = false, closing = false, orientation = "landscape", bgm = "none", tsukkomi = true, reuse_analysis = false });
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var mainId = body.GetProperty("job_id").GetString()!;
@@ -131,8 +133,10 @@ public sealed class ShortPresetTests : IAsyncLifetime
         Assert.Equal(["P12"], shorts.PresetIds);
         Assert.Equal(mainId, shorts.CompanionJobId);
         Assert.Equal("landscape", main.Options.Orientation);
+        Assert.True(main.Options.Tsukkomi);
         Assert.False(main.Options.ReuseAnalysis);
         Assert.Equal("portrait", shorts.Options.Orientation);
+        Assert.False(shorts.Options.Tsukkomi);
         Assert.True(shorts.Options.ReuseAnalysis);
         Assert.Equal(0, shorts.Cost!.AsrMinutes); // the source is transcribed once, by the first job
     }
@@ -192,6 +196,46 @@ public sealed class ShortPresetTests : IAsyncLifetime
         Assert.False(body.TryGetProperty("companion_job_id", out _));
         var job = Rt.Store.Get<Job>(Kinds.Job, body.GetProperty("job_id").GetString()!)!;
         Assert.Equal(("portrait", false, false, null), (job.Options.Orientation, job.Options.Opening, job.Options.Closing, job.CompanionJobId));
+    }
+
+    [Fact]
+    public async Task Short_alone_ignores_unavailable_speaker_settings_but_preserves_them()
+    {
+        AddLandscapeSource();
+        var intro = new SpeakerIntroduction
+        {
+            Enabled = true, AssetId = "missing-source",
+            People = [new() { Name = "Person", Title = "Speaker" }],
+        };
+        var settings = new ProjectGenerationSettings
+        {
+            PresetId = "P6", Short = "only", ShortCount = 7, Series = true, Parts = 3, SpeakerIntroduction = intro,
+        };
+        using (var saved = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings", settings, VideoCreator.Json.Options, Ct))
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(VideoCreator.Json.Serialize(intro), VideoCreator.Json.Serialize(Rt.Store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction));
+        using (var invalid = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings",
+            settings with { SpeakerIntroduction = intro with { People = [null!] } }, VideoCreator.Json.Options, Ct))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        using (var withMain = await _http.PutAsJsonAsync($"/api/projects/{_id}/generation-settings", settings with { Short = "with" }, VideoCreator.Json.Options, Ct))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, withMain.StatusCode);
+
+        var options = new JobOptions { Bgm = "none", ShortCount = 7, Parts = 3, Tsukkomi = true, SpeakerIntroduction = intro };
+        using var shortOnly = await _http.PostAsJsonAsync($"/api/projects/{_id}/jobs",
+            new { preset_ids = new[] { "P12" }, options }, VideoCreator.Json.Options, Ct);
+        Assert.Equal(HttpStatusCode.Accepted, shortOnly.StatusCode);
+        var body = await shortOnly.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var job = Rt.Store.Get<Job>(Kinds.Job, body.GetProperty("job_id").GetString()!)!;
+        Assert.Equal(7, job.Options.ShortCount);
+        Assert.Null(job.Options.Parts);
+        Assert.False(job.Options.Tsukkomi);
+        Assert.Null(job.Options.SpeakerIntroduction);
+
+        using var combined = await _http.PostAsJsonAsync($"/api/projects/{_id}/jobs",
+            new { preset_ids = new[] { "P6", "P12" }, options }, VideoCreator.Json.Options, Ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, combined.StatusCode);
+        Assert.Equal("E-SPEAKER-INTRO", (await combined.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("error").GetProperty("code").GetString());
+        Assert.Single(Rt.Store.List<Job>(Kinds.Job, _id));
     }
 
     [Fact] // validation of either group fails the whole request: nothing is queued

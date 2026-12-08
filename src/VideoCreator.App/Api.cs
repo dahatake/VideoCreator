@@ -432,7 +432,9 @@ public static class Api
                 if (settings.ProgramName is null || settings.ProgramName.Trim().Length > JobOptions.MaxProgramName)
                     return Error(422, "E-VALIDATION", $"番組名は{JobOptions.MaxProgramName}文字以内で入力してください");
                 settings = settings with { ProgramName = settings.ProgramName.Trim() };
-                if (Planning.SpeakerIntroductionPlanner.Validate(settings.SpeakerIntroduction, rt.Store.Assets(id)) is { } speakerError)
+                var intro = settings.Short == "only" && rt.Presets.Values.Any(candidate => candidate.Short && candidate.Available) && settings.SpeakerIntroduction is { } savedIntro
+                    ? savedIntro with { Enabled = false } : settings.SpeakerIntroduction;
+                if (Planning.SpeakerIntroductionPlanner.Validate(intro, rt.Store.Assets(id)) is { } speakerError)
                     return Error(422, "E-SPEAKER-INTRO", speakerError);
                 p = p with { GenerationSettings = settings };
                 rt.Store.Put(Kinds.Project, id, null, p);
@@ -1558,8 +1560,9 @@ public static class Api
         if (shorts.Count > 0) groups.Add(shorts);
         var assets = rt.Store.Assets(projectId);
         if (assets.Count == 0) return Error(422, "E-ING-UNSUPPORTED", "素材を追加してください");
-        if (Planning.SpeakerIntroductionPlanner.Validate(options.SpeakerIntroduction, assets) is { } speakerError)
-            return Error(422, "E-SPEAKER-INTRO", speakerError);
+        foreach (var ids in groups)
+            if (Planning.SpeakerIntroductionPlanner.Validate(rt.Presets[ids[0]].Apply(options).SpeakerIntroduction, assets) is { } speakerError)
+                return Error(422, "E-SPEAKER-INTRO", speakerError);
         if (options.BodyTrim is { } trim && (Planning.BodyTrimmer.Main(assets) is not { } picture || !Planning.BodyTrimmer.Valid(trim, picture)))
             return Error(422, "E-TRIM-RANGE", "主動画が変わったか本編範囲が不正です。範囲を指定し直してください。");
         var rights = rt.Store.List<RightsConfirmation>(Kinds.Rights, projectId).Select(r => r.AssetId).ToHashSet();

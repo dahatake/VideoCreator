@@ -49,6 +49,23 @@ public sealed class ApiErrorTests : IAsyncLifetime
         Headers = { { "X-VideoCreator", "1" } },
     };
 
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/js/app.js")]
+    [InlineData("/css/app.css")]
+    public async Task Ui_assets_are_revalidated_on_navigation(string path)
+    {
+        using var first = await _http.GetAsync(path, Ct);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.True(first.Headers.CacheControl?.NoCache);
+        Assert.NotNull(first.Headers.ETag);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.IfNoneMatch.Add(first.Headers.ETag);
+        using var cached = await _http.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.NotModified, cached.StatusCode);
+        Assert.True(cached.Headers.CacheControl?.NoCache);
+    }
+
     [Fact]
     public async Task Bodyless_api_errors_answer_in_the_api_error_shape()
     {

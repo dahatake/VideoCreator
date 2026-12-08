@@ -163,6 +163,7 @@ public sealed record Preset
     public JobOptions Apply(JobOptions o) => !Short ? o : o with
     {
         Orientation = "portrait", Parts = null, PartMinutes = null, Opening = false, Closing = false, SceneCards = false, SpeakerIntroduction = null,
+        Tsukkomi = o.Tsukkomi && HasTelop("tsukkomi"),
         TsukkomiStyle = o.Tsukkomi ? "telop" : o.TsukkomiStyle,
     };
 
