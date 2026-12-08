@@ -1191,6 +1191,7 @@ async function project(id, showSettings = false) {
         <h2 id="h-gen"><button type="button" class="step-toggle" aria-expanded="true" aria-controls="settings-panel"><span>${trUi('m290')}</span><span class="step-toggle-icon" aria-hidden="true"></span></button></h2>
         <div class="step-content" id="settings-panel">
         <div id="settingsSaveMsg" aria-live="polite"></div>
+        <p class="caption" id="shortSettingsNote" hidden>${trUi('short.settingsNote')}</p>
         <div class="col-body stack" style="gap:var(--s8)">
         ${trimMain ? group('trim', trUi('trim.title'), `
           <p class="caption">${trUi('trim.help')}</p>
@@ -1292,9 +1293,11 @@ async function project(id, showSettings = false) {
               <div id="enhStatus" aria-live="polite"></div>
               ${pending.length && kitView.enhance?.state !== 'running' && !pending.every(x => x.enhancement) ? `<p class="caption warnc">${trUi('m233')}<fluent-button size="small" id="enhanceBtn">${trUi('m234')}</fluent-button></p>` : ''}`;
           })()}
+          <div class="stack" id="shortBumpers">
           ${field(trUi('m238'), `<fluent-switch slot="input" id="openingSw" ${opts.opening ? 'checked' : ''} ${kitView.opening ? '' : 'disabled'}></fluent-switch>`)}
           ${field(trUi('m239'), `<fluent-switch slot="input" id="closingSw" ${opts.closing ? 'checked' : ''} ${kitView.closing ? '' : 'disabled'}></fluent-switch>`)}
           ${field(trUi('m240'), `<fluent-switch slot="input" id="cardsSw" ${opts.scene_cards ? 'checked' : ''}></fluent-switch>`)}
+          </div>
           ${field(trUi('sceneDescription.title'), `<fluent-switch slot="input" id="sceneDescriptionsSw" aria-describedby="sceneDescriptionsHelp" ${opts.scene_descriptions ? 'checked' : ''}></fluent-switch>`)}
           <p class="caption" id="sceneDescriptionsHelp">${trUi('sceneDescription.help')}</p>
           <label class="caption" id="programNameRow" style="margin-left:16px" ${opts.scene_descriptions ? '' : 'hidden'}>${trUi('sceneDescription.program')}<input type="text" class="native" id="programName" maxlength="40" style="display:block;width:100%;margin-top:4px" value="${esc(opts.program_name)}" placeholder="${trUi('sceneDescription.programPlaceholder')}"></label>
@@ -1309,7 +1312,7 @@ async function project(id, showSettings = false) {
               ${field(trUi('m206'), '<fluent-radio slot="input" value="card"></fluent-radio>')}
             </fluent-radio-group>
           </div>
-          <details><summary class="caption">${kitView.registered ? trUi('m241') : trUi('m242')}</summary>
+          <details id="shortKit"><summary class="caption">${kitView.registered ? trUi('m241') : trUi('m242')}</summary>
             <form id="kitForm" class="stack" style="margin-top:8px">
               <p class="caption">${trUi('m265')}</p>
               <fluent-text-input id="kitPath" placeholder="C:\\Work\\HubRadio\\OpeningClosing" value="${esc(kitView.kit?.sources?.[0] ?? '')}" aria-label="${trUi('m266')}"></fluent-text-input>
@@ -1319,7 +1322,7 @@ async function project(id, showSettings = false) {
               ${field(trUi('m244'), '<fluent-checkbox slot="input" id="kitRights"></fluent-checkbox>')}
               <div class="row"><fluent-button type="submit" size="small">${trUi('m268')}</fluent-button>${kitView.registered ? `<fluent-button size="small" id="kitClear" type="button">${trUi('m245')}</fluent-button>` : ''}</div><div id="kitMsg"></div>
             </form></details>
-          <div class="stack" style="margin-top:4px">
+          <div class="stack" id="shortCardImages" style="margin-top:4px">
             <b id="cardMakeLabel">${trUi('m269')}</b>
             <details class="help"><summary class="caption">${trUi('m270')}</summary>
             <p class="caption">${trUi('m271')}</p></details>
@@ -1553,7 +1556,7 @@ async function project(id, showSettings = false) {
       currentTrim ? trUi('trim.range', [currentTrim.start, currentTrim.end]) : trUi('trim.off'));
     set('output', orientationLabel(opts.orientation));
     set('series', !opts.series ? trUi('m316') : opts.series_by === 'parts' ? trUi('m317', [opts.parts]) : trUi('m318', [opts.part_minutes]));
-    set('scope', opts.series ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
+    set('scope', opts.series && !(opts.short === 'only' && shortPreset) ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
     const bgm = $('#bgm'), bgmName = opts.bgm === 'auto' ? trUi('m169') : opts.bgm === 'none' ? trUi('m041') : opts.bgm === 'scene' ? trUi('m320') : bgm?.selectedOptions[0]?.textContent.trim() ?? trUi('m321');
     set('sound', [`BGM ${bgmName}`, trUi('m324', [opts.sfx ? trUi('m322') : trUi('m323')]), ...(opts.mask_words.length ? [trUi('m328', [opts.mask_words.length])] : [])].join(trUi('m329')));
     set('pack', [trUi('m331', [!kitView.opening ? trUi('m230') : opts.opening ? trUi('m330') : trUi('m041')]), trUi('m332', [!kitView.closing ? trUi('m230') : opts.closing ? trUi('m330') : trUi('m041')]), trUi('m333', [opts.scene_cards ? trUi('m330') : trUi('m041')]), trUi('sceneDescription.summary', [opts.scene_descriptions ? (opts.program_name ? `${trUi('m330')} (${trUi('sceneDescription.programSummary', [opts.program_name])})` : trUi('m330')) : trUi('m041')]), trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]), opts.tsukkomi ? trUi('m326', [{ telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327')].join(trUi('m329')));
@@ -1564,7 +1567,7 @@ async function project(id, showSettings = false) {
     groupState[g.dataset.group] = g.open;
     saveGroupState();
   }));
-  const scopeCost = (list) => (list.find(s => s.scope === (opts.series ? 'full' : opts.scope)) ?? list[1]).cost;
+  const scopeCost = (list) => (list.find(s => s.scope === (opts.series && !(opts.short === 'only' && shortPreset) ? 'full' : opts.scope)) ?? list[1]).cost;
   const showAnalysis = () => {
     const el = $('#analysisInfo'); if (!el) return;
     const a = estimate?.analysis;
@@ -1593,7 +1596,7 @@ async function project(id, showSettings = false) {
   });
   const seriesLabels = (n) => n === 2 ? [trUi('m344'), trUi('m345')] : n === 3 ? [trUi('m344'), trUi('m346'), trUi('m345')] : Array.from({ length: n }, (_, i) => trUi('m347', [i + 1]));
   const showSeries = () => {
-    const on = opts.series, byParts = opts.series_by === 'parts', min = Number(opts.part_minutes), parts = Number(opts.parts);
+    const on = opts.series && !(opts.short === 'only' && shortPreset), byParts = opts.series_by === 'parts', min = Number(opts.part_minutes), parts = Number(opts.parts);
     $('#partMin').disabled = !on || byParts; $('#partCount').disabled = !on || !byParts;
     $$('input[name=seriesBy]').forEach(r => { r.disabled = !on; });
     $('#seriesHow').hidden = !on; updateSums();
@@ -1645,6 +1648,21 @@ async function project(id, showSettings = false) {
   const showShort = () => {
     const only = opts.short === 'only' && !!shortPreset, grid = $('#presets');
     grid.classList.toggle('muted-box', only); grid.inert = only; $('#shortOnlyNote').hidden = !only;
+    $('#shortSettingsNote').hidden = !only;
+    const unused = [
+      $('[data-group="output"]'), $('[data-group="series"]'), $('[data-group="speaker"]'),
+      $('#shortBumpers'), $('#shortKit'), $('#shortCardImages'), $('#tsukkomiStyleBox'),
+      ...(!shortPreset?.telop.types.includes('tsukkomi') ? [$('#tsukkomi').closest('fluent-field')] : []),
+    ];
+    for (const el of unused) {
+      // Inert also covers Fluent shadow controls and controls updated by pending async work.
+      const body = el.classList.contains('setgroup') ? $('.setgroup-body', el) : el;
+      body.inert = only;
+      el.classList.toggle('muted-box', only);
+      if (only) el.setAttribute('aria-disabled', 'true');
+      else el.removeAttribute('aria-disabled');
+    }
+    showSeries();
   };
   showShort();
   $('#shortMode')?.addEventListener('change', () => { const v = $$('#shortMode fluent-radio').find(r => r.checked)?.value; if (v && v !== opts.short) { opts.short = v; $('#shortCountRow').hidden = v === 'off'; saveOpts(); showShort(); showCost(); } });

@@ -15,6 +15,7 @@ const asset = { id: 'a-main', path: 'C:\\Videos\\talk.mp4', media: { duration: 2
 const analysis = { asset_id: asset.id, duration: 20, suggested: { t0: 2.75, t1: 15.5 }, automatic: { t0: 1.75, t1: 17.5 }, first_speech: '最初の発話。', last_speech: '結論。', notes: [], sound_before: 0, sound_after: 2 };
 const writes = [], errors = [];
 let assets = [asset], rights = [{ asset_id: asset.id }], failSettingsSave = false;
+let brandKit = { registered: false, opening: null, closing: null };
 let analyzeCount = 0, slowResolve;
 let sceneReply = { time: 5 }, sceneFailure = false, sceneWait = null, frameWait = null;
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
@@ -61,10 +62,10 @@ const server = createServer(async (req, res) => {
       '/api/settings': { local_only: true, llm_provider: 'none', asr_configured: false, transmission: { llm_disabled: true } },
       '/api/projects': [],
       '/api/projects/p-trim': { project, assets, rights, rights_statement: '', jobs: [], resume_state: { step: 'project' } },
-      '/api/projects/p-trim/estimate': { duration: 20, scopes: ['economy', 'balanced', 'full'].map(scope => ({ scope, share: 1, cost: { estimated_jpy: 0, asr_minutes: 0 } })) },
+      '/api/projects/p-trim/estimate': { duration: 20, scopes: ['economy', 'balanced', 'full'].map((scope, i) => ({ scope, share: 1, cost: { estimated_jpy: i + 1, asr_minutes: 0 } })) },
       '/api/presets': [preset, secondPreset, shortPreset],
       '/api/bgm': [], '/api/bgm/shared': [],
-      '/api/brandkit': { registered: false, opening: null, closing: null },
+      '/api/brandkit': brandKit,
       '/api/projects/p-trim/layouts': [{ preset_id: 'P4', planner: 'single', width: 1920, height: 1080, captions: null, issues: [], face_basis: '',
         beats: [{ kind: 'single', sec: 3, speaker: 0, boxes: [{ slot: 'main', asset_id: 'a-main', shape: 'rect', x: 0, y: 0, w: 1920, h: 1080, backdrop: false }] }],
         scene_card: { x: 84, y: 281, width: 826, padding: 27, radius: 27, title_font: 68, label_font: 40 } }],
@@ -352,6 +353,73 @@ try {
   await page.locator('#gen').click();
   assert.match(await page.locator('#genMsg').innerText(), /1つ以上/);
   assert.equal(writes.filter(w => w.path.endsWith('/jobs')).length, 1, 'empty selection does not start a job');
+  await page.locator('#seriesSw').click();
+  await page.waitForFunction(() => document.querySelector('#seriesSw').checked &&
+    document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
+  const beforeShortOnly = structuredClone(project.generation_settings);
+  await page.locator('#shortMode fluent-radio[value="only"]').click();
+  const unusedShortControls = [
+    '#orientation', '#peopleFocus', '#seriesSw', '#partCount', '#partMin', '#speakerEnabled',
+    '#openingSw', '#closingSw', '#cardsSw', '#tsukkomi', '#tsukkomiStyle',
+    '#kitPath', '#kitBrowse', '#kitCardSec', '#kitRights', '#cardMake', '#cardSource', '#makeCards',
+  ];
+  const usableShortControls = [
+    '#trim-start', '#trim-end', '#trim-analyze', '#trim-save', '#scopes', '#bgm', '#sfx',
+    '#maskWords', '#bgmFile', '#useSharedBgm', '#sharedBgmFile',
+    '#sceneDescriptionsSw', '#programName', '#todayAgendaSw', '#analysisReuse', '#gen',
+  ];
+  const checkShortSettings = async () => {
+    assert.equal(await page.locator('#shortSettingsNote').isVisible(), true);
+    for (const selector of ['[data-group="output"]', '[data-group="series"]', '[data-group="speaker"]', '#shortBumpers', '#shortKit', '#shortCardImages']) {
+      assert.equal(await page.locator(selector).evaluate(el => el.classList.contains('muted-box') && el.getAttribute('aria-disabled') === 'true' && !el.hidden), true,
+        `${selector} is visibly unavailable, not hidden`);
+    }
+    for (const selector of unusedShortControls) {
+      assert.equal(await page.locator(selector).evaluate(el => !!el.closest('[inert]')), true, `${selector} is inoperable in shorts-only mode`);
+    }
+    for (const selector of usableShortControls) {
+      assert.equal(await page.locator(selector).evaluate(el => !!el.closest('[inert]')), false, `${selector} still works for shorts`);
+    }
+    assert.equal(await page.locator('#gen').innerText(), '候補を3本つくる', 'ignored series does not change the generate label');
+    assert.match(await page.locator('#costShort').innerText(), /2\.0/, 'shorts use the selected scope, not the ignored full-series scope');
+  };
+  await checkShortSettings();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'));
+  assert.deepEqual(project.generation_settings, { ...beforeShortOnly, short: 'only' }, 'disabling controls keeps every setting value');
+  await page.reload();
+  await firstPattern.waitFor();
+  await checkShortSettings();
+  await packGroup.locator('summary').first().click();
+  await page.locator('#cardsSw').click({ force: true });
+  assert.equal(await page.locator('#cardsSw').evaluate(el => el.checked), beforeShortOnly.scene_cards, 'mouse input cannot toggle an inert Fluent switch');
+  await page.locator('#cardsSw').evaluate(el => el.focus());
+  assert.equal(await page.locator('#cardsSw').evaluate(el => el.matches(':focus-within')), false, 'keyboard focus cannot enter an ignored setting');
+  const oldSfx = beforeShortOnly.sfx;
+  if (!await page.locator('[data-group="sound"]').evaluate(el => el.open))
+    await page.locator('[data-group="sound"] summary').first().click();
+  await page.locator('#sfx').click();
+  await page.waitForFunction(old => document.querySelector('#sfx').checked !== old &&
+    document.querySelector('#settingsSaveMsg').textContent.includes('保存しました'), oldSfx);
+  assert.equal(project.generation_settings.sfx, !oldSfx, 'usable settings still accept and save input');
+  brandKit = { registered: true, opening: { path: 'Opening.mp4', width: 1080, height: 1920, duration: 2 }, closing: null };
+  await page.reload();
+  await firstPattern.waitFor();
+  await checkShortSettings();
+  for (const mode of ['with', 'off']) {
+    await page.locator(`#shortMode fluent-radio[value="${mode}"]`).click();
+    assert.equal(await page.locator('#shortSettingsNote').isHidden(), true);
+    for (const selector of unusedShortControls) {
+      assert.equal(await page.locator(selector).evaluate(el => !!el.closest('[inert]')), false, `${selector} is restored for ${mode}`);
+    }
+    assert.equal(await page.locator('#seriesSw').evaluate(el => el.checked), true);
+    assert.equal(await page.locator('#partCount').isDisabled(), false);
+    assert.equal(await page.locator('#partMin').isDisabled(), true, 'restoring keeps the series input dependency');
+    assert.equal(await page.locator('#openingSw').evaluate(el => el.disabled), false, 'a registered bumper becomes operable again');
+    assert.equal(await page.locator('#closingSw').evaluate(el => el.disabled), true, 'a missing bumper stays disabled');
+    assert.equal(await page.locator('#tsukkomiStyle').evaluate(el => el.disabled), true, 'an off switch keeps its style disabled');
+  }
+  brandKit = { registered: false, opening: null, closing: null };
+  await page.locator('#seriesSw').click();
   await page.locator('#shortMode fluent-radio[value="only"]').click();
   await page.locator('#gen').click();
   await page.waitForURL('**/#/job/j-scope');
