@@ -318,6 +318,84 @@ public static partial class JapaneseText
         return problems;
     }
 
+    /// <summary>
+    /// Replaces a name in <paramref name="text"/> that <paramref name="source"/> does not contain with the source's own spelling of the
+    /// same sound in the other script (speech recognition writes 「コパイロット」 where a writer writes 「Copilot」). Only an unambiguous
+    /// match is used, so the result is grounded verbatim and an unrelated name stays ungrounded.
+    /// </summary>
+    public static string RespellNames(string text, string source)
+    {
+        var heard = ProperTokens(source);
+        var spoken = source.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        foreach (var claim in ProperTokens(text))
+        {
+            if (spoken.Contains(claim.ToLowerInvariant()) || SoundKey(claim) is not { } key) continue;
+            var same = heard.Where(h => IsLatin(h) != IsLatin(claim) && SoundKey(h) == key).ToList();
+            if (same.Count != 1) continue;
+            var edge = IsLatin(claim) ? "A-Za-z0-9" : "ァ-ヴー";
+            text = Regex.Replace(text, $"(?<![{edge}]){Regex.Escape(claim)}(?![{edge}])", same[0].Replace("$", "$$"));
+        }
+        return text;
+    }
+
+    static bool IsLatin(string token) => token.Any(char.IsAsciiLetter);
+
+    /// <summary>
+    /// Consonant skeleton shared by a katakana name and its Latin spelling (コパイロット / Copilot → "kprt").
+    /// Null for acronyms (spelled out, not sounded), mixed scripts, digits, or skeletons too short to tell names apart.
+    /// </summary>
+    public static string? SoundKey(string token)
+    {
+        var t = token.Normalize(NormalizationForm.FormKC);
+        if (t.All(char.IsAsciiLetter) && !t.Any(char.IsAsciiLetterLower)) return null;
+        t = t.ToLowerInvariant();
+        var sb = new StringBuilder();
+        if (t.Length > 0 && t.All(c => c is >= 'ァ' and <= 'ヴ' or 'ー'))
+            foreach (var c in t) sb.Append(KanaConsonant(c));
+        else if (t.Length > 0 && t.All(char.IsAsciiLetter))
+            for (int i = 0; i < t.Length; i++)
+            {
+                char c = t[i], next = i + 1 < t.Length ? t[i + 1] : '\0';
+                string? pair = next switch
+                {
+                    'h' when c is 'p' => "f",
+                    'h' when c is 's' => "s",
+                    'h' when c is 'c' => "t",
+                    'h' when c is 'g' => "",
+                    'k' when c is 'c' => "k",
+                    'u' when c is 'q' => "k",
+                    _ => null,
+                };
+                if (pair != null) { sb.Append(pair); i++; continue; }
+                sb.Append(c switch
+                {
+                    'a' or 'e' or 'i' or 'o' or 'u' or 'y' or 'w' => "",
+                    'c' => next is 'e' or 'i' or 'y' ? "s" : "k",
+                    'q' => "k",
+                    'x' => "ks",
+                    'j' or 'z' => "s",
+                    'l' => "r",
+                    'v' => "b",
+                    // katakana drops a non-prevocalic r (server → サーバー)
+                    'r' => next is 'a' or 'e' or 'i' or 'o' or 'u' or 'y' ? "r" : "",
+                    _ => c.ToString(),
+                });
+            }
+        else return null;
+        var key = new StringBuilder();
+        foreach (var c in sb.ToString()) if (key.Length == 0 || key[^1] != c) key.Append(c);
+        if (key.Length < 3) return null;
+        // transliteration keeps whether a name opens on a vowel (Center ≠ エージェント)
+        bool vowelStart = t[0] is >= 'ァ' and <= 'ヴ' ? KanaConsonant(t[0]) == "" : t[0] is 'a' or 'e' or 'i' or 'o' or 'u' or 'y' or 'w';
+        return (vowelStart ? "~" : "") + key;
+    }
+
+    static string KanaConsonant(char c) =>
+        "カキクケコ".Contains(c) ? "k" : "ガギグゲゴ".Contains(c) ? "g" : "サシスセソザジズゼゾヂヅ".Contains(c) ? "s"
+        : "タチツテト".Contains(c) ? "t" : "ダデド".Contains(c) ? "d" : "ナニヌネノン".Contains(c) ? "n"
+        : "ハヒヘホ".Contains(c) ? "h" : c == 'フ' ? "f" : "バビブベボヴ".Contains(c) ? "b" : "パピプペポ".Contains(c) ? "p"
+        : "マミムメモ".Contains(c) ? "m" : "ラリルレロ".Contains(c) ? "r" : "";
+
     [GeneratedRegex(@"[0-9][0-9,\.]*[万億兆千百十]?(?:[0-9]+[万億兆千百十]?)*|[〇一二三四五六七八九十百千万億兆]+")]
     private static partial Regex NumberToken();
 

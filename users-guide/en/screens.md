@@ -274,16 +274,16 @@ What each numbered callout does:
 
 | No. | Where | What you can do |
 |---|---|---|
-| 1 | Current task | What is happening now |
-| 2 | Overall bar | Overall progress (not a steady clock) |
+| 1 | Overall percentage and current stage | How far generation has progressed and which stage is running |
+| 2 | Overall bar | Shows overall progress across stage segments and outlines the running stage in blue |
 | 3 | Elapsed time | Elapsed time and remaining estimate |
-| 4 | Stage list | Proxy → transcription → signal analysis → selection → edit plan → preview |
+| 4 | Stage list | Check mark for completed, blue ring for running, gray ring for pending |
 | 5 | Cancel | Stop generation (separate from cancelling an export) |
 | 6 | What happens meanwhile | Explanation of what each stage does |
 
 | Component | Meaning |
 |---|---|
-| Overall bar | Pipeline progress, not constant-rate clock |
+| Overall bar | Segment widths show each stage's share of overall progress, not its share of elapsed time |
 | Current task bar | Measured when possible; indeterminate otherwise |
 | Elapsed/remaining | Elapsed since opening screen; remaining estimated for current measurable task |
 | Stages | Proxy → transcription → signals → selection → plan → preview |

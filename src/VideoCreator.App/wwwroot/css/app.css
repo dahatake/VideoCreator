@@ -515,15 +515,38 @@ html[data-ui-theme="dark"] .qa-status.warn { background: #59300c; color: #ffd2a8
 .qa-passed { margin-top: var(--s8); }
 table.list tr.playing td { background: var(--colorBrandBackground2, #ebf3fc); }
 table.list tr.qa-hit td { box-shadow: inset 0 2px 0 var(--colorPaletteDarkOrangeBorder2, #da3b01), inset 0 -2px 0 var(--colorPaletteDarkOrangeBorder2, #da3b01); }
-.stage { display: grid; grid-template-columns: 24px 1fr auto; gap: var(--s8); padding: var(--s8) 0; align-items: center; }
-.stage .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--colorNeutralStroke1); margin: 0 auto; }
-.stage.done .dot { background: var(--colorPaletteGreenBackground3, #107c10); border-color: transparent; }
-.stage.active .dot { border-color: var(--colorBrandStroke1); animation: pulse 1.2s infinite; }
+.job-layout { --job-accent: #0f6cbd; align-items: start; overflow-wrap: anywhere; }
+html[data-ui-theme="dark"] .job-layout { --job-accent: #77b7f7; }
+@media (min-width: 901px) { .job-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
+.job-progress-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s4) var(--s12); margin-bottom: var(--s12); font-size: 16px; }
+.job-progress-pct { color: var(--job-accent); font-size: 32px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.job-progress-track { display: flex; gap: var(--s4); height: 18px; }
+.job-progress-segment { flex-basis: 0; min-width: 0; overflow: hidden; border-radius: var(--borderRadiusMedium, 4px); background: var(--colorNeutralStroke2); }
+.job-progress-segment > span { display: block; width: var(--job-fill, 0%); height: 100%; background: var(--job-accent); }
+.job-progress-segment.active { outline: 1px solid var(--job-accent); outline-offset: -1px; background: color-mix(in srgb, var(--job-accent) 16%, var(--colorNeutralBackground1)); }
+.job-progress-segment.active > span { background-image: repeating-linear-gradient(135deg, transparent 0 6px, #ffffff47 6px 12px); }
+.job-progress-meta { margin: var(--s12) 0 var(--s16); font-variant-numeric: tabular-nums; }
+#jobMsg:empty { margin: 0; }
+.job-stages { margin: var(--s12) 0 0; padding: 0; list-style: none; }
+.job-stages .stage { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: var(--s8); min-height: 34px; padding: var(--s4) 0; align-items: center; color: var(--colorNeutralForeground3); }
+.job-stages .stage .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--colorNeutralStroke1); justify-self: center; }
+.job-stages .stage.active, .job-stages .stage.stopped { color: var(--colorNeutralForeground1); font-weight: 600; }
+.job-stages .stage.active .dot { width: 16px; height: 16px; border-color: var(--job-accent); }
+.job-stages .stage.stopped .dot { border-color: var(--colorPaletteRedBorder2, #d13438); }
+.job-stages .stage.done .dot { display: grid; place-items: center; width: 16px; height: 16px; border: 0; background: var(--colorPaletteGreenBackground3, #107c10); }
+.job-stages .stage.done .dot::before { content: ""; width: 7px; height: 4px; margin-top: -2px; border: solid #fff; border-width: 0 0 1.5px 1.5px; transform: rotate(-45deg); }
+.job-stages .stage.active .stage-status { padding: 2px var(--s8); border: 1px solid currentColor; border-radius: 999px; color: var(--job-accent); }
+@media (forced-colors: active) {
+  .job-progress-segment { forced-color-adjust: none; background: Canvas; outline: 1px solid GrayText; outline-offset: -1px; }
+  .job-progress-segment.active { background: Canvas; outline-color: Highlight; }
+  .job-progress-segment > span, .job-progress-segment.active > span { background: Highlight; }
+  .job-stages .stage.done .dot { forced-color-adjust: none; background: Highlight; }
+  .job-stages .stage.done .dot::before { border-color: HighlightText; }
+}
 .progress-row { display: grid; grid-template-columns: minmax(4em, 40%) 1fr 3.5em; gap: var(--s8); align-items: center; margin: var(--s8) 0; }
 .progress-row[hidden] { display: none; }
 .progress-row fluent-progress-bar { width: 100%; }
 .progress-row .pct { text-align: right; font-variant-numeric: tabular-nums; }
-@keyframes pulse { 50% { box-shadow: 0 0 0 4px var(--colorBrandBackground2, #ebf3fc); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .chips { display: flex; gap: var(--s8); flex-wrap: wrap; }
 .thumbs { display: flex; gap: var(--s8); }

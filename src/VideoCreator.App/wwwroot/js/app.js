@@ -29,9 +29,10 @@ function videoLanguageOptions(selected) {
 
 // 1 edit settings → 2 AI analysis → 3 review & edit (candidate list, approval, export) → 4 deliverables (results only, never starts an export)
 const stepLabels = () => [trUi('step.settings'), trUi('m006'), trUi('m008'), trUi('step.deliverables')];
-const stageLabels = () => [
-  ['ingesting', trUi('m010')], ['transcribing', trUi('m011')], ['analyzing', trUi('m012')],
-  ['selecting', trUi('m013')], ['planning', trUi('m014')], ['previewing', trUi('m015')],
+// Start percentages of the main stages reported by PipelineRunner.GenerateCoreAsync.
+const jobStages = () => [
+  ['ingesting', trUi('m010'), 0], ['transcribing', trUi('m011'), 15], ['analyzing', trUi('m012'), 35],
+  ['selecting', trUi('m013'), 45], ['planning', trUi('m014'), 60], ['previewing', trUi('m015'), 65],
 ];
 const errorHints = () => ({ // UX-04: plain-language explanation + what to do next
   'E-RIGHTS-REQUIRED': trUi('m016'),
@@ -2257,16 +2258,21 @@ async function job(jobId) {
   const stepLinks = withStepCtx({ 0: `#/p/${j.project_id}/settings` }, j.project_id, j.id);
   setSteps(1, 1, stepLinks);
   const started = Date.now();
-  const skeleton = (failed, message) => {
+  const stages = jobStages().map(([key, label, start], i, all) => ({ key, label, start, span: (all[i + 1]?.[2] ?? 100) - start }));
+  const skeleton = (failed) => {
     main.innerHTML = `
       <h1>${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : trUi('m411')}</h1>
-      <div class="grid cols-2" style="align-items:start">
+      <div class="grid cols-2 job-layout">
         <section class="card">
-          ${failed ? errorBar(failed) : `<p id="jobMsg" aria-live="polite">${esc(message)}</p>`}
-          ${failed ? '' : `<div class="progress-row"><span class="caption">${trUi('m404')}</span><fluent-progress-bar id="jobBar" max="100" value="0" aria-label="${trUi('m405')}"></fluent-progress-bar><span id="jobPct" class="caption pct">0%</span></div>
-          <div id="stepBox" class="progress-row" hidden><span id="stepLabel" class="caption"></span><fluent-progress-bar id="stepBar" max="100" aria-label="${trUi('m406')}"></fluent-progress-bar><span id="stepPct" class="caption pct"></span></div>`}
-          <p class="caption" style="margin-top:8px">${trUi('m412')} <span id="elapsed">0:00</span><span id="eta"></span>${j.cost ? trUi('m407', [j.cost.estimated_jpy.toFixed(1)]) : ''} · ${j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409')}</p>
-          <div id="stages">${stageLabels().map(([k, label]) => `<div class="stage" data-stage="${k}"><span class="dot"></span><span>${label}</span><span class="caption"></span></div>`).join('')}</div>
+          ${failed ? errorBar(failed) : `
+            <div class="job-progress-head"><strong id="jobPct" class="job-progress-pct">0%</strong><strong id="jobStage"></strong></div>
+            <div id="jobBar" class="job-progress-track" role="progressbar" aria-label="${trUi('m405')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              ${stages.map(({ span }) => `<span class="job-progress-segment" style="flex-grow:${span}"><span></span></span>`).join('')}
+            </div>`}
+          <p class="caption job-progress-meta">${trUi('m412')} <span id="elapsed">0:00</span><span id="eta"></span>${j.cost ? trUi('m407', [j.cost.estimated_jpy.toFixed(1)]) : ''} · ${j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409')}</p>
+          ${failed ? '' : `<p id="jobMsg" aria-live="polite"></p>
+            <div id="stepBox" class="progress-row" hidden><span id="stepLabel" class="caption"></span><fluent-progress-bar id="stepBar" max="100" aria-label="${trUi('m406')}"></fluent-progress-bar><span id="stepPct" class="caption pct"></span></div>`}
+          <ol id="stages" class="job-stages" role="list">${stages.map(({ key, label }) => `<li class="stage" data-stage="${key}"><span class="dot" aria-hidden="true"></span><span>${label}</span><span class="caption stage-status"></span></li>`).join('')}</ol>
           <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `<fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
           ${failed ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
         </section>
@@ -2294,38 +2300,59 @@ async function job(jobId) {
       }
     });
   };
-  // update values in place: rebuilding the DOM on every SSE message would restart the bars' animation and reset screen readers
+  // Keep the progress elements mounted between SSE updates.
   let stepKey = null, stepT0 = 0;
-  const update = (u) => {
-    const stages = stageLabels(), idx = stages.findIndex(s => s[0] === u.stage);
-    if ($('#jobMsg')) $('#jobMsg').textContent = jobMessage(u);
+  const updateElapsed = () => { const el = $('#elapsed'); if (el) el.textContent = fmt((Date.now() - started) / 1000); };
+  const update = (u, stopped = '') => {
+    const idx = stages.findIndex(s => s.key === u.stage);
+    const message = jobMessage(u), label = stages[idx]?.label ?? message;
+    const detail = label === message ? '' : message, msg = $('#jobMsg');
+    if (msg && msg.textContent !== detail) msg.textContent = detail;
     const pct = Math.round((u.progress ?? 0) * 100);
-    $('#jobBar')?.setAttribute('value', String(pct));
-    if ($('#jobPct')) $('#jobPct').textContent = `${pct}%`;
+    const track = $('#jobBar');
+    if (track) {
+      track.setAttribute('aria-valuenow', String(pct));
+      $('#jobPct').textContent = `${pct}%`;
+      $('#jobStage').textContent = label;
+      [...track.children].forEach((el, i) => {
+        const { start, span } = stages[i];
+        el.style.setProperty('--job-fill', `${Math.max(0, Math.min(100, (pct - start) / span * 100))}%`);
+        el.classList.toggle('active', i === idx);
+      });
+    }
     const step = u.step_progress;
+    const stepPct = typeof step === 'number' ? Math.round(step * 100) : null;
     const box = $('#stepBox');
     if (box) {
       box.hidden = idx < 0;
-      $('#stepLabel').textContent = u.step ? serverText(u.step, idx >= 0 ? stages[idx][1] : trUi('m423')) : (idx >= 0 ? stages[idx][1] : '');
+      $('#stepLabel').textContent = u.step ? serverText(u.step, label) : label;
       const bar = $('#stepBar');
-      if (typeof step === 'number') { bar.setAttribute('value', String(Math.round(step * 100))); $('#stepPct').textContent = `${Math.round(step * 100)}%`; }
+      if (stepPct !== null) { bar.setAttribute('value', String(stepPct)); $('#stepPct').textContent = `${stepPct}%`; }
       else { bar.removeAttribute('value'); $('#stepPct').textContent = ''; }
     }
-    // ETA only for a measured sub-task, from its own elapsed time
+    // ETA only for a measured sub-task, from its own elapsed time.
     const key = `${u.stage}|${(u.step ?? '').split(':')[0]}`;
     if (key !== stepKey) { stepKey = key; stepT0 = Date.now(); }
-    const eta = $('#eta');
-    if (eta) eta.textContent = typeof step === 'number' && step >= 0.05 && step < 1 && Date.now() - stepT0 > 3000 ? trUi('m421', [fmt((Date.now() - stepT0) / 1000 * (1 - step) / step)]) : '';
+    const stepElapsed = (Date.now() - stepT0) / 1000;
+    $('#eta').textContent = !stopped && typeof step === 'number' && step >= 0.05 && step < 1 && stepElapsed > 3 ? trUi('m421', [fmt(stepElapsed * (1 - step) / step)]) : '';
+    // Face analysis can revisit "analyzing" after selection without undoing completed work.
+    const furthest = stages.findLastIndex(({ start }) => (u.progress ?? 0) * 100 >= start);
+    const completedBefore = idx >= 0 && idx < furthest ? furthest + 1 : idx;
     $$('#stages .stage').forEach((el, i) => {
-      const done = i < idx || u.stage === 'ready', active = i === idx;
-      el.classList.toggle('done', done); el.classList.toggle('active', active);
-      el.lastElementChild.textContent = done ? trUi('m378') : active ? (typeof step === 'number' ? trUi('m422', [Math.round(step * 100)]) : trUi('m423')) : '';
+      const current = i === idx;
+      const done = !current && i < completedBefore;
+      el.classList.toggle('done', done);
+      el.classList.toggle('active', current && !stopped);
+      el.classList.toggle('stopped', current && !!stopped);
+      if (current && !stopped) el.setAttribute('aria-current', 'step');
+      else el.removeAttribute('aria-current');
+      el.lastElementChild.textContent = done ? trUi('m378') : current ? stopped || trUi('m423') : '';
     });
   };
   let last = { stage: j.status, progress: j.progress, message: j.message };
-  skeleton(null, jobMessage(j));
+  skeleton(null);
   update(last);
-  const timer = setInterval(() => { const el = $('#elapsed'); if (el) el.textContent = fmt((Date.now() - started) / 1000); }, 1000);
+  const timer = setInterval(updateElapsed, 1000);
   const es = new EventSource(`/api/jobs/${jobId}/events`);
   es.onmessage = async (ev) => {
     if (gone()) return;
@@ -2336,9 +2363,8 @@ async function job(jobId) {
       const cur = await api(`/api/jobs/${jobId}`);
       if (gone()) return;
       skeleton({ message: cur.message, code: cur.error_code ?? (u.stage === 'cancelled' ? 'CANCELLED' : '') });
-      update({ ...last, step_progress: null });
-      $$('#stages .stage.active').forEach(el => { el.lastElementChild.textContent = u.stage === 'cancelled' ? trUi('m380') : trUi('m379'); });
-      $('#eta')?.replaceChildren();
+      update(last, u.stage === 'cancelled' ? trUi('m380') : trUi('m379'));
+      updateElapsed();
       setSteps(1, 1, stepLinks);
       return;
     }

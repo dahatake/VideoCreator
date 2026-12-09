@@ -96,6 +96,95 @@ public class SceneDescriptionTests
     }
 
     [Fact]
+    public async Task A_name_respelled_by_the_model_takes_the_scene_spelling_and_passes_headline_qa()
+    {
+        // Episode 021 part4 scene 9: the recognizer heard 「コパイロット」, the model wrote 「Copilot」 three times and the job failed.
+        var tr = Speech() with
+        {
+            Sentences = [new(0, 0, 5, "会場は広いです。", 1, 0, 0),
+                new(1, 5, 10, "議事録はコパイロットで作ります。", 1, 1, 1)],
+        };
+        var llm = new DescriptionSelector(Response((0, "会場は広いです。"), (1, "議事録はCopilotで作ります。")))
+        {
+            InspectRequest = (_, user) =>
+            {
+                using var input = JsonDocument.Parse(user);
+                Assert.Equal("コパイロットで議事録", input.RootElement[1].GetProperty("topic").GetString());
+                Assert.Contains("コパイロット", input.RootElement[1].GetProperty("source_spellings").EnumerateArray().Select(x => x.GetString()));
+            },
+        };
+        var headlines = new[]
+        {
+            new Telop { Id = "h0", Type = TelopType.Headline, Text = "会場", Start = 0, End = 5 },
+            new Telop { Id = "h1", Type = TelopType.Headline, Text = "Copilotで議事録", Start = 5, End = 10 },
+        };
+        var notes = new List<string>();
+        var result = await SceneDescriptionPlanner.DescribeHeadlinesAsync(headlines, [new(0, 5), new(5, 10)],
+            Clips(), tr, [], llm, notes, CancellationToken.None);
+
+        Assert.Equal("議事録はコパイロットで作ります。", result[1].Text);
+        Assert.Single(llm.Users);
+        Assert.Contains(notes, n => n.Contains("Copilot") && n.Contains("コパイロット"));
+        Assert.All(result, headline => Assert.Empty(TelopGrounding.Problems(headline, Clips(), tr)));
+    }
+
+    [Fact]
+    public async Task A_name_from_another_scene_stays_ungrounded_and_the_failed_text_is_reported()
+    {
+        var tr = Speech() with
+        {
+            Sentences = [new(0, 0, 5, "Azureを使います。", 1, 0, 0),
+                new(1, 5, 10, "議事録はコパイロットで作ります。", 1, 1, 1)],
+        };
+        const string otherScene = "議事録はAzureで作ります。";
+        var llm = new DescriptionSelector(Response((0, otherScene)))
+        {
+            InspectRequest = (call, user) =>
+            {
+                using var input = JsonDocument.Parse(user.Split("\n次の不適合")[0]);
+                var scene = input.RootElement[0];
+                Assert.Equal(JsonValueKind.Null, scene.GetProperty("topic").ValueKind);
+                if (call > 1) Assert.Equal(["Azure"], scene.GetProperty("unsupported_claims").EnumerateArray().Select(x => x.GetString()));
+            },
+        };
+        var clips = new[] { new Clip { ClipId = "c1", AssetId = "a", SrcIn = 5, SrcOut = 10 } };
+
+        var error = await Assert.ThrowsAsync<PlanException>(() => SceneDescriptionPlanner.DescribeAsync(
+            [new(0, "Azureで議事録")], clips, tr, [], llm, [], CancellationToken.None));
+
+        Assert.Equal("E-TELOP-SUMMARY", error.Code);
+        Assert.Equal(3, llm.Users.Count);
+        Assert.Contains(otherScene, error.Message);
+    }
+
+    [Theory]
+    [InlineData("議事録はCopilotで作ります。", "あれコパイロットなんで。", "議事録はコパイロットで作ります。")]
+    [InlineData("ギットハブを使います。", "GitHubを使ってます。", "GitHubを使います。")]
+    [InlineData("Microsoftの拠点です。", "マイクロソフトの拠点。", "マイクロソフトの拠点です。")]
+    [InlineData("GitHubCopilotを使います。", "コパイロットを使います。", "GitHubCopilotを使います。")]
+    [InlineData("KPIを確認します。", "コパを確認します。", "KPIを確認します。")]
+    [InlineData("Azureを使います。", "ソルを使います。", "Azureを使います。")]
+    [InlineData("Claudeを使います。", "クラウドとクロードの話。", "Claudeを使います。")]
+    [InlineData("ツールを使います。", "テラ君を使います。", "ツールを使います。")]
+    public void Only_an_unambiguous_same_sound_name_in_the_other_script_is_respelled(string text, string source, string expected) =>
+        Assert.Equal(expected, JapaneseText.RespellNames(text, source));
+
+    [Theory]
+    [InlineData("Copilot", "コパイロット", true)]
+    [InlineData("GitHub", "ギットハブ", true)]
+    [InlineData("Microsoft", "マイクロソフト", true)]
+    [InlineData("Foundry", "ファンダリー", true)]
+    [InlineData("Copilot", "コパイロ", false)]
+    [InlineData("Copilot", "コワーク", false)]
+    [InlineData("Center", "エージェント", false)]
+    [InlineData("Excel", "エクセル", true)]
+    public void Sound_keys_match_katakana_and_latin_spellings_of_the_same_name(string latin, string kana, bool same)
+    {
+        Assert.NotNull(JapaneseText.SoundKey(latin));
+        Assert.Equal(same, JapaneseText.SoundKey(latin) == JapaneseText.SoundKey(kana));
+    }
+
+    [Fact]
     public async Task Overlength_summaries_are_repaired_with_the_previous_text_and_measured_width()
     {
         const string first = "会場がとても広く会場と会場の間を歩いて移動するのに思ったよりも長い時間がかかりました。";

@@ -30,12 +30,13 @@ const qa = [
 const job = { id: 'j1', project_id: 'p1', status: 'ready', message: '1 件の候補ができました', preset_ids: ['P4'], created_at: '2026-11-11T00:00:00Z', options: {}, warnings: ['このパターンは基準の素材（最初に選んだ動画）だけを使います'], llm_model: 'fixture', stage_seconds: {}, cost: { estimated_jpy: 0 } };
 const runningJob = { ...job, id: 'jrun', status: 'analyzing', message: 'ショット・音量・無音を解析しています' };
 const jobStreams = new Set();
+const sendJobUpdate = update => {
+  for (const stream of jobStreams) stream.write(`data: ${JSON.stringify(update)}\n\n`);
+};
 const finishJobCancellation = () => {
   runningJob.status = 'cancelled'; runningJob.message = 'キャンセルしました';
-  for (const stream of jobStreams) {
-    stream.write(`data: ${JSON.stringify({ stage: 'cancelled', progress: 0.4, message: runningJob.message })}\n\n`);
-    stream.end();
-  }
+  sendJobUpdate({ stage: 'cancelled', progress: 0.4, message: runningJob.message });
+  for (const stream of jobStreams) stream.end();
 };
 const candidate = { id: 'c1', rank: 1, edit_plan_id: 'ep1', headline: 'MEDIA 日本語 <headline>', hook_text: '', reason: 'GENERATED 日本語 <reason>', segments: [{ t0: 0, t1: 30 }], scores: { hook: 8, standalone: 8, payoff: 7, emotion: 6, signal: 5, final: 7 }, notes: [] };
 const candidates = [{ candidate, preview: { qa, duration: 30 }, preview_url: '', approval: null }];
@@ -279,10 +280,47 @@ try {
     await screenshot(`${locale}-settings`);
     await page.locator('#settings-close').click();
     await route('#/job/jrun', '#jobBar');
-    await page.waitForTimeout(100);
+    await page.locator('#jobBar[aria-valuenow="40"]').waitFor();
+    const overall = page.getByRole('progressbar', { name: catalogs[locale].m405 });
+    assert.equal(await overall.getAttribute('aria-valuenow'), '40', `${locale}: accessible overall progress`);
+    assert.equal(await page.locator('#jobPct').textContent(), '40%');
+    assert.equal(await page.locator('#jobStage').textContent(), catalogs[locale].m012);
+    assert.equal(await page.locator('#stages [aria-current="step"]').getAttribute('data-stage'), 'analyzing');
+    assert.equal(await page.locator('#stepPct').textContent(), '50%', `${locale}: measured subtask is separate from overall progress`);
     assert.equal(await page.locator('#main h1').textContent(), { ja: '分析しています', en: 'Analyzing', 'zh-CN': '正在分析', ko: '분석 중' }[locale], `${locale}: analysis progress heading`);
     if (locale !== 'ja') assert.ok(!(await page.locator('#jobMsg').textContent()).includes('解析しています'));
     await screenshot(`${locale}-progress`);
+    if (locale === 'ja') {
+      const trackFill = () => overall.evaluate(track => {
+        const segments = [...track.children];
+        const width = el => el.getBoundingClientRect().width;
+        const total = segments.reduce((sum, el) => sum + width(el), 0);
+        return segments.map(el => ({ weight: width(el) / total, fill: width(el.firstElementChild) / total }));
+      });
+      const geometry = await trackFill();
+      assert.deepEqual(geometry.map(s => Math.round(s.weight * 100)), [15, 20, 10, 15, 5, 35], 'the six segment widths follow pipeline milestones');
+      assert.deepEqual(geometry.map(s => Math.round(s.fill * 100)), [15, 20, 5, 0, 0, 0], '40% fills two segments and half the current one');
+      assert.match(await overall.locator('.active > span').evaluate(el => getComputedStyle(el).backgroundImage), /repeating-linear-gradient/);
+      sendJobUpdate({ stage: 'selecting', progress: 0.45, message: '音声の盛り上がりから選んでいます' });
+      await page.locator('#stages [data-stage="selecting"][aria-current="step"]').waitFor();
+      assert.equal(await page.locator('#stepBar').getAttribute('value'), null, 'unmeasured subtasks do not show a made-up percentage');
+      assert.equal(await page.locator('#stages .done').count(), 3);
+      sendJobUpdate({ stage: 'analyzing', progress: 0.55, message: '顔の位置を解析しています' });
+      await page.locator('#jobBar[aria-valuenow="55"]').waitFor();
+      assert.equal(await page.locator('#stages [aria-current="step"]').getAttribute('data-stage'), 'analyzing');
+      assert.equal(await page.locator('#stages [data-stage="selecting"] .stage-status').textContent(), catalogs.ja.m378, 'selection stays complete during face analysis');
+      assert.deepEqual((await trackFill()).map(s => Math.round(s.fill * 100)), [15, 20, 10, 10, 0, 0], 'overall fill keeps advancing when the active stage revisits analysis');
+      await page.setViewportSize({ width: 360, height: 780 });
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+      await page.locator('#theme-toggle').click();
+      assert.equal(await page.locator('html').getAttribute('data-ui-theme'), 'dark');
+      assert.ok(await page.locator('.job-layout').evaluate(el => el.scrollWidth <= el.clientWidth), 'progress fits a 360px viewport');
+      assert.equal(await overall.locator('.active > span').evaluate(el => getComputedStyle(el).animationName), 'none');
+      await screenshot('ja-progress-dark-narrow');
+      await page.locator('#theme-toggle').click();
+      await page.emulateMedia({ reducedMotion: null, colorScheme: null });
+      await page.setViewportSize({ width: 1540, height: 1100 });
+    }
     await route('#/job/j1', '.cols-cands');
     assert.equal(await page.locator('.headline').textContent(), 'MEDIA 日本語 <headline>');
     assert.ok((await page.locator('.cols-cands').textContent()).includes('GENERATED 日本語 <reason>'));
@@ -418,6 +456,8 @@ try {
   await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === '中止');
   await page.waitForFunction(() => document.querySelector('#patternBar .cur')?.textContent.includes('中止'));
   assert.equal(await page.locator('#cancel').count(), 0, 'cancelled job no longer offers cancellation');
+  assert.equal(await page.locator('#jobBar, #stages [aria-current]').count(), 0, 'cancelled job no longer shows live progress');
+  assert.equal(await page.locator('#stages .stopped .stage-status').textContent(), catalogs.ja.m380, 'last stage is marked cancelled');
   assert.ok((await page.locator('#main').textContent()).includes('キャンセルしました'));
   await route('#/job/jrun', '#main h1');
   await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === '中止');

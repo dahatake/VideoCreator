@@ -212,9 +212,8 @@ try {
   await page.waitForSelector('#gen');
   await page.locator('#gen').click();
   await page.waitForURL(/#\/job\//);
-  await page.waitForSelector('#jobBar');
-  await page.waitForFunction(() => document.querySelector('#stages .stage.done, #stages .stage.active, #stages .stage.running'), null, { timeout: 60000 }).catch(() => {});
-  await shot('screen-progress', ['#jobMsg', '#jobBar', '#elapsed', '#stages', '#cancel', 'section.card:has(#stages) + section.card']);
+  await page.waitForSelector('#stages .stage[aria-current="step"]');
+  await shot('screen-progress', ['.job-progress-head', '#jobBar', '#elapsed', '#stages', '#cancel', 'section.card:has(#stages) + section.card']);
   await waitCandidates();
   const jobId = page.url().split('/').pop();
   const candidates = await api(`/api/jobs/${jobId}/candidates`);
