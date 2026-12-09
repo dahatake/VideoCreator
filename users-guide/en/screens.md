@@ -473,7 +473,7 @@ What each numbered callout does:
 | 2 | Table header | Approval/visibility, type, time, text, length, speed |
 | 3 | Row switch | Show or hide that row (disabled rows are dimmed) |
 | 4 | Start/end | Adjust display start and end in seconds. The time link above jumps there |
-| 5 | Text | Edit the text. Saved when focus leaves; automatic checks rerun |
+| 5 | Text | Edit the text. When focus leaves, the change is saved and automatic checks rerun without resetting the scroll position |
 | 6 | Source utterance | Choose the utterance an emphasis or heading is based on |
 
 | Field/control | Meaning |

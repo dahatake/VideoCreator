@@ -287,7 +287,7 @@ public static class SlideDecks
     {
         var psi = new ProcessStartInfo(exe) { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
-        using var proc = Process.Start(psi) ?? throw new SlideDeckException($"{app} を起動できませんでした");
+        using var proc = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new SlideDeckException($"{app} を起動できませんでした");
         var err = proc.StandardError.ReadToEndAsync(ct);
         _ = proc.StandardOutput.ReadToEndAsync(ct);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

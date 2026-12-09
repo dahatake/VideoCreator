@@ -68,9 +68,9 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 ### Step 3: Launch
 
 1. Double-click the downloaded exe. If “Windows protected your PC” appears, choose **More info** → **Run anyway**. The packaged edition is not code-signed, so this prompt may appear.
-2. A black window (console) opens, and after startup your default browser opens <http://127.0.0.1:8765/> (if another program is using port 8765, the URL uses a free port number instead). The first launch takes a little longer while components are extracted. If the browser does not open, open the `http://127.0.0.1:…` URL shown in the black window.
-3. **Do not close the black window.** Closing it stops the app. Closing the browser does not stop the app.
-4. Next time, just double-click the same exe. If you double-click it again while it is running, a second copy does not start; instead the running app's page opens in your browser (the new window closes immediately).
+2. After startup your default browser opens <http://127.0.0.1:8765/> (if another program is using port 8765, the URL uses a free port number instead). The app opens no window; a VideoCreator icon appears in the notification area at the right end of the taskbar. The first launch takes a little longer while components are extracted. If the browser does not open, double-click the notification-area icon, or right-click it and choose **Open VideoCreator**.
+3. **Closing the browser does not stop the app.** Generation, exports, and previews run to the end on your PC, and running work is shown as "N running" at the top of the page. Reopen the browser to check on it.
+4. Next time, just double-click the same exe. If you double-click it again while it is running, a second copy does not start; instead the running app's page opens in your browser. To start the app automatically when you sign in to Windows, turn on **Start when I sign in to Windows** in **Settings** → "Background running and start at sign-in", or in the notification-area icon's right-click menu (off by default; no administrator rights needed).
 
 ## 3. Set up the AI connection on first launch
 
@@ -140,23 +140,25 @@ Finished files are saved in a **folder named after the pattern** (the pattern na
 | Three thumbnails | Posting-image candidates; choose yourself |
 | `.metadata.md` | Proposed title/description/hashtags; fact-check and manually paste |
 | `.post.json` | Same posting text as completion screen: YouTube description, Viva Engage post, chapters; also appended to `.metadata.md` for easy copying |
+| `.youtube.txt` | The YouTube description shown on screen, saved as UTF-8 in the video's folder |
+| `.engage.txt` | The Viva Engage post shown on screen, saved as UTF-8 in the video's folder |
 
 **Posting text (copy/paste)** in the deliverables list/completion displays saved YouTube descriptions, Viva Engage posts, and `00:00 Chapter title` chapters, each with **Copy**. If missing, **Create posting text**. Expand **Other artifacts/previews** to inspect subtitles, metadata, edit plans, thumbnails, and open/save individual files.
 
 - Chapter times are actual exported-video times, including openings/cards. Omitted unless YouTube rules are satisfied: start 00:00, at least three, each ≥10 seconds. Vertical videos ≤3 minutes may be Shorts, without player-bar chapters.
 - AI uses transcripts; unsupported numbers, katakana/Latin names, URLs, and masked words are automatically removed (kanji proper nouns cannot all be detected). Reasons appear on screen. No-LLM mode uses templates.
-- **Create another proposal** changes the angle. The display is read-only saved text; make revisions after copying into the destination. If Copy fails, select the displayed text and Ctrl+C.
+- **Create another proposal** changes the angle and updates the on-screen text and the `.youtube.txt` and `.engage.txt` files. The display is read-only; make revisions after copying into the destination. If Copy fails, select the displayed text and press Ctrl+C.
 
 Showing SRT alongside burned-in subtitles may double captions; choose the platform's display behavior. The app does not post/publish or automatically populate series URLs.
 
-To stop, press Ctrl+C in the black window (the launch terminal for the source edition). Reopen a project next time to resume its last screen (edit settings, generation, the Review & edit candidate list or review screen, the deliverables list, etc.); missing references fall back to a recoverable earlier stage. See [backup](troubleshooting.md#storage-and-backups).
+To stop, right-click the VideoCreator icon in the notification area and choose **Quit** (you are asked first while work is running; an interrupted export starts again the next time the app starts). The app also quits by itself when Windows shuts down or you sign out. Reopen a project next time to resume its last screen (edit settings, generation, the Review & edit candidate list or review screen, the deliverables list, etc.); missing references fall back to a recoverable earlier stage. See [backup](troubleshooting.md#storage-and-backups).
 
 ## Appendix: launch the source edition (run.cmd)
 
 This is for people who develop or customize the app. You do not need it if you use the packaged edition.
 
 1. Download/extract the repository. Without Git, use GitHub “Code → Download ZIP”; open the extracted folder, not the ZIP.
-2. Double-click [run.cmd](../../run.cmd) in the extracted folder. On first run, the [setup script](../../scripts/setup.ps1) installs whichever of .NET SDK 10, FFmpeg, fonts, models, and Azure CLI are missing, and opens the `az login` screen if you are not signed in. It then builds the current sources and opens your default browser. To register the app in the Start menu, run `.\install.ps1` in the repository folder instead.
+2. Double-click [run.cmd](../../run.cmd) in the extracted folder. On first run, the [setup script](../../scripts/setup.ps1) installs whichever of .NET SDK 10, FFmpeg, fonts, models, and Azure CLI are missing, and opens the `az login` screen if you are not signed in. It then builds the current sources and opens your default browser. The app stays in the notification area, so you can close the run.cmd window. To register the app in the Start menu, run `.\install.ps1` in the repository folder instead.
 3. As with the packaged edition, you can save the connection under **Settings → AI connections**. To specify it in startup settings instead, edit the `VideoCreator` section in [appsettings.json](../../src/VideoCreator.App/appsettings.json). This is a section example, not a replacement for the entire file.
 
 ```json
@@ -171,9 +173,9 @@ This is for people who develop or customize the app. You do not need it if you u
 
 - Subtitle transcription (Speech) uses the same resource as `Llm.Endpoint`. `Asr.Endpoint` is a setting for verification, so normally leave it unset. Configure **the deployment name you created**, not a model name.
 - The source edition's example settings contain the distributor's endpoint. Change it to your organization's values or save the connection on screen. Do not store keys/tokens in settings files.
-- Every launch builds current sources; failed builds do not launch old artifacts. If the configured port is in use, a free local port is used and that URL is opened. Keep the launch terminal open.
+- Every launch builds current sources; failed builds do not launch old artifacts. If the configured port is in use, a free local port is used and that URL is opened. If the app is already running, run.cmd opens it without building, so to pick up source changes quit the app from the notification area first and then run run.cmd.
 - `.\run.cmd --check` checks status without installing anything. `FAIL` means missing required local components; `WARN` is a warning. **It sends minimal Speech/OpenAI requests to the configured endpoints, potentially causing traffic and small charges.** It checks the startup settings (appsettings.json and azd values); check connections saved on screen with the connection test in Settings.
-- To install Copilot CLI too, use `.\run.cmd --setup --with-copilot`. To prepare audio repair in advance, close the app and run `.\run.cmd --setup --with-audio-repair --no-start`. Creating Azure resources (`--provision-azure`) and assigning missing roles (`--assign-roles`) are for administrators. Do not use them casually; read [Azure access](azure-access.md).
+- To install Copilot CLI too, use `.\run.cmd --setup --with-copilot`. To prepare audio repair in advance, quit the app from the notification area and run `.\run.cmd --setup --with-audio-repair --no-start`. Creating Azure resources (`--provision-azure`) and assigning missing roles (`--assign-roles`) are for administrators. Do not use them casually; read [Azure access](azure-access.md).
 
 Official references: [Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create) / [Speech Entra ID authentication](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-configure-azure-ad-auth) / [Regions](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/regions).
 

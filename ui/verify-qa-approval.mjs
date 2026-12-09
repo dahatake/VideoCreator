@@ -24,6 +24,7 @@ plan.telops.push(...Array.from({ length: 28 }, (_, n) => ({
   ...plan.telops[0], id: `row-${n}`, type: n === 0 ? 'tsukkomi' : 'caption', start: n + 3, end: n + 3.9, approved: n !== 0,
 })));
 plan.inserts.push({ id: 'card', kind: 'card', at: 2, duration: 2, text: '場面転換', path: `${'longfilename'.repeat(16)}.png`, enabled: true, approved: false });
+plan.inserts.push({ id: 'later-card', kind: 'card', at: 23, duration: 2, text: 'まとめ', enabled: true, approved: true });
 plan.ticker = { items: [{ id: 'news', text: '速報', source_url: 'https://example.test/news', enabled: true, approved: false }] };
 const results = [
   { check_id: 'H-08', status: 'fail', message: '未承認テロップ', measured: '1', threshold: '0',
@@ -109,9 +110,9 @@ try {
     if (path === '/api/editplans/ep-qa') {
       if (request.method() === 'PATCH') {
         const [op] = request.postDataJSON().ops;
-        if (op.op === 'replace_text' && op.target === 't') {
-          plan.telops[0].text = op.text;
-          plan.telops[0].approved = true;
+        if (op.op === 'replace_text' || op.op === 'replace_card_text') {
+          const items = op.op === 'replace_text' ? plan.telops : plan.inserts;
+          Object.assign(items.find(i => i.id === op.target), { text: op.text, approved: true });
         } else if (op.op === 'approve' && op.target === 't') {
           plan.telops[0].approved = true;
         } else if (op.op === 'approve_card' && op.target === 'card') {
@@ -218,6 +219,25 @@ try {
     await button.click();
     await page.locator(pending).waitFor({ state: 'detached' });
     check(await button.count() === 0, `${action} updates the approval state at a narrow width`);
+  }
+  for (const [width, selector, text] of [
+    [1440, 'input.telop[data-id="row-19"]', '修正した字幕'],
+    [800, 'input.card-text[data-id="later-card"]', '修正したカード'],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    const editor = list.locator(selector);
+    await editor.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await editor.fill(text);
+    const scrollPosition = () => list.evaluate(el => ({ pageTop: window.scrollY, listTop: el.scrollTop }));
+    const before = await scrollPosition();
+    assert.ok(before.pageTop > 100 && before.listTop > 100, `The page and list are both scrolled: ${JSON.stringify(before)}`);
+    await editor.press('Tab');
+    // The rendered value attribute changes only after the server response, unlike the input's live value.
+    await page.waitForFunction(({ selector, text }) => document.querySelector(selector)?.defaultValue === text, { selector, text });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const after = await scrollPosition();
+    check(Math.abs(after.pageTop - before.pageTop) <= 2 && Math.abs(after.listTop - before.listTop) <= 2,
+      `${selector} at ${width}px saves without moving the page or list (${JSON.stringify(before)} -> ${JSON.stringify(after)})`);
   }
   check(errors.length === 0, `No browser errors: ${errors.join('; ')}`);
   console.log(`${count}/${count} UI checks passed (mock API fixtures; backend persistence tested separately)`);

@@ -1,16 +1,23 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Microsoft.Extensions.Configuration.EnvironmentVariables;
 using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.Configuration.Memory;
 using VideoCreator.App;
 using VideoCreator.Audio;
 using VideoCreator.Media;
 using VideoCreator.Pipeline;
 
 var prepareAudio = args.Contains("--prepare-audio", StringComparer.OrdinalIgnoreCase);
+// --background: started at sign-in or restarted after a Windows update, so never open the browser (the tray icon does that).
+var background = LaunchArgs.Has(args, LaunchArgs.Background);
+if (LaunchArgs.Has(args, LaunchArgs.Console) || prepareAudio) DesktopConsole.Ensure();
+else if (!background && LaunchArgs.IsAppProcess) DesktopConsole.AttachToLauncher();
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = args.Where(a => !a.Equals("--prepare-audio", StringComparison.OrdinalIgnoreCase)).ToArray(),
+    Args = LaunchArgs.Strip(args).Where(a => !a.Equals("--prepare-audio", StringComparison.OrdinalIgnoreCase)).ToArray(),
     // Published content (including a self-extracted bundle) must not depend on the caller's working directory.
     ContentRootPath = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")) ? AppContext.BaseDirectory : null,
 });
@@ -28,8 +35,29 @@ if (userSettings != null)
     json.ResolveFileProvider();
     sources.Insert(after, json);
 }
+if (background)
+{
+    // Started at sign-in or after a Windows update: no run.cmd environment, so use the settings an interactive start remembered.
+    var dataDir = (builder.Configuration.GetSection(AppOptions.Section).Get<AppOptions>() ?? new AppOptions()).ResolvedDataDir;
+    try
+    {
+        var remembered = BackgroundLaunch.Recall(dataDir);
+        var sources = builder.Configuration.Sources;
+        var at = sources.Select((s, i) => s is EnvironmentVariablesConfigurationSource { Prefix: null or "" } ? i : -1).Where(i => i >= 0).DefaultIfEmpty(sources.Count).First();
+        if (remembered.Count > 0) sources.Insert(at, new MemoryConfigurationSource { InitialData = remembered });
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+}
 var options = builder.Configuration.GetSection(AppOptions.Section).Get<AppOptions>() ?? new AppOptions();
+if (background) options.OpenBrowser = false;
+else if (LaunchArgs.IsAppProcess)
+{
+    try { BackgroundLaunch.Remember(options.ResolvedDataDir, BackgroundLaunch.Capture(Environment.GetEnvironmentVariables())); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+}
 builder.Services.AddSingleton(options);
+// the resident app has no console window: its log also goes to {DataDir}/logs (the tray menu opens that folder)
+builder.Logging.AddProvider(new FileLogProvider(options.ResolvedDataDir));
 
 var instance = SingleInstance.TryAcquire(options.ResolvedDataDir);
 if (prepareAudio)
@@ -68,7 +96,7 @@ if (instance == null)
     var running = await SingleInstance.RunningUrlAsync(options.ResolvedDataDir, probe);
     if (running == null)
     {
-        Console.Error.WriteLine($"Another VideoCreator is using the data folder {options.ResolvedDataDir}. Close it, or start with a different VideoCreator:DataDir.");
+        DesktopConsole.Fail($"Another VideoCreator is using the data folder {options.ResolvedDataDir}. Close it, or start with a different VideoCreator:DataDir.", quiet: background);
         Environment.ExitCode = 1;
         return;
     }
@@ -137,9 +165,23 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ProjectSnapshots>(
 builder.Services.AddSingleton<RemoveFolder>(ProjectDeletion.SendToRecycleBin);
 builder.Services.AddSingleton(sp => new JobQueue(sp.GetRequiredService<Runtime>().Store, () => sp.GetRequiredService<Runtime>().CreateRunner(), sp.GetRequiredService<JobEvents>(), sp.GetRequiredService<ILogger<JobQueue>>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<JobQueue>());
+builder.Services.AddSingleton<BackgroundWork>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BackgroundWork>());
+builder.Services.AddSingleton<ActivityHub>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ActivityHub>());
+// Work in flight gets its cancellation on shutdown and a few seconds to save what it has: closing the console window or
+// signing out gives the process 5 seconds in total (CTRL_CLOSE / CTRL_LOGOFF), so the host must be done before that.
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(4));
+builder.Services.AddSingleton(new AutoStart());
+builder.Services.AddSingleton<DesktopIntegration>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DesktopIntegration>());
+#if WINDOWS
+builder.Services.AddSingleton<TrayIcon>();
+#endif
 
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(instance.Dispose);
+app.Services.GetRequiredService<Runtime>().Stopping = app.Lifetime.ApplicationStopping;
 
 // Never show stack traces: bad requests and unexpected errors become the same JSON error shape as the API.
 app.UseExceptionHandler(e => e.Run(async ctx =>
@@ -202,15 +244,23 @@ app.UseStaticFiles(new StaticFileOptions
 });
 Api.Map(app);
 
-_ = app.Services.GetRequiredService<Runtime>();   // fail fast on missing ffmpeg/presets
+try
 {
-    var rt = app.Services.GetRequiredService<Runtime>();
+    var rt = app.Services.GetRequiredService<Runtime>();   // fail fast on missing ffmpeg/presets
     var n = RenderMaintenance.RemoveDuplicateFinals(rt.Store, rt.Options.ResolvedDataDir);
     if (n > 0) app.Logger.LogInformation("removed {Count} duplicate export records", n);
     var pending = RenderMaintenance.MarkLegacyPreviewChecksPending(rt.Store);
     if (pending > 0) app.Logger.LogInformation("marked final-only checks pending in {Count} legacy preview records", pending);
     app.Services.GetRequiredService<ProjectsLocation>().Recover();
     app.Services.GetRequiredService<ProjectSnapshots>().Restore();
+}
+catch (Exception ex) when (!DesktopConsole.HasOutput)
+{
+    // without a console the failure would otherwise be invisible
+    app.Logger.LogCritical(ex, "VideoCreator could not start");
+    DesktopConsole.Fail("VideoCreator could not start: " + ex.Message, quiet: background);
+    Environment.ExitCode = 1;
+    return;
 }
 app.Lifetime.ApplicationStarted.Register(() =>
 {
@@ -236,7 +286,24 @@ app.Lifetime.ApplicationStarted.Register(() =>
             app.Logger.LogWarning(ex, "Could not open the default web browser. Open {Url} manually", url);
         }
     }
+#if WINDOWS
+    app.Services.GetRequiredService<TrayIcon>().Start(url);
+#endif
 });
-app.Run();
+// Closing the console window (--console, or a console host) arrives as SIGHUP: stop like Ctrl+C instead of being killed at once,
+// so work in flight is cancelled and saved within the 5 seconds Windows allows.
+using var hangup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, context =>
+{
+    context.Cancel = true;
+    app.Lifetime.StopApplication();
+    app.Lifetime.ApplicationStopped.WaitHandle.WaitOne(TimeSpan.FromSeconds(4.5));
+});
+try { app.Run(); }
+catch (Exception ex) when (!DesktopConsole.HasOutput && ex is IOException or InvalidOperationException)
+{
+    // The host has already logged "Hosting failed to start" and disposed its loggers; logging again here would crash.
+    DesktopConsole.Fail("VideoCreator could not start: " + ex.Message, quiet: background);
+    Environment.ExitCode = 1;
+}
 
 public partial class Program;

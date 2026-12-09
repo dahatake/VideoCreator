@@ -1442,6 +1442,20 @@ public sealed class PipelineRunner(PipelineServices s)
         return PostCopy.BuildAsync(s.Llm, plan, c, LoadTranscript(main, plan.Language), MaskWordsFor(plan), DictionaryFor(plan.ProjectId), s.Log, ct, previous);
     }
 
+    public static async Task<Render> WritePostFilesAsync(Render render, PostKit post, CancellationToken ct)
+    {
+        var youtubeFile = Path.ChangeExtension(render.Path, ".youtube.txt");
+        var engageFile = Path.ChangeExtension(render.Path, ".engage.txt");
+        var postFile = Path.ChangeExtension(render.Path, ".post.json");
+        await File.WriteAllTextAsync(youtubeFile, post.Youtube, ct);
+        await File.WriteAllTextAsync(engageFile, post.Engage, ct);
+        await File.WriteAllTextAsync(postFile, Json.Serialize(post), ct);
+        return render with { Outputs = new Dictionary<string, string>(render.Outputs)
+        {
+            ["youtube"] = youtubeFile, ["engage"] = engageFile, ["post"] = postFile,
+        } };
+    }
+
     /// <summary>The image is an export artifact, so the project's current [2] setting applies (not the snapshot taken when the plan was generated).</summary>
     public (bool Enabled, string Deployment) EngageImageSettings(EditPlan plan)
     {

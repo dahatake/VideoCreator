@@ -30,20 +30,7 @@ public sealed class ApprovalExportTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_root);
-        _app = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
-        {
-            b.UseSetting("VideoCreator:DataDir", Path.Combine(_root, "data"));
-            b.UseSetting("VideoCreator:ProjectsDir", Path.Combine(_root, "projects"));
-            b.UseSetting("VideoCreator:OpenBrowser", "false");
-            b.UseSetting("VideoCreator:Port", "0");
-            b.UseSetting("VideoCreator:Asr:Provider", "none");
-            b.UseSetting("VideoCreator:Llm:Provider", "none");
-            b.UseSetting("VideoCreator:Llm:Endpoint", "");
-            b.ConfigureServices(services => services.AddSingleton(new HttpClient(_images)));
-        });
-        _app.UseKestrel();
-        _http = _app.CreateClient();
-        _http.DefaultRequestHeaders.Add("X-VideoCreator", "1");
+        StartApp();
         using var r = await _http.PostAsJsonAsync("/api/projects", new { name = "appr" }, Ct);
         r.EnsureSuccessStatusCode();
         _project = (await r.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetString()!;
@@ -67,9 +54,27 @@ public sealed class ApprovalExportTests : IAsyncLifetime
                 Provenance = new Provenance { JobId = JobId, CandidateId = cid },
             };
             Rt.Store.Put(Kinds.EditPlan, plan.EditplanId, _project, plan);
-            Rt.Store.Put(Kinds.Candidate, cid, JobId, new Candidate { Id = cid, Rank = rank, Segments = [new Interval(74, 103)], EditPlanId = plan.EditplanId });
+            Rt.Store.Put(Kinds.Candidate, cid, JobId, new Candidate { Id = cid, Rank = rank, Headline = $"候補{rank}の見どころ", Segments = [new Interval(74, 103)], EditPlanId = plan.EditplanId });
         }
         Rt.Store.Put(Kinds.Job, JobId, _project, new Job { Id = JobId, ProjectId = _project, PresetIds = ["P4"], Status = JobStatus.Ready, CandidateIds = ids });
+    }
+
+    void StartApp()
+    {
+        _app = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("VideoCreator:DataDir", Path.Combine(_root, "data"));
+            b.UseSetting("VideoCreator:ProjectsDir", Path.Combine(_root, "projects"));
+            b.UseSetting("VideoCreator:OpenBrowser", "false");
+            b.UseSetting("VideoCreator:Port", "0");
+            b.UseSetting("VideoCreator:Asr:Provider", "none");
+            b.UseSetting("VideoCreator:Llm:Provider", "none");
+            b.UseSetting("VideoCreator:Llm:Endpoint", "");
+            b.ConfigureServices(services => services.AddSingleton(new HttpClient(_images)));
+        });
+        _app.UseKestrel();
+        _http = _app.CreateClient();
+        _http.DefaultRequestHeaders.Add("X-VideoCreator", "1");
     }
 
     public async ValueTask DisposeAsync()
@@ -283,6 +288,18 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.All(renders, r => { Assert.Equal("final", r.Kind); Assert.True(File.Exists(r.Path), r.Path); Assert.True(r.Outputs.ContainsKey("metadata")); });
         Assert.NotEqual(renders[0].Path, renders[1].Path);
         Assert.Equal(["ep1", "ep2"], renders.Select(r => r.EditplanId));
+        foreach (var (render, index) in renders.Select((render, index) => (render, index)))
+        {
+            var post = await _http.GetFromJsonAsync<PostKit>($"/api/renders/{render.Id}/post", Ct);
+            Assert.NotNull(post);
+            foreach (var (key, text) in new[] { ("youtube", post.Youtube), ("engage", post.Engage) })
+            {
+                var file = render.Outputs[key];
+                Assert.Equal(Path.ChangeExtension(render.Path, $".{key}.txt"), file);
+                Assert.Contains($"候補{index + 1}の見どころ", text);
+                Assert.Equal(System.Text.Encoding.UTF8.GetBytes(text), await File.ReadAllBytesAsync(file, Ct));
+            }
+        }
         var exported = Json.Deserialize<EditPlan>(await File.ReadAllTextAsync(renders[1].Outputs["editplan"], Ct));
         Assert.False(exported.Audio.SfxEnabled);
         Assert.False(Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep2")!.Audio.SfxEnabled);
@@ -474,5 +491,49 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         var reloaded = Json.Deserialize<EditPlan>(Json.Serialize(plan));
         Assert.Equal(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(reloaded));
         Assert.NotEqual(EditPlanFingerprint.Of(plan), EditPlanFingerprint.Of(plan with { Audio = plan.Audio with { SfxEnabled = false } }));
+    }
+
+    [Fact]
+    public async Task Preview_keeps_rendering_and_is_saved_after_the_page_that_asked_for_it_is_closed()
+    {
+        using (var closed = new CancellationTokenSource(TimeSpan.FromMilliseconds(400)))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _http.PostAsync("/api/editplans/ep2/preview", null, closed.Token));
+        var activity = await _http.GetFromJsonAsync<JsonElement>("/api/activity", Ct);
+        Assert.Contains(activity.GetProperty("items").EnumerateArray(), i => i.GetProperty("kind").GetString() == "preview" && i.GetProperty("project_id").GetString() == _project);
+        Assert.True(activity.GetProperty("busy").GetInt32() >= 1);
+        var until = DateTime.UtcNow.AddMinutes(3);
+        while (Rt.Store.Get<Candidate>(Kinds.Candidate, "c2")!.PreviewRenderId == null && DateTime.UtcNow < until) await Task.Delay(200, Ct);
+        var rid = Rt.Store.Get<Candidate>(Kinds.Candidate, "c2")!.PreviewRenderId;
+        Assert.NotNull(rid);
+        Assert.True(File.Exists(Rt.Store.Get<Render>(Kinds.Render, rid)!.Path));
+        // a page opened later sees nothing running any more
+        until = DateTime.UtcNow.AddSeconds(5);
+        while ((await _http.GetFromJsonAsync<JsonElement>("/api/activity", Ct)).GetProperty("busy").GetInt32() > 0 && DateTime.UtcNow < until) await Task.Delay(100, Ct);
+        Assert.Equal(0, (await _http.GetFromJsonAsync<JsonElement>("/api/activity", Ct)).GetProperty("busy").GetInt32());
+    }
+
+    [Fact]
+    public async Task Export_queued_when_the_app_stopped_resumes_on_the_next_start()
+    {
+        using (var approved = await ApproveAsync("c1", true)) approved.EnsureSuccessStatusCode();
+        var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
+        Rt.Store.Put(Kinds.ExportQueue, "r_resume", _project, new QueuedExport("r_resume", plan, 1, null, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        Rt.Store.Put(Kinds.ExportQueue, "r_gone", _project, new QueuedExport("r_gone", plan with { EditplanId = "ep_gone" }, 2, null, DateTimeOffset.UtcNow));
+        var store = Rt.Store;
+        _http.Dispose();
+        await _app.DisposeAsync();
+        store.Dispose();
+
+        StartApp();
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (!Q.Exports.ContainsKey("r_resume") && DateTime.UtcNow < until) await Task.Delay(50, Ct);
+        Assert.True(Q.Exports.ContainsKey("r_resume"));
+        Assert.False(Q.Exports.ContainsKey("r_gone"));
+        Assert.Null(Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_gone"));
+        until = DateTime.UtcNow.AddMinutes(3);
+        while (Q.Exports["r_resume"].State is "queued" or "rendering" && DateTime.UtcNow < until) await Task.Delay(200, Ct);
+        Assert.True(Q.Exports["r_resume"].State == "done", Q.Exports["r_resume"].Message);
+        Assert.NotNull(Rt.Store.Get<Render>(Kinds.Render, "r_resume"));
+        Assert.Null(Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_resume"));
     }
 }

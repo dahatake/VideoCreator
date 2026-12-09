@@ -115,7 +115,7 @@ File selection/drag-and-drop in “1. Choose assets” supports large MOVs above
 
 1. First run installs/configures missing prerequisites; later runs perform quick checks.
 2. Every launch builds current sources, starts the app, then opens <http://127.0.0.1:8765/> in the **installed/configured Windows default browser** (or the configured-port URL). `run.cmd` explicitly enables browser launch; it installs no browser and creates no profiles. Failure to open shows a warning/URL. Build failure, `--check`, and `--no-start` launch neither app nor browser.
-3. Close the launch window or press Ctrl+C to stop.
+3. The app stays in the notification area (right end of the taskbar) and keeps working after you close the browser or the `run.cmd` window. To stop it, right-click the VideoCreator icon in the notification area and choose [Quit].
 
 **Install (Windows):** run `.\install.ps1` in the repository root to install the required tools, build Release, and create a Start Menu shortcut to the current checkout. It is safe to re-run. Use `.\install.ps1 -SkipAzure` to skip the Azure checks, `.\install.ps1 -NonInteractive` to suppress prompts, and `.\install.ps1 -WithAudioRepair` to also prepare the audio-repair environment. This sets up the source edition; it does not copy the repository elsewhere or change the default data/project folders.
 
@@ -149,6 +149,8 @@ dotnet run --project src/VideoCreator.App -c Release
 # → Opens http://127.0.0.1:8765/ in your browser
 ```
 
+Started with `dotnet run`, the log shows in that terminal, and pressing Ctrl+C or closing the terminal stops the app. Starting the exe with `--console` opens a console that shows the log (close it or press Ctrl+C to stop). However the app is started, the log is also saved in `logs` in the data folder (7 days).
+
 Configure the `VideoCreator` section of `src/VideoCreator.App/appsettings.json`.
 
 | Key | Default | Description |
@@ -176,7 +178,7 @@ The packaged edition runs without an installer or a separate .NET SDK, FFmpeg or
 1. Install Azure CLI and sign in (Windows: `winget install -e --id Microsoft.AzureCLI`, then reopen the terminal and run `az login`; macOS: `brew install azure-cli` → `az login`).
    The required roles are the same as in [Requirements](#requirements). Azure CLI is not needed if you use API key authentication. Copilot selection additionally needs a signed-in Copilot CLI.
 2. Download the one file for your OS / CPU from [Releases](https://github.com/dahatake/VideoCreator/releases/latest).
-3. On Windows, double-click the exe (if SmartScreen appears, choose [More info] → [Run anyway]). The default browser opens <http://127.0.0.1:8765/>. To stop, press Ctrl+C in the console and wait for shutdown. Closing only the browser does not stop the app.
+3. On Windows, double-click the exe (if SmartScreen appears, choose [More info] → [Run anyway]). The default browser opens <http://127.0.0.1:8765/>. The app stays in the notification area and keeps generating and exporting after you close the browser. To stop it, right-click the notification-area icon and choose [Quit] (you are asked first while work is running). Starting at sign-in can be chosen in **Settings** → RRunning in the backgroundR (off by default).
 4. In the app, open **Settings → AI connections**, select your Microsoft Foundry resource (**Choose from Azure**) and choose **Test and save**. The connection is saved to `%LOCALAPPDATA%\VideoCreator\ai-settings.json` and takes priority over `appsettings.json`.
    To distribute a settings file instead, place `appsettings.json` in the same folder as the executable and set `VideoCreator:Llm:Endpoint` / `Llm:Deployment` (or set `Llm:Provider` to `copilot` / `none`). Captions use Speech on the same resource.
 
@@ -232,7 +234,7 @@ Release steps:
 3. After committing, tag that commit `v<version>` (e.g. `v1.0.0`). Tags record releases; they do not set versions. Do not retarget published tags.
 
 ```powershell
-dotnet test --project tests\VideoCreator.Tests --filter-class "*VersionTests"
+dotnet test --project tests\VideoCreator.Tests --filter-class R*VersionTestsR
 dotnet build src\VideoCreator.App -c Release
 # Verify a running app's API and Settings in Edge (requires ui dependencies)
 node ui\verify-version.mjs http://127.0.0.1:8765 1.0.0

@@ -718,7 +718,7 @@ Local default `http://127.0.0.1:8765`; v1.0 has no authentication and listens on
 | UX-02 | Safe overlay toggle |M|
 | UX-03 | Cards one line each opening/tempo/text/audio |M|
 | UX-04 | Plain-language what happened/next step |M|
-| UX-05 | Browser close continues jobs,resume |S|
+| UX-05 | Browser close continues jobs,resume. Generation, exports and previews are detached from the requesting browser connection and run to the end; running work is shown on every page with count and target (existing SSE). On Windows the app has no window and stays in the notification area, quitting from there (with confirmation while busy). Start at sign-in is off by default and needs no admin rights. While busy the PC does not sleep on its own; after a Windows-update restart the app returns to standby with the same settings and resumes interrupted exports. |S|
 | UX-06 | Keyboard/screen readers,target WCAG2.2AA |S|
 
 ---
@@ -743,7 +743,7 @@ Reference:8-coreCPU,16GBRAM,SSD,noGPU,cloud ASR/LLM.
 | ID | Requirement |
 |---|---|
 | NFR-REL-01 |Never export files with hard QA failures or stale plan hashes. Blocking guarantees zero leakage under QG-01(a); candidate pass rate is measured separately under (d).|
-| NFR-REL-02 |Make pipeline stages idempotent and reuse completed artifacts when resuming interrupted jobs.|
+| NFR-REL-02 |Make pipeline stages idempotent and reuse completed artifacts when resuming interrupted jobs. Persist the export queue and resume exports interrupted by quitting or killing the app at the next start. Child processes such as FFmpeg must not outlive the app, even when it is killed.|
 | NFR-REL-03 |Retry transient API failures with exponential backoff of 1/4/16 seconds.|
 | NFR-REL-04 |Guarantee identical decoded-frame hashes only when all are fixed: (1) `plan_hash`; (2) FFmpeg version/executable SHA-256/build-configuration SHA-256; (3) published libass API/source/FriBidi/HarfBuzz identities; fix unpublished statically linked FreeType/etc. through executable hash, never guessed versions; (4) font hashes; (5) preset ID/version/content hash; (6) source/BGM/SFX/insert hashes freshly calculated from actual files, not cached values; (7) encoder thread count. Save every condition in final `Render.reproducibility`. Dynamic builds or different operating systems are outside the guarantee.|
 

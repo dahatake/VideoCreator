@@ -37,7 +37,7 @@ public sealed class BrandKitWorker(Runtime rt, ILogger<BrandKitWorker> log)
         lock (_gate)
         {
             _cts?.Cancel();
-            var cts = _cts = new CancellationTokenSource();
+            var cts = _cts = CancellationTokenSource.CreateLinkedTokenSource(rt.Stopping);
             _status = new("running", Stage: "準備", Message: "高画質化の準備をしています");
             _ = Task.Run(() => RunAsync(cts.Token));
         }

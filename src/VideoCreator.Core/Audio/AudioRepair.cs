@@ -405,7 +405,7 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         foreach (var (k, v) in env) psi.Environment[k] = v;
         if (pythonPath != null) { Env(psi); psi.WorkingDirectory = LongPath(pythonPath); }
         _log($"audio-repair setup: {Path.GetFileName(exe)} {string.Join(' ', psi.ArgumentList)}");
-        using var p = Process.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", $"{Path.GetFileName(exe)} を起動できませんでした");
+        using var p = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", $"{Path.GetFileName(exe)} を起動できませんでした");
         using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
         var err = p.StandardError.ReadToEndAsync(CancellationToken.None);
         var outText = await p.StandardOutput.ReadToEndAsync(CancellationToken.None);
@@ -433,7 +433,7 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         Env(psi);
         psi.WorkingDirectory = LongPath(scriptsDir!);
         _log($"audio-repair: {PythonPath} -m vcrepair run {jobFile}");
-        using var p = Process.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品を起動できませんでした");
+        using var p = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品を起動できませんでした");
         using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
         var err = Task.Run(async () => { while (await p.StandardError.ReadLineAsync(CancellationToken.None) is string l) lock (stderr) stderr.AppendLine(l); });
         while (await p.StandardOutput.ReadLineAsync(CancellationToken.None) is string line)

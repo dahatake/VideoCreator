@@ -108,7 +108,7 @@ public sealed class FolderPicker : IFolderPicker
 
 #if WINDOWS
     [SupportedOSPlatform("windows")]
-    static void EnsureUiInitialized()
+    internal static void EnsureUiInitialized()
     {
         lock (UiInitLock)
         {

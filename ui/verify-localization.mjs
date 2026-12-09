@@ -20,7 +20,7 @@ for (const [locale, catalog] of Object.entries(catalogs)) {
     assert.equal(placeholders(value), placeholders(catalogs.ja[key]), `${locale}.${key} placeholders`);
   }
 }
-for (const script of ['speaker-introduction.js', 'review-timeline.js'].map(name => fs.readFileSync(new URL(`js/${name}`, root), 'utf8')).concat(source))
+for (const script of ['speaker-introduction.js', 'review-timeline.js', 'activity.js'].map(name => fs.readFileSync(new URL(`js/${name}`, root), 'utf8')).concat(source))
   for (const match of script.matchAll(/trUi\('([^']+)'/g)) assert.ok(catalogs.ja[match[1]], match[1]);
 for (const match of shell.matchAll(/data-i18n(?:-aria)?="([^"]+)"/g)) assert.ok(catalogs.ja[match[1]], match[1]);
 for (const [selector, key] of [...TIPS, ...GENERIC]) assert.ok(catalogs.ja[key], `${selector}: missing ${key}`);

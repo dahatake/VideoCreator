@@ -68,6 +68,18 @@ call "tools\setup-env.cmd"
 
 :start
 if defined NO_START exit /b 0
+set "APP_DIR=%~dp0src\VideoCreator.App"
+set "APP_EXE=%APP_DIR%\bin\Release\net10.0-windows\VideoCreator.App.exe"
+set "APP_ARGS=--VideoCreator:OpenBrowser=true --VideoCreator:AllowPortFallback=true"
+rem VideoCreator stays resident in the notification area after its windows are closed, and the running copy locks its files:
+rem open that copy instead of rebuilding.
+%PS% -NoProfile -Command "if (Get-Process VideoCreator.App -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:APP_EXE }) { exit 0 } else { exit 1 }"
+if not errorlevel 1 (
+  echo VideoCreator is already running in the notification area. Opening it in your web browser...
+  echo To run newer source code, quit it first: right-click its icon in the notification area and choose Quit.
+  start "" /d "%APP_DIR%" "%APP_EXE%" %APP_ARGS%
+  exit /b 0
+)
 echo Building VideoCreator from the current source...
 dotnet build src\VideoCreator.App -c Release
 set "RC=%errorlevel%"
@@ -77,12 +89,15 @@ if not "%RC%"=="0" (
   exit /b %RC%
 )
 echo Starting VideoCreator and opening its URL in your default web browser...
-echo Close this window or press Ctrl+C to stop.
-rem Open the actual listening URL, even if the configured port is in use.
-dotnet run --project src\VideoCreator.App -c Release --no-build --no-launch-profile -- --VideoCreator:OpenBrowser=true --VideoCreator:AllowPortFallback=true
+echo VideoCreator keeps running in the notification area (right end of the taskbar) after you close the browser or this window,
+echo so generation and exports run to the end. To quit, right-click its icon there and choose Quit.
+echo Log: %LOCALAPPDATA%\VideoCreator\logs (or the logs folder of VideoCreator:DataDir)
+rem Start the built program directly as its own process (not "dotnet run", whose console owns it), from the project folder
+rem (its content root: wwwroot, appsettings.json). It opens the actual listening URL, even if the configured port is in use.
+start "" /d "%APP_DIR%" "%APP_EXE%" %APP_ARGS%
 set "RC=%errorlevel%"
 if not "%RC%"=="0" (
-  echo [ERROR] VideoCreator exited with code %RC%. To diagnose: run.cmd --check
+  echo [ERROR] VideoCreator could not be started ^(code %RC%^). To diagnose: run.cmd --check
   pause
 )
 exit /b %RC%

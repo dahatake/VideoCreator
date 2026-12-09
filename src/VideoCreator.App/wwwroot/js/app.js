@@ -6,6 +6,7 @@ import { layoutSvg, layoutPanel, assetChip, assetLetter } from './layout-preview
 import { initTips, helpSettingsHtml, wireHelpSettings, startTour, shouldAutoStartTour } from './help.js';
 import { wireSpeakerIntroduction } from './speaker-introduction.js';
 import { buildTimeline, timelineHtml, transportHtml, wireTimeline } from './review-timeline.js';
+import { startActivity, refreshActivity, backgroundSettingsHtml, wireBackgroundSettings } from './activity.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -257,7 +258,7 @@ $('#settings-body').addEventListener('click', async (e) => {
 });
 async function openSettings(flash = null) {
   await flushDrafts();
-  const [s, h, pd, dr] = await Promise.all([api('/api/settings'), api('/api/health'), api('/api/settings/projects-dir'), api('/api/settings/drafts')]);
+  const [s, h, pd, dr, bg] = await Promise.all([api('/api/settings'), api('/api/health'), api('/api/settings/projects-dir'), api('/api/settings/drafts'), api('/api/settings/background').catch(() => null)]);
   draftsOnServer.clear(); Object.keys(dr).forEach(k => draftsOnServer.add(k));
   const local = s.local_only ? trUi('m057') : '';
   const choices = [
@@ -290,10 +291,13 @@ async function openSettings(flash = null) {
     <fluent-divider style="margin:16px 0"></fluent-divider>
     ${projectsDirSection(pd, dr.projects_dir)}
     <fluent-divider style="margin:16px 0"></fluent-divider>
+    ${backgroundSettingsHtml(bg)}
+    <fluent-divider style="margin:16px 0"></fluent-divider>
     ${helpSettingsHtml()}
     <fluent-divider style="margin:16px 0"></fluent-divider>
     <dl class="facts"><dt>${trUi('m074')}</dt><dd id="app-version">${esc(h.version)}</dd><dt>${trUi('m075')}</dt><dd>${esc(h.informational_version)}</dd><dt>FFmpeg</dt><dd>${esc(h.ffmpeg)}</dd><dt>${trUi('m076')}</dt><dd>${esc(h.missing_filters.join(', ') || trUi('m041'))}</dd><dt>Copilot CLI</dt><dd>${esc(s.copilot_cli ?? trUi('m071'))}</dd><dt>${trUi('m077')}</dt><dd>${h.presets}</dd></dl>`;
   wireProjectsDir(pd);
+  wireBackgroundSettings($('#settings-body'), api, errorBar);
   wireHelpSettings($('#settings-body'), () => startTour({ prepare: tourPrepare }));
   wireAiConnections(s, flash, dr);
   $('#llm')?.addEventListener('change', async () => {
@@ -2713,6 +2717,17 @@ async function review(epId) {
   const isTsukkomiCard = (i) => i.kind === 'card' && i.id.startsWith('tsukkomi');
   const groupOf = (i) => isTsukkomiCard(i) ? 'tsukkomi' : i.kind;
   const filterTypes = ['caption', 'emphasis', 'headline', 'counter', 'sfx', 'tsukkomi', 'opening', 'speaker', 'card', 'closing'];
+  const textSearchState = { query: '', replacement: '', matchCase: false, last: null, result: null };
+  const textSearchMarkup = () => `<div class="telop-search row" role="search" aria-label="${trUi('textSearch.label')}">
+      <label class="caption">${trUi('textSearch.find')}<input class="native" id="telopFind" type="search" value="${esc(textSearchState.query)}"></label>
+      <label class="caption">${trUi('textSearch.replaceWith')}<input class="native" id="telopReplace" value="${esc(textSearchState.replacement)}"></label>
+      <label class="caption telop-search-case"><input id="telopFindCase" type="checkbox" ${textSearchState.matchCase ? 'checked' : ''}> ${trUi('textSearch.matchCase')}</label>
+      <fluent-button size="small" id="telopFindPrev">${trUi('textSearch.previous')}</fluent-button>
+      <fluent-button size="small" id="telopFindNext">${trUi('textSearch.next')}</fluent-button>
+      <fluent-button size="small" id="telopReplaceOne">${trUi('textSearch.replace')}</fluent-button>
+      <fluent-button size="small" id="telopReplaceAll">${trUi('textSearch.replaceAll')}</fluent-button>
+      <span class="caption telop-search-status" id="telopSearchStatus" role="status" aria-live="polite"></span>
+    </div>`;
   // Web-searched news items: each shows the page the search returned and when, and stays unapproved (H-08) until a person checks it.
   const tickerPanel = () => {
     const tk = plan.ticker;
@@ -3074,6 +3089,111 @@ async function review(epId) {
     try { const r = await api(`/api/editplans/${epId}`, { method: 'PATCH', body: { ops } }); if (gone()) return; plan = r.plan; qa = r.qa; planHash = r.plan_hash; approval = r.approval; finalStale = r.final_render_stale; stale = stale || r.preview_stale; lastRepair = null; draw(); }
     catch (e) { if (!gone()) ($(msg) ?? $('#msg')).innerHTML = errorBar(e); return false; }
   });
+  const textSearchTargets = () => $$('.telop-panel input.telop, .telop-panel input.card-text, .telop-panel input.ticker-text');
+  const textSearchKind = (input) => input.classList.contains('telop') ? 'telop' : input.classList.contains('card-text') ? 'card' : 'ticker';
+  const textSearchPattern = () => textSearchState.query
+    ? new RegExp(textSearchState.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), `gu${textSearchState.matchCase ? '' : 'i'}`)
+    : null;
+  const textSearchMatches = () => {
+    const pattern = textSearchPattern();
+    if (!pattern) return [];
+    return textSearchTargets().flatMap(input => {
+      const matches = [];
+      for (const match of input.value.matchAll(pattern)) matches.push({
+        input, kind: textSearchKind(input), id: input.dataset.id, start: match.index, end: match.index + match[0].length,
+      });
+      return matches;
+    });
+  };
+  const textSearchStatus = () => {
+    const status = $('#telopSearchStatus');
+    if (!status) return;
+    if (textSearchState.result) {
+      status.textContent = trUi(textSearchState.result.key, textSearchState.result.args);
+      return;
+    }
+    if (!textSearchState.query) { status.textContent = ''; return; }
+    const count = textSearchMatches().length;
+    status.textContent = count ? trUi('textSearch.matches', [count]) : trUi('textSearch.noMatches');
+  };
+  const selectTextSearchMatch = (match, index, count) => {
+    textSearchState.last = { kind: match.kind, id: match.id, start: match.start };
+    textSearchState.result = { key: 'textSearch.position', args: [index + 1, count] };
+    match.input.focus();
+    match.input.setSelectionRange(match.start, match.end);
+    textSearchStatus();
+  };
+  const textSearchOp = (kind, id, text) => kind === 'telop'
+    ? { op: 'replace_text', target: id, text }
+    : kind === 'card' ? { op: 'replace_card_text', target: id, text }
+      : { op: 'replace_ticker_text', target: id, text };
+  const wireTextSearch = () => {
+    const find = $('#telopFind'), replace = $('#telopReplace'), matchCase = $('#telopFindCase');
+    if (!find || !replace || !matchCase) return;
+    const resetSearch = () => { textSearchState.last = null; textSearchState.result = null; textSearchStatus(); };
+    find.addEventListener('input', () => { textSearchState.query = find.value; resetSearch(); });
+    replace.addEventListener('input', () => { textSearchState.replacement = replace.value; resetSearch(); });
+    matchCase.addEventListener('change', () => { textSearchState.matchCase = matchCase.checked; resetSearch(); });
+    const move = direction => {
+      if (!textSearchState.query) { textSearchState.result = { key: 'textSearch.empty', args: [] }; textSearchStatus(); return; }
+      const matches = textSearchMatches();
+      if (!matches.length) { textSearchState.last = null; textSearchState.result = null; textSearchStatus(); return; }
+      const current = matches.findIndex(m => m.kind === textSearchState.last?.kind && m.id === textSearchState.last?.id && m.start === textSearchState.last?.start);
+      const index = current < 0 ? (direction > 0 ? 0 : matches.length - 1) : (current + direction + matches.length) % matches.length;
+      selectTextSearchMatch(matches[index], index, matches.length);
+    };
+    $('#telopFindPrev').addEventListener('click', () => move(-1));
+    $('#telopFindNext').addEventListener('click', () => move(1));
+    find.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
+    });
+    $('#telopReplaceOne').addEventListener('click', async () => {
+      if (!textSearchState.query) { textSearchState.result = { key: 'textSearch.empty', args: [] }; textSearchStatus(); return; }
+      const matches = textSearchMatches();
+      const currentIndex = matches.findIndex(m => m.kind === textSearchState.last?.kind && m.id === textSearchState.last?.id && m.start === textSearchState.last?.start);
+      const index = currentIndex < 0 ? 0 : currentIndex, match = matches[index];
+      if (!match) { textSearchState.result = null; textSearchStatus(); return; }
+      const value = match.input.value.slice(0, match.start) + textSearchState.replacement + match.input.value.slice(match.end);
+      if (match.input.maxLength >= 0 && value.length > match.input.maxLength) {
+        textSearchState.result = { key: 'textSearch.tooLong', args: [] }; textSearchStatus(); return;
+      }
+      textSearchState.last = null;
+      textSearchState.result = { key: 'textSearch.replaceResult', args: [1, 0] };
+      if (match.kind !== 'telop') stale = true;
+      const result = await patch([textSearchOp(match.kind, match.id, value)]);
+      if (result === false || gone()) { textSearchState.result = null; textSearchStatus(); return; }
+      const updated = textSearchTargets().find(input => textSearchKind(input) === match.kind && input.dataset.id === match.id);
+      if (updated) { updated.focus(); updated.setSelectionRange(match.start, match.start + textSearchState.replacement.length); }
+    });
+    $('#telopReplaceAll').addEventListener('click', async () => {
+      if (!textSearchState.query) { textSearchState.result = { key: 'textSearch.empty', args: [] }; textSearchStatus(); return; }
+      const matches = textSearchMatches();
+      if (!matches.length) { textSearchState.last = null; textSearchState.result = null; textSearchStatus(); return; }
+      const grouped = new Map();
+      for (const match of matches) {
+        if (!grouped.has(match.input)) grouped.set(match.input, { kind: match.kind, id: match.id, value: match.input.value });
+      }
+      let replaced = 0, skipped = 0;
+      for (const [input, item] of grouped) {
+        const inInput = matches.filter(match => match.input === input);
+        for (const match of inInput.reverse()) {
+          const value = item.value.slice(0, match.start) + textSearchState.replacement + item.value.slice(match.end);
+          if (input.maxLength >= 0 && value.length > input.maxLength) { skipped++; continue; }
+          item.value = value; replaced++;
+        }
+      }
+      const ops = [...grouped.values()].filter(item => item.value !== textSearchTargets().find(input => textSearchKind(input) === item.kind && input.dataset.id === item.id)?.value)
+        .map(item => textSearchOp(item.kind, item.id, item.value));
+      textSearchState.last = null;
+      textSearchState.result = { key: 'textSearch.replaceResult', args: [replaced, skipped] };
+      if (!ops.length) { textSearchStatus(); return; }
+      if (ops.some(op => op.op !== 'replace_text')) stale = true;
+      const result = await patch(ops);
+      if (result === false || gone()) { textSearchState.result = null; textSearchStatus(); return; }
+      $('#telopFind')?.focus();
+    });
+    textSearchStatus();
+  };
 
   // ---- inspector: the selected timeline block's state and the edits the review already offers for it ----
   const evidenceText = (t) => {
@@ -3199,6 +3319,10 @@ async function review(epId) {
     // keyboard edits on a timeline block keep focus on it through the redraw
     const focusedKey = document.activeElement?.closest?.('.nle-timeline .tl-item')?.dataset.key;
     const tlModel = buildTimeline(plan, tlContext());
+    // Snapshot the current view at redraw time, not when the save starts.
+    const listSelector = '.telop-panel > .scroll';
+    const oldList = tl && $(listSelector, main);
+    const scroll = oldList ? { pageTop: window.scrollY, listTop: oldList.scrollTop } : null;
     main.innerHTML = `
       <div class="row" style="justify-content:space-between"><h1>${trUi('m008')}</h1>
         ${multi ? `<nav class="row video-nav" aria-label="${trUi('m607')}">
@@ -3248,6 +3372,7 @@ async function review(epId) {
         <section class="card telop-panel" aria-labelledby="telop-title">
           <h2 id="telop-title">${trUi('m653')}</h2>
           <div class="row telop-bulk">${plan.telops.some(t => t.type === 'tsukkomi' && !t.approved) || (plan.inserts ?? []).some(i => isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveAll">${trUi('m635')}</fluent-button>` : ''}${(plan.inserts ?? []).some(i => i.kind === 'card' && !isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveCards">${trUi('m636')}</fluent-button>` : ''}${optBtn('telops')}</div>
+          ${textSearchMarkup()}
           <div class="row">${filterTypes.filter(t => itemsOf(t).length || ['caption', 'emphasis', 'headline'].includes(t)).map(t => field(typeLabel[t], `<fluent-switch slot="input" data-type="${t}" ${itemsOf(t).some(x => x.enabled) || !itemsOf(t).length ? 'checked' : ''}></fluent-switch>`)).join('')}</div>
           <p class="caption">${trUi('m654', [maxW, maxLines > 1 ? trUi('m637', [maxLines]) : '', maxCps])}</p>
           <div class="scroll"><table class="list"><thead><tr><th class="telop-action-col">${trUi('m524')} / ${trUi('m646')}</th><th class="telop-type-col">${trUi('m304')}</th><th class="telop-time-col">${trUi('m655')}</th><th>${trUi('m656')}</th><th class="telop-stat-col">${trUi('m657')}</th><th class="telop-stat-col">${trUi('m658')}</th></tr></thead><tbody>
@@ -3281,6 +3406,13 @@ async function review(epId) {
           ${analysisPanel()}
         </section>
       </div>`;
+    main.onkeydown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && event.target.closest?.('.telop-panel')) {
+        event.preventDefault();
+        $('#telopFind')?.focus();
+        $('#telopFind')?.select();
+      }
+    };
     wireSafeToggle();
     tl = wireTimeline(main, tlModel, tlState, {
       video: () => $('#pv video'),
@@ -3293,6 +3425,7 @@ async function review(epId) {
     if (focusedKey) $(`.tl-item[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
     { const v = $('#pv video'), t = tlState.time; if (v && t > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(t, v.duration || t); }, { once: true }); }
     wireQaPanel();
+    wireTextSearch();
     $$('button.timestamp-seek').forEach(button => button.addEventListener('click', () => {
       const time = Number(button.dataset.time);
       if (!Number.isFinite(time)) return;
@@ -3390,8 +3523,17 @@ async function review(epId) {
     $('#export').addEventListener('click', () => approveThen(async () => {
       const r = await api(`/api/editplans/${epId}/render`, { method: 'POST', body: { pattern_name: shownPatternNames([plan.preset.id])[plan.preset.id] ?? null } }); location.hash = `#/render/${r.render_id}`;
     }));
+    if (scroll) {
+      $(listSelector, main).scrollTop = scroll.listTop;
+      if (window.scrollY !== scroll.pageTop) window.scrollTo(window.scrollX, scroll.pageTop);
+    }
   };
   draw();
+  // a preview started before this page was opened (or reloaded) is still rendering on the PC: follow it to the end
+  try {
+    const p = await api(`/api/editplans/${epId}/preview/progress`);
+    if (p.running && !gone()) $('#repreview')?.click();
+  } catch { /* no progress to follow */ }
 }
 
 // ---------------- step 4: deliverables of one job (exported files only; exporting is done in step 3) ----------------
@@ -3453,7 +3595,7 @@ async function exportArtifacts(renderId, box) {
   }
   if (!box.isConnected) return;
   const names = { mp4: trUi('m668'), srt: trUi('m669'), ass: trUi('m670'), editplan: trUi('m671'), metadata: trUi('m672'), post: trUi('m673'),
-    engage_image: trUi('engageImage.artifact'), engage_image_prompt: trUi('engageImage.prompt') };
+    youtube: trUi('m700'), engage: trUi('m702'), engage_image: trUi('engageImage.artifact'), engage_image_prompt: trUi('engageImage.prompt') };
   const fileUrl = key => `${base}/files/${encodeURIComponent(key)}${key === 'engage_image' ? `?v=${Date.now()}` : ''}`;
   box.innerHTML = `
     <div class="grid artifact-layout">
@@ -3522,11 +3664,11 @@ async function exportArtifacts(renderId, box) {
     }
   }));
   const postBody = $('.post-body', box);
-  const loadPost = () => postPanel(renderId, postBody, false, result.files.some(f => f.key === 'engage_image') ? () => exportArtifacts(renderId, box) : null);
+  const loadPost = (regenerate = false) => postPanel(renderId, postBody, regenerate, () => exportArtifacts(renderId, box));
   if (result.files.some(f => f.key === 'post' && f.available)) loadPost();
   else {
     postBody.innerHTML = `<p class="caption">${trUi('m694')}</p><fluent-button class="post-create">${trUi('m695')}</fluent-button>`;
-    $('.post-create', postBody).addEventListener('click', loadPost);
+    $('.post-create', postBody).addEventListener('click', () => loadPost(true));
   }
   const reload = document.createElement('fluent-button');
   reload.textContent = trUi('m667');
@@ -3676,6 +3818,7 @@ const syncLanguageGroup = radioGroup(languageButtons, async selector => {
     languageButtons.forEach(button => { button.setAttribute('aria-checked', String(button === selector)); });
     applyShell();
     refreshProvider();
+    refreshActivity();
     if (location.hash !== hash) return;
     await router();
     if (location.hash !== hash) return;
@@ -3701,6 +3844,7 @@ const syncLanguageGroup = radioGroup(languageButtons, async selector => {
   }
 });
 refreshProvider();
+startActivity();
 initTips();
 // First launch: introduce the screens once (the settings screen can switch this off or replay it).
 const tourPrepare = async () => {

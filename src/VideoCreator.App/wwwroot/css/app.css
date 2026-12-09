@@ -97,6 +97,13 @@ select.native:focus-visible, input.native:focus-visible { outline: 2px solid var
 .appbar-sub { color: var(--colorNeutralForeground3); font-size: 12px; }
 .spacer { flex: 1; }
 .provider { font-size: 12px; color: var(--colorNeutralForeground2); }
+.activity { position: relative; font-size: 12px; }
+.activity > summary { cursor: pointer; padding: 2px var(--s8); border-radius: 999px; background: var(--colorBrandBackground2, #ebf3fc); color: var(--colorBrandForeground1, #0f6cbd); font-weight: 600; white-space: nowrap; }
+.activity-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 260px; padding: var(--s8) var(--s12); background: var(--colorNeutralBackground1, #fff); border: 1px solid var(--colorNeutralStroke2, #e0e0e0); border-radius: 6px; box-shadow: var(--shadow8, 0 4px 8px rgba(0,0,0,.14)); }
+.activity-pop ul { list-style: none; margin: 0 0 var(--s4); padding: 0; }
+.activity-pop p { margin: 0; }
+.activity li { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--s8); padding: 2px 0; }
+.activity li .caption { grid-column: 1 / -1; }
 .ui-language { display: flex; align-items: center; gap: var(--s8); min-width: 0; font-size: 12px; }
 .ui-language-label { display: inline-flex; align-items: center; gap: var(--s4); color: var(--colorNeutralForeground2, #424242); font-weight: 600; white-space: nowrap; }
 .ui-language-label svg { flex: none; }
@@ -433,6 +440,11 @@ table.list tr.off td { opacity: .45; }
 .scroll { max-height: 62vh; overflow: auto; }
 .telop-panel { overflow-wrap: anywhere; min-width: 0; }
 .telop-bulk:not(:empty) { margin-bottom: var(--s8); }
+.telop-search { align-items: end; gap: var(--s8); margin-bottom: var(--s12); }
+.telop-search label { display: grid; gap: var(--s4); min-width: 120px; }
+.telop-search input:not([type="checkbox"]) { width: min(100%, 220px); }
+.telop-search .telop-search-case { display: flex; align-items: center; min-height: 32px; white-space: nowrap; }
+.telop-search-status { align-self: center; }
 .opt-panel { margin-top: var(--s8); padding-top: var(--s8); border-top: 1px solid var(--neutral-stroke-rest, #d1d1d1); }
 .opt-section { margin-top: var(--s8); }
 .telop-times { gap: var(--s4); flex-wrap: nowrap; }

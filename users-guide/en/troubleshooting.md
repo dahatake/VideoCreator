@@ -12,7 +12,7 @@
 
 ## Isolate the problem first
 
-1. Is the app's black window (the launch terminal for the source edition) still open? Opening a browser does not start the server.
+1. Is the VideoCreator icon in the notification area (right end of the taskbar)? If not, the app is not running. Opening a browser does not start the server.
 2. Are Settings' providers/destinations **your own**?
 3. Check source audio, duration, rights, selected pattern.
 4. Record failed stage, error code, QA ID/measurements. Never share sign-in tokens.
@@ -24,8 +24,9 @@
 |---|---|
 | Cannot launch, missing tools (source edition) | Inspect `FAIL` in `.\run.cmd --check`; reinstall with `.\run.cmd --setup`. Ask administrators about offline/install restrictions |
 | Double-clicking the packaged exe shows “Windows protected your PC” | The packaged edition is not code-signed, so this may appear. Choose **More info** → **Run anyway**. If company rules do not allow running it, ask your administrator |
-| The packaged edition's black window closes immediately | VideoCreator is already running with the same data folder. To prevent data corruption, a second copy does not start; it opens the running app's page in the browser instead. If the browser does not open, open the URL shown in the running black window (default <http://127.0.0.1:8765/>). If it closes even though nothing is running, run the exe from a terminal and check the message shown (packaged editions 1.2.2 and earlier close with a port-in-use error when started twice) |
-| `az` is not found, or the connection test says to run `az login` first | After installing Azure CLI, reopen the terminal and then run `az login`. If it still appears, exit the exe once and start it again (a running app keeps using the PATH from before the installation) |
+| Double-clicking the packaged exe does not start a new copy | VideoCreator is already running with the same data folder (its icon is in the notification area). To prevent data corruption, a second copy does not start; it opens the running app's page in the browser instead. If the browser does not open, choose **Open VideoCreator** from the notification-area icon. If the app cannot start, a message shows the reason (packaged editions 1.2.2 and earlier close with a port-in-use error when started twice) |
+| The app keeps running after the browser is closed | This is by design: generation, exports, and previews run to the end on your PC. Running work is shown as RN runningR at the top of the page and on the notification-area icon. To stop the app, right-click the notification-area icon and choose **Quit**. Logs are in **Open the log folder** (the location is also shown in **Settings** → RRunning in the backgroundR). While work runs, the PC does not go to sleep on its own (closing the lid or pressing the power button still puts it to sleep) |
+| `az` is not found, or the connection test says to run `az login` first | After installing Azure CLI, reopen the terminal and then run `az login`. If it still appears, quit the app once from the notification area and start it again (a running app keeps using the PATH from before the installation) |
 | Settings shows “Unavailable: Microsoft Foundry is not connected yet.” | The connection has not been saved yet. It goes away when you **Test and save** Microsoft Foundry under **Settings → AI connections**. Packaged editions 1.2.2 and earlier show “Run scripts/setup.ps1.” instead, but the remedy is the same |
 | The exported video is landscape (1920×1080) | **Output orientation** was left at “Match the input” with a landscape video. For portrait, choose **Portrait 9:16 (1080×1920)** and create the candidates again |
 | Browser cannot connect | Use startup-log URL, default `http://127.0.0.1:8765/`; changed port means changed URL. Other PCs cannot connect by design |
@@ -87,7 +88,7 @@ Failed final MP4s may move to project `rejected`; do not treat them as successfu
 
 ## Repairing distorted or dropped audio automatically
 
-When you add a video, a sound check runs in the background (about a minute even for a long recording; the file is never modified). What it finds appears under the video as a warning that starts with "Pre-check: ...".
+When you add a video, a sound check runs in the background (about a minute even for a long recording; the file is never modified). What it finds appears under the video as a warning that starts with RPre-check: ...R.
 
 | Found | What it means | What happens when you generate |
 |---|---|---|

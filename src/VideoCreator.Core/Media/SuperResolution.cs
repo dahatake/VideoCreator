@@ -163,7 +163,7 @@ public sealed class SuperResolution : IDisposable
     {
         var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = !stdin, RedirectStandardInput = stdin, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
-        return Process.Start(psi) ?? throw new FFmpegException($"failed to start {exe}");
+        return VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new FFmpegException($"failed to start {exe}");
     }
 
     public void Dispose() => _session.Dispose();

@@ -218,6 +218,8 @@ public sealed record DocRow(string Kind, string Id, string? Parent, string Json,
 public static class Kinds
 {
     public const string Project = "project", Asset = "asset", Rights = "rights", Job = "job", Candidate = "candidate", EditPlan = "editplan", Render = "render", Bgm = "bgm", BrandKit = "brandkit", Setting = "setting", QaRepair = "qarepair";
+        /// <summary>A final export that was queued or rendering; kept until it finishes so a restart resumes it (NFR-REL-02). Never part of project snapshots.</summary>
+        public const string ExportQueue = "exportqueue";
 }
 
 public static class StoreAssets

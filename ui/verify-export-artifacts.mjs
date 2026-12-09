@@ -27,9 +27,10 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1440, height: 1100 } });
   const errors = [], folderRequests = [], postRequests = [], previewRequests = [], artifactRequests = [];
-  let thirdDone = false, missing = false, folderFails = false, postVariant = 0, stale = false, failArtifacts = false;
+  let thirdDone = false, missing = false, folderFails = false, stale = false, failArtifacts = false;
+  const postVariants = new Map([[1, 0], [2, 0]]);
   const savedPath = n => `C:\\完成 動画\\動画${n}.mp4`;
-  const kit = n => ({ youtube: `動画${n}の説明\n<script>not HTML</script>\n${postVariant ? '別の案' : '保存済み'}`,
+  const kit = n => ({ youtube: `動画${n}の説明\n<script>not HTML</script>\n${postVariants.get(n) ? '別の案' : '保存済み'}`,
     engage: `動画${n}の社内投稿`, chapters: '00:00 はじめに\n00:10 本題\n00:20 まとめ', source: 'template', notes: [] });
   const candidate = n => ({
     candidate: { id: `c-${n}`, rank: n, edit_plan_id: `ep-${n}`, headline: `見出し${n}`, segments: [{ t0: 0, t1: 3 }] },
@@ -50,7 +51,10 @@ try {
         { key: 'engage_image_prompt', path: savedPath(n) + '.engage-image.json', available: true, preview_type: 'text' },
       ] : []),
       { key: 'ass', path: savedPath(n) + '.ass', available: false, preview_type: 'text' },
-      ...(n < 3 ? [{ key: 'post', path: savedPath(n) + '.post.json', available: true, preview_type: 'text' }] : []),
+      ...(postVariants.has(n) ? [
+        { key: 'post', path: savedPath(n) + '.post.json', available: true, preview_type: 'text' },
+        ...['youtube', 'engage'].map(key => ({ key, path: savedPath(n).replace(/\.mp4$/, `.${key}.txt`), available: true, preview_type: 'text' })),
+      ] : []),
     ],
   });
   let checks = 0;
@@ -90,9 +94,10 @@ try {
     }
     m = p.match(/^\/api\/renders\/r-(\d)\/post$/);
     if (m) {
-      postRequests.push({ n: Number(m[1]), method: request.method() });
-      if (request.method() === 'POST') postVariant++;
-      return route.fulfill({ json: kit(Number(m[1])) });
+      const n = Number(m[1]);
+      postRequests.push({ n, method: request.method() });
+      if (request.method() === 'POST') postVariants.set(n, (postVariants.get(n) ?? 0) + 1);
+      return route.fulfill({ json: kit(n) });
     }
     m = p.match(/^\/api\/renders\/r-(\d)\/open-folder$/);
     if (m) {
@@ -104,7 +109,8 @@ try {
     m = p.match(/^\/api\/renders\/r-(\d)\/files\/([\w-]+)\/preview$/);
     if (m) {
       previewRequests.push(p);
-      return route.fulfill({ json: { text: m[2] === 'srt' ? '1\n00:00:00,000 --> 00:00:02,000\n<script>字幕</script>' : '{"preview":"確認"}', truncated: m[2] === 'editplan' } });
+      const text = kit(Number(m[1]))[m[2]] ?? (m[2] === 'srt' ? '1\n00:00:00,000 --> 00:00:02,000\n<script>字幕</script>' : '{"preview":"確認"}');
+      return route.fulfill({ json: { text, truncated: m[2] === 'editplan' } });
     }
     if (/\/files\/thumb1$/.test(p)) return route.fulfill({
       contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
@@ -181,6 +187,20 @@ try {
   await page.waitForFunction(() => document.querySelector('.post-text')?.value.includes('別の案'));
   check(await panels.nth(0).locator('[data-key="engage_image"] img').getAttribute('src') !== oldImageUrl, 'Regenerating a post refreshes its associated AI image preview');
   check((await panels.nth(1).locator('.post-text[data-key="youtube"]').inputValue()).includes('保存済み'), 'Regeneration updates only the selected video');
+  const second = panels.nth(1);
+  const youtube = second.locator('.artifact-file[data-key="youtube"]');
+  await second.locator('.artifact-files > summary').click();
+  await youtube.locator('summary').click();
+  await youtube.locator('pre').waitFor();
+  check(await youtube.locator('pre').textContent() === kit(2).youtube, 'Posting text preview and copy field use the same draft');
+  check(await youtube.locator('a[download]').getAttribute('download') === '動画2.youtube.txt', 'YouTube text is downloadable under the video filename');
+  const refreshed = page.waitForResponse('**/api/renders/r-2/artifacts');
+  await second.locator('.post-again').click();
+  await refreshed;
+  await second.locator('.artifact-files > summary').click();
+  await youtube.locator('summary').click();
+  await youtube.locator('pre').waitFor();
+  check((await youtube.locator('pre').textContent()).includes('別の案'), 'Regenerating without an AI image refreshes the posting text preview');
   check(await page.locator('#batchExport, .appr-btn, .exp-pick').count() === 0, 'Deliverables screen offers no approve or export controls');
   check(await page.locator('.export-item').nth(2).locator('.exp-text a[href="#/ep/ep-3"]').count() === 1, 'A not-yet-exported video links back to Review & edit');
   thirdDone = true; // exported from the Review & edit list
@@ -190,8 +210,9 @@ try {
   check(!postRequests.some(r => r.n === 3), 'Missing post text does not trigger implicit generation');
   await panels.nth(2).locator('.post-create').click();
   await panels.nth(2).locator('.post-text').first().waitFor();
-  check(postRequests.some(r => r.n === 3), 'Missing post text can be explicitly generated');
-  check(await panels.nth(2).locator('a[href="/api/renders/r-3/files/post"]').count() === 1, 'New post data is linked immediately');
+  check(postRequests.some(r => r.n === 3 && r.method === 'POST'), 'Missing post text can be explicitly generated');
+  check(await panels.nth(2).locator('.artifact-post a[href="/api/renders/r-3/files/post"]').count() === 1, 'New post data is linked immediately');
+  check(await panels.nth(2).locator('a[download="動画3.engage.txt"][href="/api/renders/r-3/files/engage"]').count() === 1, 'Newly generated Viva Engage text is downloadable immediately');
   if (process.argv[3]) await page.screenshot({ path: process.argv[3], fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Narrow screens have no horizontal overflow');

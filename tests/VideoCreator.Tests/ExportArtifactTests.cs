@@ -166,8 +166,14 @@ public sealed class ExportArtifactTests : IAsyncLifetime
         {
             Id = "j", ProjectId = _plan.ProjectId, PresetIds = ["P4"],
         });
-        Rt.Store.Put(Kinds.Candidate, "c", "j", new Candidate { Id = "c", Rank = 1, Headline = "新しい取り組み", EditPlanId = _plan.EditplanId, Segments = [] });
-        _plan = _plan with { Provenance = new Provenance { JobId = "j", CandidateId = "c" } };
+        var candidate = new Candidate { Id = "c", Rank = 1, Headline = "新しい取り組み", EditPlanId = _plan.EditplanId, Segments = [new(0, 40)] };
+        Rt.Store.Put(Kinds.Candidate, candidate.Id, "j", candidate);
+        _plan = _plan with
+        {
+            Provenance = new Provenance { JobId = "j", CandidateId = candidate.Id },
+            Timeline = [new Clip { ClipId = "body", AssetId = "a", SrcIn = 0, SrcOut = 40 }],
+            Series = new() { Label = "前編", Body = new(0, 40), Chapters = [new(0, "冒頭"), new(12, "本題"), new(26, "まとめ")] },
+        };
         Rt.Store.Put(Kinds.EditPlan, _plan.EditplanId, _plan.ProjectId, _plan);
         var hash = EditPlanFingerprint.Of(_plan);
         _render = _render with { PlanHash = hash, Qa = _render.Qa.Select(q => q with { PlanHash = hash }).ToList() };
@@ -188,9 +194,24 @@ public sealed class ExportArtifactTests : IAsyncLifetime
         await _http.GetStringAsync("/api/renders/r-artifacts/post", Ct);
         Assert.Single(_images.Prompts);
 
+        Rt.Store.Put(Kinds.Candidate, candidate.Id, "j", candidate with { Headline = "別の取り組み" });
         using var regenerated = await _http.PostAsync("/api/renders/r-artifacts/post", null, Ct);
         Assert.Equal(HttpStatusCode.OK, regenerated.StatusCode);
         Assert.Equal(2, _images.Prompts.Count);
+        var newPost = await regenerated.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        foreach (var key in new[] { "youtube", "engage" })
+        {
+            var text = newPost.GetProperty(key).GetString();
+            Assert.NotEqual(post.GetProperty(key).GetString(), text);
+            Assert.Contains("00:12 本題", text);
+            var fileUrl = $"/api/renders/r-artifacts/files/{key}";
+            using var download = await _http.GetAsync(fileUrl, Ct);
+            download.EnsureSuccessStatusCode();
+            Assert.Equal("text/plain; charset=utf-8", download.Content.Headers.ContentType?.ToString());
+            Assert.Equal(text, await download.Content.ReadAsStringAsync(Ct));
+            var preview = await _http.GetFromJsonAsync<JsonElement>($"{fileUrl}/preview", Ct);
+            Assert.Equal(text, preview.GetProperty("text").GetString());
+        }
         var previousPost = await _http.GetStringAsync("/api/renders/r-artifacts/post", Ct);
         _images.Fail = true;
         using var failed = await _http.PostAsync("/api/renders/r-artifacts/post", null, Ct);

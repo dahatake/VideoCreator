@@ -44,7 +44,11 @@ const plan = {
   editplan_id: 'ep1', project_id: 'p1', language: 'ja-JP', preset: { id: 'P4' }, provenance: { job_id: 'j1' },
   canvas: { width: 1080, height: 1920 }, audio: { master: 'a1', bgm: null, sfx: [], bgm_cues: [] },
   timeline: [{ clip_id: 'clip1', asset_id: 'a1', src_in: 0, src_out: 30, audio_in: 0, speed: 1, role: 'body' }],
-  inserts: [], telops: [{ id: 't1', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 0, end: 3, enabled: true, approved: true, source_word_ids: ['w1'] }],
+  inserts: [], telops: [
+    { id: 't1', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 0, end: 3, enabled: true, approved: true, source_word_ids: ['w1'] },
+    { id: 't2', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 4, end: 7, enabled: true, approved: true, source_word_ids: ['w1'] },
+    { id: 't3', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 8, end: 11, enabled: true, approved: true, source_word_ids: ['w1'] },
+  ],
 };
 const settings = { local_only: true, llm_provider: 'none', azure_deployment: 'fixture', asr_configured: false, transmission: { llm_disabled: true, asr_endpoint: null } };
 const json = (response, value, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
@@ -326,7 +330,10 @@ try {
     assert.ok((await page.locator('.cols-cands').textContent()).includes('GENERATED 日本語 <reason>'));
     await screenshot(`${locale}-candidates`);
     await route('#/ep/ep1', 'input.telop');
-    assert.equal(await page.locator('input.telop').inputValue(), 'MEDIA 日本語 <caption>');
+    assert.equal(await page.locator('input.telop').first().inputValue(), 'MEDIA 日本語 <caption>');
+    assert.equal(await page.getByRole('searchbox', { name: catalogs[locale]['textSearch.find'] }).getAttribute('id'), 'telopFind');
+    assert.equal(await page.getByRole('textbox', { name: catalogs[locale]['textSearch.replaceWith'] }).getAttribute('id'), 'telopReplace');
+    assert.equal(await page.locator('#telopReplaceAll').textContent(), catalogs[locale]['textSearch.replaceAll']);
     if (locale !== 'ja') assert.ok(!(await page.locator('.qa-panel').textContent()).includes('未出現語'));
     await screenshot(`${locale}-review`);
     await route('#/job/j1/exports', '.export-list');
@@ -365,10 +372,34 @@ try {
   assert.ok((await page.locator('#settingsSaveMsg').textContent()).includes('E-TEST'), 'failed save is reported');
   assert.equal(await page.locator('[data-proper-field="display_text"]').inputValue(), 'DRAFT 日本語 noun', 'failed change keeps the draft');
   await route('#/ep/ep1', 'input.telop');
-  await page.locator('input.telop').fill('EDIT 日本語 <caption>');
-  await page.locator('input.telop').dispatchEvent('change');
+  const searchLocale = await page.locator('html').getAttribute('lang');
+  await page.locator('#telopFind').fill('MEDIA 日本語');
+  await page.locator('#telopFindNext').click();
+  assert.equal(await page.locator('#telopSearchStatus').textContent(), catalogs[searchLocale]['textSearch.position'].replace('{0}', '1').replace('{1}', '3'));
+  assert.deepEqual(await page.locator('input.telop').first().evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 'MEDIA 日本語'.length], 'find selects the first literal match');
+  await page.locator('#telopReplace').fill('REPLACED');
+  const replaceOneResponse = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/editplans/ep1');
+  await page.locator('#telopReplaceOne').click();
+  await replaceOneResponse;
+  assert.equal(plan.telops[0].text, 'REPLACED <caption>', 'replace updates the selected telop');
+  assert.equal(plan.telops[1].text, 'MEDIA 日本語 <caption>', 'replace changes only the selected occurrence');
+  await page.locator('#telopFind').fill('日本語');
+  await page.locator('#telopReplace').fill('統一語');
+  const replaceAllResponse = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/editplans/ep1');
+  await page.locator('#telopReplaceAll').click();
+  await replaceAllResponse;
+  assert.deepEqual(plan.telops.map(t => t.text), ['REPLACED <caption>', 'MEDIA 統一語 <caption>', 'MEDIA 統一語 <caption>'], 'replace all updates every remaining match');
+  assert.equal(await page.locator('#telopSearchStatus').textContent(), catalogs[searchLocale]['textSearch.replaceResult'].replace('{0}', '2').replace('{1}', '0'));
+  const patchCount = writes.filter(w => w.method === 'PATCH' && w.path === '/api/editplans/ep1').length;
+  await page.locator('#telopFind').fill('not present');
+  assert.equal(await page.locator('#telopSearchStatus').textContent(), catalogs[searchLocale]['textSearch.noMatches']);
+  await page.locator('#telopReplaceAll').click();
+  assert.equal(writes.filter(w => w.method === 'PATCH' && w.path === '/api/editplans/ep1').length, patchCount, 'no-match replace does not submit an edit');
+  await route('#/ep/ep1', 'input.telop');
+  await page.locator('input.telop').first().fill('EDIT 日本語 <caption>');
+  await page.locator('input.telop').first().dispatchEvent('change');
   await switchLocale('en');
-  assert.equal(await page.locator('input.telop').inputValue(), 'EDIT 日本語 <caption>', 'in-flight review edits committed before language rerender');
+  assert.equal(await page.locator('input.telop').first().inputValue(), 'EDIT 日本語 <caption>', 'in-flight review edits committed before language rerender');
   assert.equal(plan.telops[0].text, 'EDIT 日本語 <caption>');
   delayProjectRead = true;
   const projectRead = page.waitForRequest(r => new URL(r.url()).pathname === '/api/projects/p1');

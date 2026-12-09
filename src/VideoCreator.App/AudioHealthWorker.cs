@@ -24,9 +24,10 @@ public sealed class AudioHealthWorker(Runtime rt, ILogger logger)
         {
             try
             {
-                var report = await rt.CreateRunner().AudioHealthAsync(asset, CancellationToken.None);
+                var report = await rt.CreateRunner().AudioHealthAsync(asset, rt.Stopping);
                 Apply(asset, report);
             }
+            catch (OperationCanceledException) when (rt.Stopping.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or Media.FFmpegException or PipelineException or System.Text.Json.JsonException)
             {
                 logger.LogWarning("sound check of {File} failed: {Message}", asset.Path, ex.Message);

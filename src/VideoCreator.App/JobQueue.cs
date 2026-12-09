@@ -39,6 +39,9 @@ public sealed record ExportStatus(string RenderId, string EditplanId, string Sta
 /// <summary>Progress of an on-demand preview re-render (review screen); <paramref name="Running"/> is false when none is in flight.</summary>
 public sealed record PreviewProgress(bool Running, double Progress, string? Step);
 
+/// <summary>The persisted request of a queued or rendering export: the plan snapshot it was queued with, so a restart renders exactly that.</summary>
+public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, string? PatternName, DateTimeOffset QueuedAt);
+
 /// <summary>Single worker: generation jobs and final exports run one at a time (predictable CPU, deterministic output).</summary>
 public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, JobEvents events, ILogger<JobQueue> log) : BackgroundService
 {
@@ -52,6 +55,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     readonly ConcurrentDictionary<string, JobWork> _running = new();
     public ConcurrentDictionary<string, ExportStatus> Exports { get; } = new();
     public ConcurrentDictionary<string, PreviewProgress> Previews { get; } = new();
+
+    /// <summary>Jobs being generated (or waiting for their turn) right now.</summary>
+    public IReadOnlyCollection<string> RunningJobIds => _running.Keys.ToList();
 
     public void EnqueueJob(Job job)
     {
@@ -111,12 +117,17 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     public void Forget(IEnumerable<string> jobIds, IEnumerable<string> renderIds)
     {
         foreach (var j in jobIds) events.Forget(j);
-        foreach (var r in renderIds) Exports.TryRemove(r, out _);
+        foreach (var r in renderIds) { Exports.TryRemove(r, out _); ForgetQueued(r); }
     }
 
-    public void EnqueueExport(string renderId, EditPlan plan, int rank, string? patternName = null)
+    public void EnqueueExport(string renderId, EditPlan plan, int rank, string? patternName = null) =>
+        EnqueueExport(new QueuedExport(renderId, plan, rank, patternName, DateTimeOffset.UtcNow), "待機中");
+
+    void EnqueueExport(QueuedExport request, string message)
     {
-        Exports[renderId] = new ExportStatus(renderId, plan.EditplanId, "queued", "待機中", QueuedAt: DateTimeOffset.UtcNow, PlanHash: EditPlanFingerprint.Of(plan));
+        var (renderId, plan, rank, patternName, queuedAt) = request;
+        store.Put(Kinds.ExportQueue, renderId, plan.ProjectId, request);
+        Exports[renderId] = new ExportStatus(renderId, plan.EditplanId, "queued", message, QueuedAt: queuedAt, PlanHash: EditPlanFingerprint.Of(plan));
         _work.Writer.TryWrite(async ct =>
         {
             // queued → rendering only if nobody cancelled it meanwhile (CancelExport makes the opposite transition atomically)
@@ -138,10 +149,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     Exports[renderId] = Exports[renderId] with { Progress = 0.97, Step = "投稿用の成果物を作っています（設定時は Viva Engage 画像も生成します）" };
                     render = await runner.EngageImageAsync(render, plan, post, ct);
                     var mdFile = Path.ChangeExtension(render.Path, ".metadata.md");
-                    var postFile = Path.ChangeExtension(render.Path, ".post.json");
                     await File.WriteAllTextAsync(mdFile, md + Planning.PostCopy.Markdown(post), ct);
-                    await File.WriteAllTextAsync(postFile, Json.Serialize(post), ct);
-                    render = render with { Outputs = new Dictionary<string, string>(render.Outputs) { ["metadata"] = mdFile, ["post"] = postFile } };
+                    render = await PipelineRunner.WritePostFilesAsync(render, post, ct);
+                    render.Outputs["metadata"] = mdFile;
                 }
                 try
                 {
@@ -161,13 +171,29 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 log.LogError(ex, "export {Render} failed", renderId);
                 Exports[renderId] = Exports[renderId] with { State = "failed", Message = ex.Message, ErrorCode = (ex as Media.FFmpegException)?.Code ?? (ex as PipelineException)?.Code ?? "E-RND-FFMPEG" };
             }
+            finally
+            {
+                // Shutdown keeps the request so the export resumes on the next start (NFR-REL-02); any other end is final.
+                if (!ct.IsCancellationRequested) ForgetQueued(renderId);
+                else log.LogInformation("export {Render} interrupted by shutdown; it resumes on the next start", renderId);
+            }
         });
     }
 
+    void ForgetQueued(string renderId)
+    {
+        try { store.Delete([(Kinds.ExportQueue, renderId)]); }
+        catch (Exception ex) { log.LogWarning(ex, "could not clear the queued export {Render}", renderId); }
+    }
+
     /// <summary>Withdraws an export that has not started yet. A running export is left to finish (no half-written files).</summary>
-    public bool CancelExport(string renderId) =>
-        Exports.TryGetValue(renderId, out var cur) && cur.State == "queued"
-        && Exports.TryUpdate(renderId, cur with { State = "cancelled", Message = "書き出しを取り消しました" }, cur);
+    public bool CancelExport(string renderId)
+    {
+        if (!(Exports.TryGetValue(renderId, out var cur) && cur.State == "queued"
+            && Exports.TryUpdate(renderId, cur with { State = "cancelled", Message = "書き出しを取り消しました" }, cur))) return false;
+        ForgetQueued(renderId);
+        return true;
+    }
 
     /// <summary>The queued or rendering export of an edit plan, if any.</summary>
     public ExportStatus? ActiveExport(string editplanId) =>
@@ -268,6 +294,25 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         }
     }
 
+    /// <summary>Re-queues exports interrupted by a restart, oldest first; a request whose plan or project is gone is dropped.</summary>
+    void ResumeExports()
+    {
+        List<QueuedExport> pending;
+        try { pending = store.List<QueuedExport>(Kinds.ExportQueue); }
+        catch (Exception ex) { log.LogWarning(ex, "could not read the queued exports"); return; }
+        foreach (var e in pending.OrderBy(e => e.QueuedAt))
+        {
+            if (Exports.ContainsKey(e.RenderId)) continue;
+            if (store.Get<EditPlan>(Kinds.EditPlan, e.Plan.EditplanId) == null || store.Get<Project>(Kinds.Project, e.Plan.ProjectId) == null)
+            {
+                ForgetQueued(e.RenderId);
+                continue;
+            }
+            log.LogInformation("resuming export {Render} of {Plan}", e.RenderId, e.Plan.EditplanId);
+            EnqueueExport(e, "再開待ち");
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // NFR-REL-02 / UX-05: resume jobs interrupted by a restart (stages are cached, so this is cheap)
@@ -282,6 +327,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 return true;
             });
         }
+        ResumeExports();
         await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
         {
             try { await work(stoppingToken); }

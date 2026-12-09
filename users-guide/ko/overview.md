@@ -117,7 +117,7 @@
 
 1. 처음만 부족한 항목 자동 설치·설정(이후 간단 검사).
 2. 매번 현재 소스 빌드·실행 후 **PC에 설치·구성된 Windows 기본 브라우저**로 <http://127.0.0.1:8765/> 열기(포트 변경 시 해당 URL). `run.cmd`는 브라우저 열기를 명시 활성화하며 추가 설치·프로필 생성은 하지 않습니다. 실패 시 경고·URL 표시. 빌드 실패·`--check`·`--no-start`는 앱·브라우저 모두 시작하지 않습니다.
-3. 종료는 열린 창을 닫거나 Ctrl+C.
+3. 앱은 알림 영역(작업 표시줄 오른쪽 끝)에 상주하며, 브라우저나 `run.cmd` 창을 닫아도 작업을 계속합니다. 종료하려면 알림 영역의 VideoCreator 아이콘을 마우스 오른쪽 버튼으로 클릭하고 [종료]를 선택합니다.
 
 **설치(Windows)**: 저장소 루트에서 `.\install.ps1`을 실행하면 필요한 도구를 설치하고 Release 빌드 후 현재 체크아웃을 가리키는 시작 메뉴 바로 가기를 만듭니다. 안전하게 다시 실행할 수 있습니다. Azure 확인을 생략하려면 `.\install.ps1 -SkipAzure`, 확인 화면을 표시하지 않으려면 `.\install.ps1 -NonInteractive`, 음성 복구 환경도 미리 준비하려면 `.\install.ps1 -WithAudioRepair`를 지정합니다. 소스 버전 설정이며 저장소를 다른 위치로 복사하거나 기본 데이터·프로젝트 저장 위치를 바꾸지 않습니다.
 
@@ -151,6 +151,8 @@ dotnet run --project src/VideoCreator.App -c Release
 # → http://127.0.0.1:8765/ 브라우저 열기
 ```
 
+`dotnet run`으로 시작하면 로그가 그 터미널에 표시되며, Ctrl+C를 누르거나 터미널을 닫으면 종료됩니다. exe를 `--console`과 함께 시작하면 로그를 표시하는 콘솔이 열립니다(닫거나 Ctrl+C로 종료). 어떤 방법으로 시작하든 로그는 데이터 폴더의 `logs`에도 저장됩니다(7일).
+
 `src/VideoCreator.App/appsettings.json`의 `VideoCreator`에서 설정합니다.
 
 | 키 | 기본값 | 설명 |
@@ -178,7 +180,7 @@ dotnet run --project src/VideoCreator.App -c Release
 1. Azure CLI를 설치하고 로그인합니다(Windows: `winget install -e --id Microsoft.AzureCLI` 후 터미널을 다시 열고 `az login`, macOS: `brew install azure-cli` → `az login`).
    필요한 역할은 [필요한 것](#필요한-것)과 같습니다. API 키 인증을 사용하면 Azure CLI가 필요 없습니다. Copilot을 쓰려면 로그인된 Copilot CLI도 필요합니다.
 2. [Releases](https://github.com/dahatake/VideoCreator/releases/latest)에서 본인의 OS / CPU용 파일 하나를 받습니다.
-3. Windows에서는 exe를 더블 클릭합니다(SmartScreen이 표시되면 [추가 정보] → [실행]). 기본 브라우저에 <http://127.0.0.1:8765/>가 열립니다. 종료하려면 콘솔에서 Ctrl+C를 누르고 종료될 때까지 기다립니다. 브라우저만 닫으면 앱은 종료되지 않습니다.
+3. Windows에서는 exe를 더블 클릭합니다(SmartScreen이 표시되면 [추가 정보] → [실행]). 기본 브라우저에 <http://127.0.0.1:8765/>가 열립니다. 앱은 알림 영역에 상주하며, 브라우저를 닫아도 생성과 내보내기를 계속합니다. 종료하려면 알림 영역 아이콘을 마우스 오른쪽 버튼으로 클릭하고 [종료]를 선택합니다(작업 중에는 확인이 표시됨). 로그인 시 시작은 **설정** → 「백그라운드 실행과 로그인 시 시작」에서 선택할 수 있습니다(기본값은 꺼짐).
 4. 화면의 **설정 → AI 연결**에서 Microsoft Foundry 리소스를 선택하고(**Azure에서 선택**) **테스트 후 저장**합니다. 저장 위치는 `%LOCALAPPDATA%\VideoCreator\ai-settings.json`이며 `appsettings.json`보다 우선합니다.
    설정 파일로 배포할 때는 대신 `appsettings.json`을 실행 파일과 같은 폴더에 두고 `VideoCreator:Llm:Endpoint` / `Llm:Deployment`를 설정하거나 `Llm:Provider`를 `copilot` / `none`으로 지정합니다. 자막 Speech도 같은 리소스를 사용합니다.
 

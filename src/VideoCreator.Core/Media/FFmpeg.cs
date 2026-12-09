@@ -117,7 +117,7 @@ public sealed class FFmpeg
         var cmd = Path.GetFileName(exe) + " " + string.Join(' ', psi.ArgumentList.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
         Log?.Invoke(cmd);
         var sw = Stopwatch.StartNew();
-        using var p = Process.Start(psi) ?? throw new FFmpegException($"failed to start {exe}");
+        using var p = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new FFmpegException($"failed to start {exe}");
         using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
         var errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
         string outText = "";

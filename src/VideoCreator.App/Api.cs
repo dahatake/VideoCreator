@@ -59,6 +59,13 @@ public static class Api
     public sealed record ApproveCandidateRequest(bool Approved);
     /// <summary>New projects folder and whether to move everything in the current one there (true) or leave it (false).</summary>
     public sealed record ChangeProjectsDirRequest(string? Path, bool Move);
+    public sealed record BackgroundSettingsRequest(bool Autostart);
+
+    static object BackgroundView(Runtime rt, AutoStartState a) => new
+    {
+        autostart = new { supported = a.Supported, enabled = a.Enabled, blocked = a.Blocked },
+        log_dir = FileLogProvider.LogDirectory(rt.Options.ResolvedDataDir),
+    };
     /// <summary>Current projects folder; <c>source</c> = default | config | app (chosen in the settings screen).</summary>
     public sealed record ProjectsDirResponse(string Path, string Source, string ConfiguredPath, int Projects, MoveProgress Progress);
     /// <summary>One selected project snapshot and the user's explicit merge / overwrite choice.</summary>
@@ -88,6 +95,41 @@ public static class Api
 
     static bool Stale(Runtime rt, Render r) => RenderValidity.IsStale(r, rt.Store.Get<EditPlan>(Kinds.EditPlan, r.EditplanId));
     static IResult StaleError() => Error(409, "E-PLAN-STALE", "編集計画が変更されたため承認・QA・書き出し結果は失効しました。内容を確認して再承認してください");
+
+    static IResult Busy(BackgroundWork.BusyException ex) =>
+        Error(409, "E-BUSY", $"「{ex.Item.Label}」を実行中です。終わってから、もう一度お試しください", new { kind = ex.Item.Kind });
+
+    /// <summary>
+    /// Runs <paramref name="work"/> on the app's lifetime (see <see cref="BackgroundWork"/>); the request only waits for it, so closing the
+    /// page does not stop it. With <paramref name="join"/> a repeated request gets the running work's result, otherwise E-BUSY.
+    /// </summary>
+    static async Task<IResult> Detach(BackgroundWork bg, string key, string kind, string label, string? projectId, CancellationToken ct, Func<CancellationToken, Task<IResult>> work, bool join = false)
+    {
+        try { return await bg.Run(key, kind, label, projectId, work, join).WaitAsync(ct); }
+        catch (BackgroundWork.BusyException ex) { return Busy(ex); }
+    }
+
+    /// <summary>AI edits of one plan run one at a time.</summary>
+    static Task<IResult> PlanEdit(BackgroundWork bg, EditPlan plan, string kind, string label, CancellationToken ct, Func<CancellationToken, Task<IResult>> work) =>
+        Detach(bg, $"plan-edit:{plan.EditplanId}", kind, label, plan.ProjectId, ct, work);
+
+    /// <summary>Saves an auto-repair / optimisation if the plan is still the one it started from, with an undo snapshot.</summary>
+    static IResult SaveRepair(Runtime rt, JobQueue q, EditPlan plan, QaRepairResult res, Func<EditPlan, EditPlan, object> planView) => rt.Store.Atomic<IResult>(() =>
+    {
+        var id = plan.EditplanId;
+        if (q.ActiveExport(id) != null || rt.Store.Get<EditPlan>(Kinds.EditPlan, id) is not { } current
+            || EditPlanFingerprint.Of(current) != EditPlanFingerprint.Of(plan)) return StaleError();
+        string? repairId = null;
+        if (res.Changes.Count > 0)
+        {
+            rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, res.Plan);
+            repairId = "qr_" + Guid.NewGuid().ToString("N")[..12];
+            rt.Store.Put(Kinds.QaRepair, repairId, id, new QaRepairSnapshot(repairId, id, plan, EditPlanFingerprint.Of(res.Plan), DateTimeOffset.Now));
+        }
+        var view = planView(plan, res.Changes.Count > 0 ? res.Plan : plan);
+        return Results.Json(new { repair = new { repair_id = repairId, changes = res.Changes, skipped = res.Skipped, llm = res.Llm,
+            llm_destination = rt.LlmDestination, fixed_count = res.Changes.Count }, result = view }, Json.Options);
+    });
 
     static ProjectWorkflowState ResolveWorkflowState(Runtime rt, JobQueue q, Project project, List<Job> jobs)
     {
@@ -208,11 +250,13 @@ public static class Api
             .WithSummary("Current projects folder, where it comes from (default / config / app) and the progress of a move in flight");
         api.MapPost("/settings/projects-dir/plan", (ProjectsLocation loc, ChangeProjectsDirRequest req) => Results.Json(loc.Plan(req.Path, req.Move), Json.Options))
             .WithSummary("Preview a change of the projects folder (what would move, size, free space, problems); changes nothing");
-        api.MapPut("/settings/projects-dir", async (Runtime rt, ProjectsLocation loc, ChangeProjectsDirRequest req, CancellationToken ct) =>
+        api.MapPut("/settings/projects-dir", (Runtime rt, ProjectsLocation loc, BackgroundWork bg, ChangeProjectsDirRequest req, CancellationToken ct) =>
+            // a move must never stop half-way because the settings page was closed
+            Detach(bg, "projects-dir", "projects-dir", "プロジェクト保存先の変更", null, ct, async stopping =>
         {
             try
             {
-                var changed = await loc.ChangeAsync(req.Path, req.Move, ct);
+                var changed = await loc.ChangeAsync(req.Path, req.Move, stopping);
                 SettingsDrafts.Clear(rt.Store, SettingsDrafts.ProjectsDir);
                 return Results.Json(changed, Json.Options);
             }
@@ -223,7 +267,21 @@ public static class Api
                 app.Logger.LogWarning(ex, "Changing the projects folder failed");
                 return Error(500, "E-PROJECTS-DIR", "保存先を変更できませんでした。フォルダーの権限と空き容量を確認してください");
             }
-        }).WithSummary("Change the projects folder; move=true carries every item of the current folder over and re-roots the stored paths");
+        })).WithSummary("Change the projects folder; move=true carries every item of the current folder over and re-roots the stored paths");
+
+        // ---- resident app: start at sign-in (Windows, off by default) and where the log is ----
+        api.MapGet("/settings/background", (Runtime rt, AutoStart auto) => Results.Json(BackgroundView(rt, auto.Get()), Json.Options))
+            .WithSummary("Whether VideoCreator starts at Windows sign-in (supported / enabled / turned off in Task Manager) and the log folder");
+        api.MapPut("/settings/background", (Runtime rt, AutoStart auto, IHostEnvironment env, AppOptions options, BackgroundSettingsRequest req) =>
+        {
+            if (!auto.Get().Supported) return Error(422, "E-UNSUPPORTED", "サインイン時の起動は Windows でのみ設定できます");
+            try { return Results.Json(BackgroundView(rt, auto.Set(req.Autostart, LaunchArgs.Command(env.ContentRootPath, options.DataDir))), Json.Options); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+            {
+                app.Logger.LogWarning(ex, "Changing the start at sign-in failed");
+                return Error(500, "E-AUTOSTART", "サインイン時の起動を変更できませんでした");
+            }
+        }).WithSummary("Turn the start at Windows sign-in on or off (per user, no administrator rights; it starts in the notification area without opening the browser)");
 
         api.MapPost("/projects/restore", (ProjectSnapshots snapshots) => Results.Json(snapshots.Restore(), Json.Options))
             .WithSummary("Bring back the projects saved in the projects folder (their .videocreator snapshots) that this device does not know yet; known projects are left as they are");
@@ -305,7 +363,7 @@ public static class Api
             }, Json.Options);
         });
         // The folder is renamed with the project (the name and the folder name always match) and every stored absolute path follows it.
-        api.MapPatch("/projects/{id}", (Runtime rt, ProjectsLocation loc, JobQueue q, SceneCardService cards, string id, RenameProject req) =>
+        api.MapPatch("/projects/{id}", (Runtime rt, ProjectsLocation loc, JobQueue q, SceneCardService cards, BackgroundWork bg, string id, RenameProject req) =>
         {
             var p = rt.Store.Get<Project>(Kinds.Project, id);
             if (p == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
@@ -319,7 +377,7 @@ public static class Api
                 && !string.Equals(Path.GetFileName(StorePaths.Normalize(p.Directory)), ProjectFolderName(name), StringComparison.Ordinal);
             var renamed = name != p.Name;
             // anything that may be writing into the folder right now: generation, export, a preview re-render or scene-card images
-            bool filesBusy() => q.IsBusy(id) || cards.IsBusy(id) || q.Previews.Keys.Any(plan => rt.Store.Get<EditPlan>(Kinds.EditPlan, plan)?.ProjectId == id);
+            bool filesBusy() => q.IsBusy(id) || cards.IsBusy(id) || bg.Any(w => w.ProjectId == id) || q.Previews.Keys.Any(plan => rt.Store.Get<EditPlan>(Kinds.EditPlan, plan)?.ProjectId == id);
             // a new name always moves the folder; otherwise an older "<name>_<id>" folder is brought in line only when that is possible right now
             var moveFolder = folderDiffers && (renamed || (!filesBusy() && FolderNameConflict(rt, root!, name, id) == null));
             if (!renamed && language == p.Language && !moveFolder) return Results.Json(p, Json.Options);
@@ -475,11 +533,11 @@ public static class Api
             rt.Store.Put(Kinds.Project, id, null, p);
             return Results.Json(p, Json.Options);
         });
-        api.MapDelete("/projects/{id}", (Runtime rt, JobQueue q, SceneCardService cards, ProjectsLocation loc, RemoveFolder remove, string id) =>
+        api.MapDelete("/projects/{id}", (Runtime rt, JobQueue q, SceneCardService cards, BackgroundWork bg, ProjectsLocation loc, RemoveFolder remove, string id) =>
         {
             var p = rt.Store.Get<Project>(Kinds.Project, id);
             if (p == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
-            if (q.IsBusy(id) || cards.IsBusy(id)) return Error(409, "E-PROJECT-BUSY", "このプロジェクトは生成または書き出しの途中です。終わるか、キャンセルしてから削除してください");
+            if (q.IsBusy(id) || cards.IsBusy(id) || bg.Any(w => w.ProjectId == id)) return Error(409, "E-PROJECT-BUSY", "このプロジェクトは生成または書き出しの途中です。終わるか、キャンセルしてから削除してください");
             try
             {
                 var r = ProjectDeletion.Delete(rt.Store, p, loc.KnownRoots, rt.Options.ResolvedDataDir, remove, out var jobs, out var renders);
@@ -490,14 +548,14 @@ public static class Api
         });
 
         // ---- assets (FR-ING-01/02/06) ----
-        api.MapPost("/projects/{id}/assets", async (Runtime rt, string id, AddAsset req, CancellationToken ct) =>
+        api.MapPost("/projects/{id}/assets", async (Runtime rt, BackgroundWork bg, string id, AddAsset req, CancellationToken ct) =>
         {
             if (rt.Store.Get<Project>(Kinds.Project, id) == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
             var path = req.Path?.Trim().Trim('"') ?? "";
             if (path.Length == 0 || !Path.IsPathFullyQualified(path)) return Error(422, "E-VALIDATION", "動画ファイルのフルパスを指定してください");
-            return await RegisterAsset(rt, id, Path.GetFullPath(path), ct, meeting: req.MeetingRecording);
+            return await RegisterAsset(rt, bg, id, Path.GetFullPath(path), ct, meeting: req.MeetingRecording);
         });
-        api.MapPost("/projects/{id}/assets/upload", async (Runtime rt, string id, HttpRequest request, CancellationToken ct) =>
+        api.MapPost("/projects/{id}/assets/upload", async (Runtime rt, BackgroundWork bg, string id, HttpRequest request, CancellationToken ct) =>
         {
             var p = rt.Store.Get<Project>(Kinds.Project, id);
             if (p == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
@@ -524,7 +582,7 @@ public static class Api
             }
             finally { File.Delete(part); }
             bool? meeting = form.TryGetValue("meeting_recording", out var mr) ? string.Equals(mr.ToString(), "true", StringComparison.OrdinalIgnoreCase) : null;
-            return await RegisterAsset(rt, id, dest, ct, onRejected: created ? () => File.Delete(dest) : null, meeting: meeting);
+            return await RegisterAsset(rt, bg, id, dest, ct, onRejected: created ? () => File.Delete(dest) : null, meeting: meeting);
         }).DisableAntiforgery();
         api.MapPost("/projects/{id}/rights", (Runtime rt, string id, ConfirmRights req) =>
         {
@@ -581,18 +639,22 @@ public static class Api
             return Results.Json(layouts, Json.Options);
         });
 
-        api.MapPost("/assets/{id}/pip-scenes", async (Runtime rt, string id, CancellationToken ct) =>
+        api.MapPost("/assets/{id}/pip-scenes", async (Runtime rt, BackgroundWork bg, string id, CancellationToken ct) =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
             if (a == null) return Error(404, "E-NOT-FOUND", "素材がありません");
-            var cacheDir = Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256, a.ViewFolder);
-            var analysis = await ScreenActivity.AnalyzeAsync(rt.Ff, a.Path, Path.Combine(cacheDir, "pip-scenes.v1.json"), ct);
-            // suggestions: the scenes that show the deck's slides (or, without a deck, a full-screen app such as a slideshow); the editor confirms
-            var slides = await SlideDecks.AnalyzeAsync(rt.Ff, a, cacheDir, ct);
-            return Results.Json(SlideDecks.Suggest(ScreenScenes.Detect(analysis, a.Media.Duration), slides, a.Deck != null), Json.Options);
+            // the analysis is cached on disk, so it finishes even if the page is closed and the next request is instant
+            return await Detach(bg, $"pip-scenes:{id}", "pip-scenes", "スライド場面の解析", a.ProjectId, ct, async stopping =>
+            {
+                var cacheDir = Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256, a.ViewFolder);
+                var analysis = await ScreenActivity.AnalyzeAsync(rt.Ff, a.Path, Path.Combine(cacheDir, "pip-scenes.v1.json"), stopping);
+                // suggestions: the scenes that show the deck's slides (or, without a deck, a full-screen app such as a slideshow); the editor confirms
+                var slides = await SlideDecks.AnalyzeAsync(rt.Ff, a, cacheDir, stopping);
+                return Results.Json(SlideDecks.Suggest(ScreenScenes.Detect(analysis, a.Media.Duration), slides, a.Deck != null), Json.Options);
+            }, join: true);
         });
         // the presentation shown in a screen recording: rendered to sharp images that replace the recorded slide in the PiP
-        api.MapPost("/assets/{id}/deck", async (Runtime rt, JobQueue q, string id, HttpRequest request, CancellationToken ct) =>
+        api.MapPost("/assets/{id}/deck", async (Runtime rt, JobQueue q, BackgroundWork bg, string id, HttpRequest request, CancellationToken ct) =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
             if (a == null) return Error(404, "E-NOT-FOUND", "素材がありません");
@@ -617,38 +679,47 @@ public static class Api
             var slidesDir = Path.Combine(dir, stem + "-slides");
             PipelineRunner.EnsureInside(p.Directory, dest);   // NFR-SEC-05
             PipelineRunner.EnsureInside(p.Directory, slidesDir);
-            SlideDeck deck; SlideAnalysis slides;
-            var kept = false;
+            try { await using (var fs = File.Create(dest)) await file.CopyToAsync(fs, ct); }
+            catch { File.Delete(dest); throw; }
+            // From here the deck belongs to the app: closing the page keeps the slides being rendered and saved on the video.
             try
             {
-                await using (var fs = File.Create(dest)) await file.CopyToAsync(fs, ct);
-                try { deck = await SlideDecks.RenderAsync(rt.Ff, dest, slidesDir, ct); }
-                catch (SlideDeckException ex) { return Error(422, "E-DECK", ex.Message); }
-                slides = await SlideDecks.AnalyzeAsync(rt.Ff, a with { Deck = deck }, Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256, a.ViewFolder), ct);
-                SlideDeck? replaced = null;
-                var result = rt.Store.Atomic<IResult>(() =>
+                return await bg.Run<IResult>($"deck:{id}", "deck", "スライドの取り込み", a.ProjectId, async stopping =>
                 {
-                    var cur = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
-                    if (cur == null) return Error(404, "E-NOT-FOUND", "素材がありません");
-                    if (q.IsBusy(cur.ProjectId)) return DeckBusy();   // a job started while the slides were rendered
-                    var u = cur with { Deck = deck, SlideSpans = slides.Spans };
-                    rt.Store.Put(Kinds.Asset, id, cur.ProjectId, u);
-                    replaced = cur.Deck;
-                    kept = true;
-                    return Results.Json(u, Json.Options);
-                });
-                if (replaced != null) RemoveUnusedDeckFiles(rt, p, replaced);
-                return result;
+                    var kept = false;
+                    try
+                    {
+                        SlideDeck deck;
+                        try { deck = await SlideDecks.RenderAsync(rt.Ff, dest, slidesDir, stopping); }
+                        catch (SlideDeckException ex) { return Error(422, "E-DECK", ex.Message); }
+                        var slides = await SlideDecks.AnalyzeAsync(rt.Ff, a with { Deck = deck }, Path.Combine(rt.Options.ResolvedDataDir, "cache", a.Sha256, a.ViewFolder), stopping);
+                        SlideDeck? replaced = null;
+                        var result = rt.Store.Atomic<IResult>(() =>
+                        {
+                            var cur = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
+                            if (cur == null) return Error(404, "E-NOT-FOUND", "素材がありません");
+                            if (q.IsBusy(cur.ProjectId)) return DeckBusy();   // a job started while the slides were rendered
+                            var u = cur with { Deck = deck, SlideSpans = slides.Spans };
+                            rt.Store.Put(Kinds.Asset, id, cur.ProjectId, u);
+                            replaced = cur.Deck;
+                            kept = true;
+                            return Results.Json(u, Json.Options);
+                        });
+                        if (replaced != null) RemoveUnusedDeckFiles(rt, p, replaced);
+                        return result;
+                    }
+                    finally
+                    {
+                        if (!kept)
+                        {
+                            File.Delete(dest);
+                            try { if (Directory.Exists(slidesDir)) Directory.Delete(slidesDir, true); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { app.Logger.LogWarning(ex, "Could not remove the unused slides at {Path}", slidesDir); }
+                        }
+                    }
+                }, join: false).WaitAsync(ct);
             }
-            finally
-            {
-                if (!kept)
-                {
-                    File.Delete(dest);
-                    try { if (Directory.Exists(slidesDir)) Directory.Delete(slidesDir, true); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { app.Logger.LogWarning(ex, "Could not remove the unused slides at {Path}", slidesDir); }
-                }
-            }
+            catch (BackgroundWork.BusyException ex) { File.Delete(dest); return Busy(ex); }
         }).DisableAntiforgery();
         api.MapDelete("/assets/{id}/deck", (Runtime rt, JobQueue q, string id) =>
         {
@@ -819,13 +890,13 @@ public static class Api
         });
         api.MapGet("/bgm/shared", (Runtime rt) =>
             Results.Json(rt.Store.List<BgmTrack>(Kinds.Bgm, PipelineRunner.SharedBgmParent).OrderBy(t => t.Name, StringComparer.Ordinal), Json.Options));
-        api.MapPost("/bgm/shared", async (Runtime rt, HttpRequest request, CancellationToken ct) =>
-            await RegisterBgmAsync(rt, request, Path.Combine(rt.Options.ResolvedDataDir, "bgm"), PipelineRunner.SharedBgmParent, null, ct)).DisableAntiforgery();
-        api.MapPost("/projects/{id}/bgm", async (Runtime rt, string id, HttpRequest request, CancellationToken ct) =>
+        api.MapPost("/bgm/shared", async (Runtime rt, BackgroundWork bg, HttpRequest request, CancellationToken ct) =>
+            await RegisterBgmAsync(rt, bg, request, Path.Combine(rt.Options.ResolvedDataDir, "bgm"), PipelineRunner.SharedBgmParent, null, ct)).DisableAntiforgery();
+        api.MapPost("/projects/{id}/bgm", async (Runtime rt, BackgroundWork bg, string id, HttpRequest request, CancellationToken ct) =>
         {
             var p = rt.Store.Get<Project>(Kinds.Project, id);
             if (p == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
-            return await RegisterBgmAsync(rt, request, Path.Combine(p.Directory, "bgm"), id, p, ct);
+            return await RegisterBgmAsync(rt, bg, request, Path.Combine(p.Directory, "bgm"), id, p, ct);
         }).DisableAntiforgery();
         api.MapDelete("/projects/{id}/bgm/{bgmId}", (Runtime rt, string id, string bgmId) =>
         {
@@ -878,7 +949,7 @@ public static class Api
                 return Error(500, "E-FOLDER-PICKER", "フォルダー選択に失敗しました。フルパスを手入力するか、もう一度選択してください");
             }
         }).WithSummary("Open the Windows folder picker; cancellation returns a null path");
-        api.MapPost("/projects/{id}/scene-cards", async (Runtime rt, SceneCardService service, HttpContext ctx, string id, GenerateSceneCardsRequest req, CancellationToken ct) =>
+        api.MapPost("/projects/{id}/scene-cards", async (Runtime rt, SceneCardService service, BackgroundWork bg, HttpContext ctx, string id, GenerateSceneCardsRequest req, CancellationToken ct) =>
         {
             var project = rt.Store.Get<Project>(Kinds.Project, id);
             if (project == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
@@ -886,21 +957,25 @@ public static class Api
             var brandPath = string.IsNullOrWhiteSpace(req.BrandPath) ? null : req.BrandPath;
             if ((assetId == null) == (brandPath == null)) return Error(422, "E-VALIDATION", "画像を取り出す元動画を1つ選んでください");
             if (req.Count is < 2 or > 6) return Error(422, "E-VALIDATION", "画像の枚数は 2〜6 枚で指定してください");
-            try
+            var result = await Detach(bg, $"scene-cards:{id}", "scene-cards", "カード画像の作成", id, ct, async stopping =>
             {
-                var images = await service.GenerateAsync(project, assetId, brandPath, req.Count, req.Replace, ct);
-                ctx.Response.Headers.Location = $"/api/projects/{Uri.EscapeDataString(id)}";
-                return Results.Json(new { images, message = images.Count < req.Count ? $"類似画像・黒画面を除き、{images.Count} 枚を作成しました" : $"{images.Count} 枚を作成しました" }, Json.Options, statusCode: 201);
-            }
-            catch (KeyNotFoundException ex) { return Error(404, "E-NOT-FOUND", ex.Message); }
-            catch (ArgumentException ex) { return Error(422, "E-VALIDATION", ex.Message); }
-            catch (InvalidOperationException ex) { return Error(409, "E-CARD-IMAGES", ex.Message); }
-            catch (IngestException ex) { return Error(422, ex.Code, ex.Message); }
-            catch (Exception ex) when (ex is FFmpegException or IOException or UnauthorizedAccessException)
-            {
-                app.Logger.LogWarning(ex, "Scene-card generation failed for {Project}", id);
-                return Error(500, "E-CARD-IMAGES", "カード画像の作成に失敗しました。元動画と保存先の空き容量を確認してください");
-            }
+                try
+                {
+                    var images = await service.GenerateAsync(project, assetId, brandPath, req.Count, req.Replace, stopping);
+                    return Results.Json(new { images, message = images.Count < req.Count ? $"類似画像・黒画面を除き、{images.Count} 枚を作成しました" : $"{images.Count} 枚を作成しました" }, Json.Options, statusCode: 201);
+                }
+                catch (KeyNotFoundException ex) { return Error(404, "E-NOT-FOUND", ex.Message); }
+                catch (ArgumentException ex) { return Error(422, "E-VALIDATION", ex.Message); }
+                catch (InvalidOperationException ex) { return Error(409, "E-CARD-IMAGES", ex.Message); }
+                catch (IngestException ex) { return Error(422, ex.Code, ex.Message); }
+                catch (Exception ex) when (ex is FFmpegException or IOException or UnauthorizedAccessException)
+                {
+                    app.Logger.LogWarning(ex, "Scene-card generation failed for {Project}", id);
+                    return Error(500, "E-CARD-IMAGES", "カード画像の作成に失敗しました。元動画と保存先の空き容量を確認してください");
+                }
+            });
+            if (result is IStatusCodeHttpResult { StatusCode: 201 }) ctx.Response.Headers.Location = $"/api/projects/{Uri.EscapeDataString(id)}";
+            return result;
         }).WithSummary("Extract distinct representative scene-card images from a project video or a registered opening / closing video");
         api.MapPut("/projects/{id}/scene-cards/settings", (SceneCardService service, string id, SceneCardSettingsRequest req) =>
             service.SetMake(id, req.Make) is { } p ? Results.Json(p, Json.Options) : Error(404, "E-NOT-FOUND", "プロジェクトがありません"))
@@ -947,6 +1022,25 @@ public static class Api
             req.DerivedFromJobId != null && rt.Store.Get<Job>(Kinds.Job, req.DerivedFromJobId)?.ProjectId == id ? req.DerivedFromJobId : null));
         api.MapGet("/jobs/{jobId}", (Runtime rt, string jobId) => rt.Store.Get<Job>(Kinds.Job, jobId) is Job j ? Results.Json(j, Json.Options) : Error(404, "E-NOT-FOUND", "ジョブがありません"));
         api.MapPost("/jobs/{jobId}/cancel", (JobQueue q, string jobId) => q.Cancel(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"));
+        api.MapGet("/activity", (ActivityHub hub) => Results.Json(hub.Refresh(), Json.Options))
+            .WithSummary("Everything the app is doing now (generation, exports, previews, analysis), so a page opened later can follow it");
+        api.MapGet("/activity/events", async (HttpContext ctx, ActivityHub hub, IHostApplicationLifetime life, CancellationToken ct) =>
+        {
+            ctx.Response.Headers.ContentType = "text/event-stream";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, life.ApplicationStopping);
+            var (sid, reader) = hub.Subscribe();
+            try
+            {
+                await foreach (var s in reader.ReadAllAsync(both.Token))
+                {
+                    await ctx.Response.WriteAsync($"data: {Json.Serialize(s)}\n\n", both.Token);
+                    await ctx.Response.Body.FlushAsync(both.Token);
+                }
+            }
+            catch (OperationCanceledException) { }
+            finally { hub.Unsubscribe(sid); }
+        }).WithSummary("Server-sent events: the activity snapshot each time it changes (the first event is the current one)");
         api.MapGet("/jobs/{jobId}/events", async (HttpContext ctx, JobEvents ev, Runtime rt, string jobId, CancellationToken ct) =>
         {
             ctx.Response.Headers.ContentType = "text/event-stream";
@@ -1236,30 +1330,20 @@ public static class Api
             rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, updated);
             return Results.Json(PlanView(rt, runner, plan, updated), Json.Options);
         })).WithSummary("Review QA results, or approve all review items and refresh an existing candidate approval");
-        api.MapPost("/editplans/{id}/qa/repair", async (Runtime rt, JobQueue q, string id, QaRepairRequest? req, CancellationToken ct) =>
+        api.MapPost("/editplans/{id}/qa/repair", async (Runtime rt, JobQueue q, BackgroundWork bg, string id, QaRepairRequest? req, CancellationToken ct) =>
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
             if (q.ActiveExport(id) != null) return StaleError();
             var runner = rt.CreateRunner();
-            var res = await QaRepair.RunAsync(runner.QaContextFor(plan), req?.CheckIds, rt.Llm, ct);
-            return rt.Store.Atomic<IResult>(() =>
+            // AI work finishes and is saved even if the page is closed; the reloaded page shows the repaired plan
+            return await PlanEdit(bg, plan, "qa-repair", "自動修復", ct, async stopping =>
             {
-                if (q.ActiveExport(id) != null || rt.Store.Get<EditPlan>(Kinds.EditPlan, id) is not { } current
-                    || EditPlanFingerprint.Of(current) != EditPlanFingerprint.Of(plan)) return StaleError();
-                string? repairId = null;
-                if (res.Changes.Count > 0)
-                {
-                    rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, res.Plan);
-                    repairId = "qr_" + Guid.NewGuid().ToString("N")[..12];
-                    rt.Store.Put(Kinds.QaRepair, repairId, id, new QaRepairSnapshot(repairId, id, plan, EditPlanFingerprint.Of(res.Plan), DateTimeOffset.Now));
-                }
-                var view = PlanView(rt, runner, plan, res.Changes.Count > 0 ? res.Plan : plan);
-                return Results.Json(new { repair = new { repair_id = repairId, changes = res.Changes, skipped = res.Skipped, llm = res.Llm,
-                    llm_destination = rt.LlmDestination, fixed_count = res.Changes.Count }, result = view }, Json.Options);
+                var res = await QaRepair.RunAsync(runner.QaContextFor(plan), req?.CheckIds, rt.Llm, stopping);
+                return SaveRepair(rt, q, plan, res, (before, after) => PlanView(rt, runner, before, after));
             });
         }).WithSummary("Auto-repair QA findings (rules first, then the configured LLM); every change is re-verified by the plan checks");
-        api.MapPost("/editplans/{id}/optimize", async (Runtime rt, JobQueue q, string id, OptimizeRequest? req, CancellationToken ct) =>
+        api.MapPost("/editplans/{id}/optimize", async (Runtime rt, JobQueue q, BackgroundWork bg, string id, OptimizeRequest? req, CancellationToken ct) =>
         {
             var section = string.IsNullOrWhiteSpace(req?.Section) ? "all" : req!.Section!;
             if (section != "all" && !PlanOptimizer.Sections.Contains(section)) return Error(422, "E-VALIDATION", "最適化する項目が正しくありません");
@@ -1268,21 +1352,10 @@ public static class Api
             if (q.ActiveExport(id) != null) return StaleError();
             if (rt.Llm == null) return Error(422, "E-LLM-NOT-CONFIGURED", "AI が設定されていないため最適化できません（設定で Microsoft Foundry / GitHub Copilot を選んでください）");
             var runner = rt.CreateRunner();
-            var res = await PlanOptimizer.RunAsync(runner.QaContextFor(plan), section, rt.Llm, ct);
-            return rt.Store.Atomic<IResult>(() =>
+            return await PlanEdit(bg, plan, "optimize", "AI 解析結果の最適化", ct, async stopping =>
             {
-                if (q.ActiveExport(id) != null || rt.Store.Get<EditPlan>(Kinds.EditPlan, id) is not { } current
-                    || EditPlanFingerprint.Of(current) != EditPlanFingerprint.Of(plan)) return StaleError();
-                string? repairId = null;
-                if (res.Changes.Count > 0)
-                {
-                    rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, res.Plan);
-                    repairId = "qr_" + Guid.NewGuid().ToString("N")[..12];
-                    rt.Store.Put(Kinds.QaRepair, repairId, id, new QaRepairSnapshot(repairId, id, plan, EditPlanFingerprint.Of(res.Plan), DateTimeOffset.Now));
-                }
-                var view = PlanView(rt, runner, plan, res.Changes.Count > 0 ? res.Plan : plan);
-                return Results.Json(new { repair = new { repair_id = repairId, changes = res.Changes, skipped = res.Skipped, llm = res.Llm,
-                    llm_destination = rt.LlmDestination, fixed_count = res.Changes.Count }, result = view }, Json.Options);
+                var res = await PlanOptimizer.RunAsync(runner.QaContextFor(plan), section, rt.Llm, stopping);
+                return SaveRepair(rt, q, plan, res, (before, after) => PlanView(rt, runner, before, after));
             });
         }).WithSummary("Copilot optimisation of the AI analysis results (telops, scene changes, chapters, names, sound effects, demo); every edit is validated and re-checked");
         api.MapPost("/editplans/{id}/qa/repair/{repairId}/undo", (Runtime rt, JobQueue q, string id, string repairId) => rt.Store.Atomic<IResult>(() =>
@@ -1298,20 +1371,26 @@ public static class Api
             rt.Store.Delete([(Kinds.QaRepair, repairId)]);
             return Results.Json(PlanView(rt, rt.CreateRunner(), plan, restored), Json.Options);
         })).WithSummary("Undo one auto-repair while the plan is unchanged since");
-        api.MapPost("/editplans/{id}/preview", async (Runtime rt, JobQueue q, string id, CancellationToken ct) =>
+        api.MapPost("/editplans/{id}/preview", async (Runtime rt, JobQueue q, BackgroundWork bg, string id, CancellationToken ct) =>
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
-            q.Previews[id] = new PreviewProgress(true, 0, "準備しています");
-            Render render;
-            try
+            // The render belongs to the app, not to this request: closing or reloading the page keeps it going, the result is
+            // saved on the candidate, and asking again for the same plan content joins the running render.
+            var render = await bg.Run($"preview:{id}:{EditPlanFingerprint.Of(plan)}", "preview", "プレビューの作成", plan.ProjectId, async stopping =>
             {
-                render = await rt.CreateRunner().RenderAsync(plan, preview: true, ct,
-                    progress: new Media.SyncProgress<(double Progress, string Step)>(p => q.Previews[id] = new PreviewProgress(true, Math.Round(p.Progress, 4), p.Step)));
-            }
-            finally { q.Previews.TryRemove(id, out _); }
-            if (plan.Provenance.CandidateId is string cid && rt.Store.Get<Candidate>(Kinds.Candidate, cid) is Candidate c)
-                rt.Store.Put(Kinds.Candidate, cid, plan.Provenance.JobId, c with { PreviewRenderId = render.Id });
+                q.Previews[id] = new PreviewProgress(true, 0, "準備しています");
+                Render done;
+                try
+                {
+                    done = await rt.CreateRunner().RenderAsync(plan, preview: true, stopping,
+                        progress: new Media.SyncProgress<(double Progress, string Step)>(p => q.Previews[id] = new PreviewProgress(true, Math.Round(p.Progress, 4), p.Step)));
+                }
+                finally { q.Previews.TryRemove(id, out _); }
+                if (plan.Provenance.CandidateId is string cid && rt.Store.Get<Candidate>(Kinds.Candidate, cid) is Candidate c)
+                    rt.Store.Put(Kinds.Candidate, cid, plan.Provenance.JobId, c with { PreviewRenderId = done.Id });
+                return done;
+            }).WaitAsync(ct);
             return Results.Json(new { render, preview_url = $"/api/media/{render.Id}" }, Json.Options);
         });
         api.MapGet("/editplans/{id}/preview/progress", (JobQueue q, string id) =>
@@ -1396,9 +1475,9 @@ public static class Api
             };
             return Results.File(f, type, enableRangeProcessing: true);
         });
-        api.MapGet("/renders/{id}/post", (Runtime rt, string id, CancellationToken ct) => PostKitFor(rt, id, false, ct))
+        api.MapGet("/renders/{id}/post", (Runtime rt, BackgroundWork bg, string id, CancellationToken ct) => PostKitFor(rt, bg, id, false, ct))
             .WithSummary("Copy-and-paste YouTube / Viva Engage texts and chapters of an export (made once, then read from <video>.post.json)");
-        api.MapPost("/renders/{id}/post", (Runtime rt, string id, CancellationToken ct) => PostKitFor(rt, id, true, ct))
+        api.MapPost("/renders/{id}/post", (Runtime rt, BackgroundWork bg, string id, CancellationToken ct) => PostKitFor(rt, bg, id, true, ct))
             .WithSummary("Write the posting texts again (another AI draft)");
         api.MapPost("/renders/{id}/open-folder", (Runtime rt, ILoggerFactory logs, string id) =>
         {
@@ -1438,14 +1517,21 @@ public static class Api
         _ => null,
     };
 
-    static async Task<IResult> PostKitFor(Runtime rt, string id, bool regenerate, CancellationToken ct)
+    static Task<IResult> PostKitFor(Runtime rt, BackgroundWork bg, string id, bool regenerate, CancellationToken ct)
     {
         var r = rt.Store.Get<Render>(Kinds.Render, id);
-        if (r == null || r.Kind != "final") return Error(404, "E-NOT-FOUND", "書き出しがありません");
-        if (Stale(rt, r)) return StaleError();
+        if (r == null || r.Kind != "final") return Task.FromResult(Error(404, "E-NOT-FOUND", "書き出しがありません"));
+        if (Stale(rt, r)) return Task.FromResult(StaleError());
+        var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, r.EditplanId);
+        // writing the post texts calls the AI and may make an image; it is saved with the export even if the page is closed
+        return Detach(bg, $"post:{id}", "post", "投稿用テキストの作成", plan?.ProjectId, ct, stopping => PostKitWork(rt, r, plan, regenerate, stopping), join: !regenerate);
+    }
+
+    static async Task<IResult> PostKitWork(Runtime rt, Render r, EditPlan? plan, bool regenerate, CancellationToken ct)
+    {
+        var id = r.Id;
         if (!regenerate && r.Outputs.TryGetValue("post", out var existing) && File.Exists(existing))
             return Results.Text(await File.ReadAllTextAsync(existing, ct), "application/json; charset=utf-8");
-        var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, r.EditplanId);
         var cand = plan?.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
         if (plan == null || cand == null) return Error(404, "E-NOT-FOUND", "この書き出しの候補がありません");
         string? previous = null;
@@ -1457,8 +1543,7 @@ public static class Api
         try { updated = await runner.EngageImageAsync(r, plan, kit, ct); }
         catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { return StaleError(); }
         catch (PipelineException ex) { return Error(422, ex.Code, ex.Message); }
-        var file = Path.ChangeExtension(r.Path, ".post.json");
-        await File.WriteAllTextAsync(file, Json.Serialize(kit), ct);
+        updated = await PipelineRunner.WritePostFilesAsync(updated, kit, ct);
         return rt.Store.Atomic<IResult>(() =>
         {
             if (Stale(rt, r)) return StaleError();
@@ -1466,7 +1551,6 @@ public static class Api
             {
                 var outputs = new Dictionary<string, string>(cur.Outputs);
                 foreach (var (key, path) in updated.Outputs) outputs[key] = path;
-                outputs["post"] = file;
                 rt.Store.Put(Kinds.Render, id, cur.EditplanId, cur with { Outputs = outputs });
             }
             return Results.Json(kit, Json.Options);
@@ -1487,7 +1571,7 @@ public static class Api
     /// Saves uploaded tracks into <paramref name="dir"/> under the store parent <paramref name="parent"/> (a project id, or the app-wide parent when
     /// <paramref name="project"/> is null), measuring each one exactly like every other registered track.
     /// </summary>
-    static async Task<IResult> RegisterBgmAsync(Runtime rt, HttpRequest request, string dir, string parent, Project? project, CancellationToken ct)
+    static async Task<IResult> RegisterBgmAsync(Runtime rt, BackgroundWork bg, HttpRequest request, string dir, string parent, Project? project, CancellationToken ct)
     {
         request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = 2000L * 1024 * 1024;
         if (!request.HasFormContentType) return Error(422, "E-VALIDATION", "multipart/form-data で送信してください");
@@ -1496,28 +1580,49 @@ public static class Api
         if (form.Files.Count == 0) return Error(422, "E-VALIDATION", "ファイルがありません");
         if (form.Files.Count > MaxBgmPerUpload) return Error(422, "E-VALIDATION", $"一度に追加できるのは {MaxBgmPerUpload} 曲までです");
         Directory.CreateDirectory(dir);
-        var added = new List<BgmTrack>(); var skipped = new List<SkippedBgm>();
-        var existing = rt.Store.List<BgmTrack>(Kinds.Bgm, parent);
-        foreach (var file in form.Files)
+        var skipped = new List<SkippedBgm>();
+        var copied = new List<(string Name, string Dest)>();
+        try
         {
-            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-            if (ext is not (".mp3" or ".wav" or ".m4a" or ".aac" or ".flac" or ".ogg")) { skipped.Add(new SkippedBgm(file.FileName, "音声ファイル（mp3 / wav / m4a / aac / flac / ogg）ではありません")); continue; }
-            var dest = Path.Combine(dir, SafeName(Path.GetFileNameWithoutExtension(file.FileName)) + ext);
-            PipelineRunner.EnsureInside(dir, dest);
-            await using (var fs = File.Create(dest)) await file.CopyToAsync(fs, ct);
+            foreach (var file in form.Files)
+            {
+                var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                if (ext is not (".mp3" or ".wav" or ".m4a" or ".aac" or ".flac" or ".ogg")) { skipped.Add(new SkippedBgm(file.FileName, "音声ファイル（mp3 / wav / m4a / aac / flac / ogg）ではありません")); continue; }
+                var dest = Path.Combine(dir, SafeName(Path.GetFileNameWithoutExtension(file.FileName)) + ext);
+                PipelineRunner.EnsureInside(dir, dest);
+                if (!copied.Any(c => string.Equals(c.Dest, dest, StringComparison.OrdinalIgnoreCase))) copied.Add((file.FileName, dest));
+                await using var fs = File.Create(dest);
+                await file.CopyToAsync(fs, ct);
+            }
+        }
+        catch { foreach (var (_, dest) in copied) File.Delete(dest); throw; }
+        // the uploaded files are on disk: measuring them is the app's work and finishes even if the page is closed
+        try
+        {
+            return await bg.Run<IResult>($"bgm:{parent}:{Guid.NewGuid():N}", "bgm", "BGM の登録", project?.Id, stopping => MeasureBgmAsync(rt, copied, skipped, parent, project, stopping), join: false).WaitAsync(ct);
+        }
+        catch (BackgroundWork.BusyException ex) { return Busy(ex); }
+    }
+
+    static async Task<IResult> MeasureBgmAsync(Runtime rt, List<(string Name, string Dest)> copied, List<SkippedBgm> skipped, string parent, Project? project, CancellationToken ct)
+    {
+        var added = new List<BgmTrack>();
+        var existing = rt.Store.List<BgmTrack>(Kinds.Bgm, parent);
+        foreach (var (name, dest) in copied)
+        {
             (double Duration, int Channels) probe;
             try { probe = await new MediaProbe(rt.Ff).ProbeAudioAsync(dest, ct); }
-            catch (IngestException ex) { File.Delete(dest); skipped.Add(new SkippedBgm(file.FileName, ex.Message)); continue; }
-            if (probe.Channels == 0 || probe.Duration < 5) { File.Delete(dest); skipped.Add(new SkippedBgm(file.FileName, "5 秒以上の音声ではありません")); continue; }
+            catch (IngestException ex) { File.Delete(dest); skipped.Add(new SkippedBgm(name, ex.Message)); continue; }
+            if (probe.Channels == 0 || probe.Duration < 5) { File.Delete(dest); skipped.Add(new SkippedBgm(name, "5 秒以上の音声ではありません")); continue; }
             BgmAnalysis analysis;
             try { analysis = await Audio.BgmAnalyzer.AnalyzeAsync(rt.Ff, dest, ct); }
-            catch (FFmpegException ex) { File.Delete(dest); skipped.Add(new SkippedBgm(file.FileName, ex.Message)); continue; }
+            catch (FFmpegException ex) { File.Delete(dest); skipped.Add(new SkippedBgm(name, ex.Message)); continue; }
             var (bpm, phase) = await Audio.TempoEstimator.AnalyzeFileAsync(rt.Ff, dest, ct);
             // the same file name again replaces that track (same id), instead of adding a duplicate that points at the overwritten file
             var same = existing.FirstOrDefault(t => string.Equals(t.Path, dest, StringComparison.OrdinalIgnoreCase));
             var track = new BgmTrack
             {
-                Id = same?.Id ?? "bgm_" + Guid.NewGuid().ToString("N")[..8], Name = Path.GetFileName(file.FileName), Path = dest, Bpm = Math.Round(bpm, 1), Phase = Math.Round(phase, 3),
+                Id = same?.Id ?? "bgm_" + Guid.NewGuid().ToString("N")[..8], Name = Path.GetFileName(name), Path = dest, Bpm = Math.Round(bpm, 1), Phase = Math.Round(phase, 3),
                 Source = project == null ? "shared" : "user", ProjectId = project?.Id, RightsConfirmed = true, Analysis = analysis,
             };
             rt.Store.Put(Kinds.Bgm, track.Id, parent, track);
@@ -1618,14 +1723,16 @@ public static class Api
             Json.Options, statusCode: 202);
     }
 
-    static async Task<IResult> RegisterAsset(Runtime rt, string projectId, string path, CancellationToken ct, Action? onRejected = null, bool? meeting = null)
+    static Task<IResult> RegisterAsset(Runtime rt, BackgroundWork bg, string projectId, string path, CancellationToken ct, Action? onRejected = null, bool? meeting = null) =>
+        // hashing a long recording takes a while; it finishes and is registered even if the page is closed
+        Detach(bg, $"asset:{projectId}:{path.ToUpperInvariant()}", "asset", "動画の登録", projectId, ct, async stopping =>
     {
         try
         {
             var probe = new MediaProbe(rt.Ff);
-            var media = await probe.ProbeAsync(path, ct);
+            var media = await probe.ProbeAsync(path, stopping);
             var warnings = MediaProbe.Validate(media);
-            var sha = await MediaProbe.Sha256Async(path, ct);
+            var sha = await MediaProbe.Sha256Async(path, stopping);
             var existing = rt.Store.Assets(projectId);
             var id = $"a_{sha[..10]}_{projectId[2..Math.Min(projectId.Length, 8)]}";   // per project: the same file can be used in several projects
             var prev = existing.FirstOrDefault(a => a.Id == id);
@@ -1645,7 +1752,7 @@ public static class Api
             return Results.Json(asset, Json.Options, statusCode: 201);
         }
         catch (IngestException ex) { onRejected?.Invoke(); return Error(422, ex.Code, ex.Message); }
-    }
+    }, join: true);
 
     /// <summary>A running generation job holds the screen recording's deck in memory (and writes the asset back), so decks change only while the project is idle.</summary>
     static IResult DeckBusy() => Error(409, "E-PROJECT-BUSY", "生成または書き出しの途中はスライド資料を変更できません。終わってから、もう一度お試しください");

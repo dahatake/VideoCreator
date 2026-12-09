@@ -59,6 +59,8 @@ public sealed class Runtime
     /// <summary>Repairs damaged sound (null = switched off in the settings).</summary>
     public VideoCreator.Audio.IAudioRepairer? AudioRepairer { get; }
     public AudioHealthWorker AudioHealthCheck { get; }
+    /// <summary>Signalled when the app shuts down; background work outside the job queue stops on it instead of running unowned.</summary>
+    public CancellationToken Stopping { get; set; }
 
     public Runtime(AppOptions o, ILogger<Runtime> log, HttpClient? speechHttp = null)
     {

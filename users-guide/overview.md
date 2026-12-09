@@ -123,7 +123,7 @@ P11では音声で開始時刻差とドリフトを同期し、選択シーン�
 
 1. 初回だけ、足りないものを自動で導入・設定します（2 回目以降は簡易チェック）
 2. 起動のたびに現在のソースをビルドしてアプリを起動し、起動完了後に **PCにインストール・構成済みのWindowsの既定ブラウザー**で <http://127.0.0.1:8765/> が開きます（ポートを変更した場合はそのURL）。`run.cmd` はブラウザー起動を明示的に有効にし、ブラウザーの追加インストールやプロファイルの作成は行いません。開けなかった場合はターミナルに警告とURLを表示します。ビルド失敗時や `--check`・`--no-start` では、アプリもブラウザーも起動しません
-3. 終了するときは、開いたウィンドウを閉じるか Ctrl+C を押します
+3. アプリは通知領域（タスク バーの右端）に常駐し、ブラウザーや `run.cmd` のウィンドウを閉じても処理を続けます。終了するときは、通知領域の VideoCreator のアイコンを右クリックして［終了］を選びます
 
 **インストール（Windows）**: リポジトリ直下で `.\install.ps1` を実行すると、必要なツールを導入し、Release ビルド後に現在のチェックアウトを指すスタートメニューのショートカットを作成します。安全に再実行できます。Azure の確認を省略する場合は `.\install.ps1 -SkipAzure`、確認画面を出さない場合は `.\install.ps1 -NonInteractive`、音声修復の環境も先に用意する場合は `.\install.ps1 -WithAudioRepair` を指定します。これはソース版のセットアップであり、リポジトリを別の場所へコピーしたり、既定のデータ・プロジェクト保存先を変更したりしません。
 
@@ -157,6 +157,8 @@ dotnet run --project src/VideoCreator.App -c Release
 # → http://127.0.0.1:8765/ がブラウザで開きます
 ```
 
+`dotnet run` で起動した場合はログがそのターミナルに表示され、Ctrl+C を押すかターミナルを閉じると終了します。exe に `--console` を付けて起動すると、ログを表示するコンソールを開きます（閉じるか Ctrl+C で終了）。どの起動方法でも、ログはデータフォルダーの `logs` にも保存されます（7日分）。
+
 `src/VideoCreator.App/appsettings.json` の `VideoCreator` セクションで設定します。
 
 | キー | 既定 | 説明 |
@@ -186,7 +188,7 @@ dotnet run --project src/VideoCreator.App -c Release
 1. Azure CLI を入れてサインインします（Windows: `winget install -e --id Microsoft.AzureCLI` の後にターミナルを開き直して `az login`、macOS: `brew install azure-cli` → `az login`）。
    必要なロールは[必要なもの](#必要なもの)と同じです。API キー認証を使う場合は Azure CLI は不要です。Copilot を使う場合はサインイン済みの Copilot CLI
 2. [Releases](https://github.com/dahatake/VideoCreator/releases/latest) から自分の OS / CPU 用のファイルを1つダウンロードします
-3. Windows は exe をダブルクリックします（SmartScreen が出たら［詳細情報］→［実行］）。既定ブラウザーで <http://127.0.0.1:8765/> が開きます。終了はコンソールで Ctrl+C を押し、処理の終了を待ちます。ブラウザーを閉じるだけではアプリは終了しません
+3. Windows は exe をダブルクリックします（SmartScreen が出たら［詳細情報］→［実行］）。既定ブラウザーで <http://127.0.0.1:8765/> が開きます。アプリは通知領域に常駐し、ブラウザーを閉じても生成・書き出しを続けます。終了は通知領域のアイコンを右クリックして［終了］を選びます（実行中の処理があれば確認が出ます）。サインイン時の自動起動は **設定** →「常駐とサインイン時の起動」で選べます（既定はオフ）
 4. 画面の **設定 → AI の接続** で Microsoft Foundry のリソースを選び（**Azure から選択**）、**テストして保存** します。保存先は `%LOCALAPPDATA%\VideoCreator\ai-settings.json` で、`appsettings.json` より優先されます。
    設定ファイルで配る場合は、代わりに `appsettings.json` を実行ファイルと同じフォルダーに置き、`VideoCreator:Llm:Endpoint` / `Llm:Deployment`（または `Llm:Provider` を `copilot` / `none`）を設定します。字幕の Speech も同じリソースを使います
 

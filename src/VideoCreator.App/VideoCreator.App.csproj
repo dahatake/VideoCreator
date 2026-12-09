@@ -8,6 +8,8 @@
     <TargetFramework Condition="'$(VideoCreatorWindows)' == 'true'">net10.0-windows</TargetFramework>
     <TargetFramework Condition="'$(VideoCreatorWindows)' != 'true'">net10.0</TargetFramework>
     <UseWindowsForms Condition="'$(VideoCreatorWindows)' == 'true'">true</UseWindowsForms>
+    <!-- Windows: a GUI program that lives in the notification area, so closing a console window cannot end it (the console flag opens one) -->
+    <OutputType Condition="'$(VideoCreatorWindows)' == 'true'">WinExe</OutputType>
     <Nullable>enable</Nullable>
     <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
     <ApplicationIcon>wwwroot\favicon.ico</ApplicationIcon>

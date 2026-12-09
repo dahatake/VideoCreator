@@ -119,7 +119,7 @@
 
 1. 首次自动安装配置缺失项，后续简易检查。
 2. 每次构建当前源码并启动，就绪后通过 **PC 已安装配置的 Windows 默认浏览器**打开 <http://127.0.0.1:8765/>（改端口则对应 URL）。`run.cmd` 显式启用浏览器，不额外安装或创建配置文件。失败终端显示警告与 URL。构建失败、`--check`、`--no-start` 均不启动应用和浏览器。
-3. 关闭启动窗口或 Ctrl+C 退出。
+3. 应用常驻在通知区域（任务栏右端），关闭浏览器或 `run.cmd` 窗口后也会继续处理。退出时右键单击通知区域中的 VideoCreator 图标并选择［退出］。
 
 **安装（Windows）**：在仓库根目录运行 `.\install.ps1`，会安装所需工具、构建 Release，并创建指向当前检出的“开始”菜单快捷方式。可安全重复运行。跳过 Azure 检查用 `.\install.ps1 -SkipAzure`，不显示确认界面用 `.\install.ps1 -NonInteractive`，同时提前准备音频修复环境用 `.\install.ps1 -WithAudioRepair`。这是源码版安装，不会把仓库复制到其他位置，也不会更改默认的数据和项目保存位置。
 
@@ -153,6 +153,8 @@ dotnet run --project src/VideoCreator.App -c Release
 # → 浏览器打开 http://127.0.0.1:8765/
 ```
 
+使用 `dotnet run` 启动时，日志显示在该终端中，按 Ctrl+C 或关闭终端即可退出。使用 `--console` 启动 exe 时会打开显示日志的控制台（关闭或按 Ctrl+C 退出）。无论以何种方式启动，日志也会保存在数据文件夹的 `logs` 中（7 天）。
+
 配置 `src/VideoCreator.App/appsettings.json` 的 `VideoCreator` 节。
 
 | 键 | 默认 | 说明 |
@@ -180,7 +182,7 @@ dotnet run --project src/VideoCreator.App -c Release
 1. 安装 Azure CLI 并登录（Windows：运行 `winget install -e --id Microsoft.AzureCLI` 后重新打开终端，再运行 `az login`；macOS：`brew install azure-cli` → `az login`）。
    所需角色与[必需条件](#必需条件)相同。使用 API 密钥身份验证时不需要 Azure CLI。使用 Copilot 时还需要已登录的 Copilot CLI。
 2. 从 [Releases](https://github.com/dahatake/VideoCreator/releases/latest) 下载一个适用于自己系统／CPU 的文件。
-3. 在 Windows 上双击 exe（出现 SmartScreen 时点击［更多信息］→［仍要运行］）。默认浏览器会打开 <http://127.0.0.1:8765/>。退出时在控制台按 Ctrl+C 并等待应用停止。仅关闭浏览器不会退出应用。
+3. 在 Windows 上双击 exe（出现 SmartScreen 时点击［更多信息］→［仍要运行］）。默认浏览器会打开 <http://127.0.0.1:8765/>。应用常驻在通知区域，关闭浏览器后也会继续生成和导出。退出时右键单击通知区域图标并选择［退出］（有处理在运行时会先确认）。登录时启动可在**设置** →“后台运行与登录时启动”中选择（默认关闭）。
 4. 在界面的 **设置 → AI 连接** 中选择 Microsoft Foundry 资源（**从 Azure 选择**），然后点击 **测试并保存**。保存位置为 `%LOCALAPPDATA%\VideoCreator\ai-settings.json`，优先于 `appsettings.json`。
    若通过配置文件分发，请改为将 `appsettings.json` 放在可执行文件所在的文件夹中，并设置 `VideoCreator:Llm:Endpoint` / `Llm:Deployment`（或将 `Llm:Provider` 设为 `copilot` / `none`）。字幕 Speech 也使用同一资源。
 
