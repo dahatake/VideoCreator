@@ -88,12 +88,17 @@ public static class Api
     }
 
     /// <summary>Approval as shown in the UI: <c>stale</c> = approved, but the plan was edited afterwards.</summary>
-    static object? ApprovalView(Candidate c, EditPlan? plan) => c.Approval is not { } a ? null : new
+    /// <param name="planHash">The current plan's <see cref="EditPlanFingerprint"/>; null when the plan is gone.</param>
+    static object? ApprovalView(Candidate c, string? planHash) => c.Approval is not { } a ? null : new
     {
-        a.At, a.By, Stale = plan == null || EditPlanFingerprint.Of(plan) != a.PlanHash,
+        a.At, a.By, Stale = planHash == null || planHash != a.PlanHash,
     };
 
-    static bool Stale(Runtime rt, Render r) => RenderValidity.IsStale(r, rt.Store.Get<EditPlan>(Kinds.EditPlan, r.EditplanId));
+    static bool Stale(Runtime rt, Render r) => RenderValidity.IsStale(r, PlanHash(rt, r.EditplanId));
+
+    /// <summary>The stored plan's <see cref="EditPlanFingerprint"/> (null when it is gone), computed once per version of the plan.</summary>
+    static string? PlanHash(Runtime rt, string editPlanId) =>
+        rt.Store.Derived(Kinds.EditPlan, editPlanId, "fingerprint", json => EditPlanFingerprint.Of(Json.Deserialize<EditPlan>(json)));
     static IResult StaleError() => Error(409, "E-PLAN-STALE", "編集計画が変更されたため承認・QA・書き出し結果は失効しました。内容を確認して再承認してください");
 
     static IResult Busy(BackgroundWork.BusyException ex) =>
@@ -1065,20 +1070,23 @@ public static class Api
         });
         api.MapGet("/jobs/{jobId}/candidates", (Runtime rt, JobQueue q, string jobId) =>
         {
+            // polled every second while exports run: a plan (several MB) is only read and hashed again after it changed
             var cands = rt.Store.List<Candidate>(Kinds.Candidate, jobId).OrderBy(c => c.Rank).Select(c =>
             {
-                var plan = c.EditPlanId is string ep ? rt.Store.Get<EditPlan>(Kinds.EditPlan, ep) : null;
+                var hash = c.EditPlanId is string ep ? PlanHash(rt, ep) : null;
+                var preview = c.PreviewRenderId is string r ? rt.Store.Get<Render>(Kinds.Render, r) : null;
+                var finals = hash == null ? [] : rt.Store.List<Render>(Kinds.Render, c.EditPlanId!).Where(x => x.Kind == "final").ToList();
                 return new
                 {
                     candidate = c,
-                    preview = c.PreviewRenderId is string r ? rt.Store.Get<Render>(Kinds.Render, r) : null,
-                    preview_stale = c.PreviewRenderId is string pr && rt.Store.Get<Render>(Kinds.Render, pr) is { } preview && RenderValidity.IsStale(preview, plan),
+                    preview,
+                    preview_stale = preview != null && RenderValidity.IsStale(preview, hash),
                     preview_url = c.PreviewRenderId is string r2 ? $"/api/media/{r2}" : null,
-                    approval = ApprovalView(c, plan),
+                    approval = ApprovalView(c, hash),
                     // newest export of this plan in this session (queued / rendering / failed / cancelled / done)
-                    export = plan == null ? null : q.LatestExport(plan.EditplanId),
-                    final_render_id = plan == null ? null : rt.Store.List<Render>(Kinds.Render, plan.EditplanId).FirstOrDefault(x => x.Kind == "final" && !RenderValidity.IsStale(x, plan))?.Id,
-                    final_render_stale = plan != null && rt.Store.List<Render>(Kinds.Render, plan.EditplanId).FirstOrDefault(x => x.Kind == "final") is { } latest && RenderValidity.IsStale(latest, plan),
+                    export = hash == null ? null : q.LatestExport(c.EditPlanId!),
+                    final_render_id = finals.FirstOrDefault(x => !RenderValidity.IsStale(x, hash))?.Id,
+                    final_render_stale = finals.FirstOrDefault() is { } latest && RenderValidity.IsStale(latest, hash),
                 };
             });
             return Results.Json(cands, Json.Options);
@@ -1095,9 +1103,10 @@ public static class Api
                 var hard = QaEngine.PlanChecks(rt.CreateRunner().QaContextFor(plan) with { Approval = null }).Where(x => x.Hard && x.Status == QaStatus.Fail).ToList();
                 if (hard.Count > 0) return Error(422, "E-QA-HARDFAIL", "自動チェックで不合格の項目があるため承認できません。「確認・修正」で直してください", hard);
             }
-            c = c with { Approval = req.Approved ? new CandidateApproval(DateTimeOffset.Now, Environment.UserName, EditPlanFingerprint.Of(plan)) : null };
+            var planHash = EditPlanFingerprint.Of(plan);
+            c = c with { Approval = req.Approved ? new CandidateApproval(DateTimeOffset.Now, Environment.UserName, planHash) : null };
             rt.Store.Put(Kinds.Candidate, c.Id, jobId, c);
-            return Results.Json(new { candidate_id = c.Id, approval = ApprovalView(c, plan) }, Json.Options);
+            return Results.Json(new { candidate_id = c.Id, approval = ApprovalView(c, planHash) }, Json.Options);
         })).WithSummary("Approve (bound to the current edit plan) or withdraw the approval of a candidate");
         api.MapPost("/jobs/{jobId}/exports", (Runtime rt, JobQueue q, HttpContext ctx, string jobId, BatchExportRequest req) => rt.Store.Atomic<IResult>(() =>
         {
@@ -1160,8 +1169,14 @@ public static class Api
             {
                 var cands = rt.Store.List<Candidate>(Kinds.Candidate, j.Id);
                 var planIds = JobDeletion.PlanIds(rt.Store, j);
-                var finals = planIds.SelectMany(e => rt.Store.List<Render>(Kinds.Render, e).Where(r => r.Kind == "final" && File.Exists(r.Path)
-                    && !RenderValidity.IsStale(r, rt.Store.Get<EditPlan>(Kinds.EditPlan, e)))).Count();
+                // a plan (several MB) is read and hashed only when it has exported files, and then once for all of them
+                var finals = planIds.Sum(e =>
+                {
+                    var files = rt.Store.List<Render>(Kinds.Render, e).Where(r => r.Kind == "final" && File.Exists(r.Path)).ToList();
+                    if (files.Count == 0) return 0;
+                    var hash = PlanHash(rt, e);
+                    return files.Count(r => !RenderValidity.IsStale(r, hash));
+                });
                 return new
                 {
                     job = j,
@@ -1199,9 +1214,10 @@ public static class Api
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
             var candidate = plan.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
-            var staleFinal = rt.Store.List<Render>(Kinds.Render, id).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, plan);
-            return Results.Json(new { plan, plan_hash = EditPlanFingerprint.Of(plan), qa = ShownQa(rt, rt.CreateRunner(), plan),
-                approval = candidate == null ? null : ApprovalView(candidate, plan), final_render_stale = staleFinal, qa_stale = staleFinal, duration = plan.Duration }, Json.Options);
+            var hash = EditPlanFingerprint.Of(plan);
+            var staleFinal = rt.Store.List<Render>(Kinds.Render, id).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, hash);
+            return Results.Json(new { plan, plan_hash = hash, qa = ShownQa(rt, rt.CreateRunner(), plan, planHash: hash),
+                approval = candidate == null ? null : ApprovalView(candidate, hash), final_render_stale = staleFinal, qa_stale = staleFinal, duration = plan.Duration }, Json.Options);
         });
         api.MapPatch("/editplans/{id}", async (Runtime rt, JobQueue q, string id, PatchPlan req, CancellationToken ct) =>
         {
@@ -1237,38 +1253,41 @@ public static class Api
                 if (updated.Audio.BgmCues.Count > 0) updated = PlanEditor.RecomputeBgm(updated, bgmCtx ?? await runner.BgmContextAsync(plan.ProjectId, ct));
                 return rt.Store.Atomic<IResult>(() =>
                 {
+                    var before = EditPlanFingerprint.Of(plan);
                     if (q.ActiveExport(id) != null || rt.Store.Get<EditPlan>(Kinds.EditPlan, id) is not { } current
-                        || EditPlanFingerprint.Of(current) != EditPlanFingerprint.Of(plan)) return StaleError();
+                        || EditPlanFingerprint.Of(current) != before) return StaleError();
                     rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, updated);
                     var c = plan.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
-                    var finalStale = rt.Store.List<Render>(Kinds.Render, id).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, updated);
-                    return Results.Json(new { plan = updated, plan_hash = EditPlanFingerprint.Of(updated),
-                        qa = ShownQa(rt, runner, updated), duration = updated.Duration,
-                        preview_stale = EditPlanFingerprint.Of(updated) != EditPlanFingerprint.Of(plan),
-                        approval = c == null ? null : ApprovalView(c, updated), qa_stale = finalStale, final_render_stale = finalStale }, Json.Options);
+                    var after = EditPlanFingerprint.Of(updated);
+                    var finalStale = rt.Store.List<Render>(Kinds.Render, id).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, after);
+                    return Results.Json(new { plan = updated, plan_hash = after,
+                        qa = ShownQa(rt, runner, updated, planHash: after), duration = updated.Duration,
+                        preview_stale = after != before,
+                        approval = c == null ? null : ApprovalView(c, after), qa_stale = finalStale, final_render_stale = finalStale }, Json.Options);
                 });
             }
             catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException) { return Error(422, "E-VALIDATION", ex.Message); }
         });
         // plan checks as shown in 自動チェック: each finding marked with whether 「Copilotで自動修復」 will fix it
-        static List<QaResult> ShownQa(Runtime rt, PipelineRunner runner, EditPlan plan, QaContext? context = null)
+        static List<QaResult> ShownQa(Runtime rt, PipelineRunner runner, EditPlan plan, QaContext? context = null, string? planHash = null)
         {
             var ctx = context ?? runner.QaContextFor(plan);
             var checks = QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), rt.Llm != null);
-            var hash = EditPlanFingerprint.Of(plan);
+            var hash = planHash ?? EditPlanFingerprint.Of(plan);
             var preview = rt.Store.List<Render>(Kinds.Render, plan.EditplanId)
-                .FirstOrDefault(r => r.Kind == "preview" && !RenderValidity.IsStale(r, plan));
+                .FirstOrDefault(r => r.Kind == "preview" && !RenderValidity.IsStale(r, hash));
             if (preview != null)
                 checks.AddRange(preview.Qa.Where(q => q.PlanHash == hash && checks.All(c => c.CheckId != q.CheckId)));
-            return QaApproval.Attach(plan, checks);
+            return QaApproval.Attach(plan, checks, hash);
         }
         object PlanView(Runtime rt, PipelineRunner runner, EditPlan before, EditPlan updated)
         {
             var c = before.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
-            var finalStale = rt.Store.List<Render>(Kinds.Render, before.EditplanId).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, updated);
-            return new { plan = updated, plan_hash = EditPlanFingerprint.Of(updated), qa = ShownQa(rt, runner, updated), duration = updated.Duration,
-                preview_stale = EditPlanFingerprint.Of(updated) != EditPlanFingerprint.Of(before),
-                approval = c == null ? null : ApprovalView(c, updated), qa_stale = finalStale, final_render_stale = finalStale };
+            var after = EditPlanFingerprint.Of(updated);
+            var finalStale = rt.Store.List<Render>(Kinds.Render, before.EditplanId).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, after);
+            return new { plan = updated, plan_hash = after, qa = ShownQa(rt, runner, updated, planHash: after), duration = updated.Duration,
+                preview_stale = after != EditPlanFingerprint.Of(before),
+                approval = c == null ? null : ApprovalView(c, after), qa_stale = finalStale, final_render_stale = finalStale };
         }
         api.MapPut("/editplans/{id}/qa/approval", (Runtime rt, JobQueue q, string id, QaApprovalRequest req) => rt.Store.Atomic<IResult>(() =>
         {
@@ -1418,16 +1437,12 @@ public static class Api
         {
             if (rt.Store.Get<Render>(Kinds.Render, id) is Render r)
             {
-                var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, r.EditplanId);
                 var stale = Stale(rt, r);
                 return Results.Json(new { state = stale ? "stale" : "done", render = r,
-                    qa_stale = stale, error_code = stale ? "E-PLAN-STALE" : null, editplan_id = r.EditplanId, project_id = plan?.ProjectId }, Json.Options);
+                    qa_stale = stale, error_code = stale ? "E-PLAN-STALE" : null, editplan_id = r.EditplanId, project_id = rt.Store.Parent(Kinds.EditPlan, r.EditplanId) }, Json.Options);
             }
             if (q.Exports.TryGetValue(id, out var s))
-            {
-                var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, s.EditplanId);
-                return Results.Json(new { s.RenderId, s.EditplanId, s.State, s.Message, s.Failures, s.ErrorCode, s.Progress, s.Step, s.QueuedAt, s.PlanHash, project_id = plan?.ProjectId }, Json.Options);
-            }
+                return Results.Json(new { s.RenderId, s.EditplanId, s.State, s.Message, s.Failures, s.ErrorCode, s.Progress, s.Step, s.QueuedAt, s.PlanHash, project_id = rt.Store.Parent(Kinds.EditPlan, s.EditplanId) }, Json.Options);
             return Error(404, "E-NOT-FOUND", "書き出しがありません");
         });
         api.MapPost("/renders/{id}/cancel", (JobQueue q, string id) =>
@@ -1677,6 +1692,7 @@ public static class Api
         var mainAsset = AssetRoles.Master(assets)!;
         double duration = options.BodyTrim is { } body ? body.End - body.Start : mainAsset.Media.Duration;
         var jobs = new List<Job>();
+        var requested = DateTimeOffset.UtcNow;
         foreach (var ids in groups)
         {
             var main = rt.Presets[ids[0]];
@@ -1708,7 +1724,8 @@ public static class Api
             if (after) o = o with { ReuseAnalysis = true };
             jobs.Add(new Job
             {
-                Id = "job_" + Guid.NewGuid().ToString("N")[..10], ProjectId = projectId, PresetIds = ids, Instruction = instruction, Options = o,
+                // strictly increasing within the request: a restart resumes the jobs in this order (JobQueue)
+                Id = "job_" + Guid.NewGuid().ToString("N")[..10], ProjectId = projectId, PresetIds = ids, Instruction = instruction, Options = o, CreatedAt = requested.AddTicks(jobs.Count),
                 ExcludeCandidateIds = exclude, DerivedFromJobId = derivedFrom, Cost = runner.EstimateCost(mainAsset, o.IsSeries ? "full" : o.Scope, o.ReuseAnalysis, transcribedBefore: after),
             });
         }

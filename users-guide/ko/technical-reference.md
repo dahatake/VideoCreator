@@ -65,7 +65,7 @@ App과 Tests는 `net10.0-windows`, Core는 `net10.0`입니다. [App csproj](../.
 | Render | EditPlan 자식. preview / final, 실제 파일, Outputs, 단계별 QA, 재현 기록 |
 | BrandKit / BgmTrack / setting | 공통 등록 또는 프로젝트용 소리, 저장 위치 설정 |
 
-Store는 SQLite `docs(kind,id,parent,json,updated)`를 사용하는 JSON document store입니다. JSON은 공유 `Json.Options`에 따른 snake_case·문자열 enum입니다. 폴더 파일과 DB는 별개이며 출력 JSON만으로 프로젝트 전체를 가져오는 API는 없습니다.
+Store는 SQLite `docs(kind,id,parent,json,updated)`를 사용하는 JSON document store입니다. JSON은 공유 `Json.Options`에 따른 snake_case·문자열 enum입니다. `updated`는 수 MB가 될 수 있는 JSON 뒤에 저장되므로, 버전이나 부모만 읽는 처리는 인덱스 `ix_docs_version(kind,id,updated,parent)`로 본문을 읽지 않고 처리하며, 편집 계획의 지문처럼 본문에서 구하는 값은 `Store.Derived`가 버전(`updated`와 `Generation`)마다 한 번만 계산합니다. 폴더 파일과 DB는 별개이며 출력 JSON만으로 프로젝트 전체를 가져오는 API는 없습니다.
 
 캐시는 DataDir의 `cache\<원본 SHA-256 앞 16자>`입니다. [PipelineRunner.TranscriptFile](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs)은 ASR Name·프로젝트 영상 언어·사전을 키에 포함하여 언어별 전사를 분리합니다(`ja-JP`는 이전 키 호환을 위해 언어 접두사 생략). AzureFastTranscriber.Name은 상수이며 locale을 포함하지 않습니다. [Runtime.AsrForLanguage](../../src/VideoCreator.App/Runtime.cs)가 실제 인식 언어를 전달합니다. **엔드포인트만 바꾸면 캐시가 무효화되지 않을 수 있습니다.** 신호는 `signals.v2.json`이며 얼굴·화면 캐시도 있습니다. 새 공급자·알고리즘은 키 충돌·호환성·무효화 방침을 시험하세요.
 

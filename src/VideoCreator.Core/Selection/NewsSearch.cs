@@ -71,10 +71,11 @@ public static class NewsTickerService
         try { reply = await search.SearchAsync(Instructions(language, now), Prompt(tr, segments), ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { return (null, [$"速報帯: Web 検索に失敗したため、速報帯は付けません（{ex.Message}）"]); }
-        return Build(reply, search.Name, language, now);
+        return Build(reply, search.Name, now);
     }
 
-    public static (NewsTicker? Ticker, List<string> Notes) Build(WebSearchReply reply, string provider, string language, DateTimeOffset now)
+    /// <summary>The ticker from a search reply. Its label stays empty: the renderer shows the default label of the plan's language.</summary>
+    public static (NewsTicker? Ticker, List<string> Notes) Build(WebSearchReply reply, string provider, DateTimeOffset now)
     {
         var notes = new List<string>();
         var json = SelectionPrompt.ExtractJsonObject([reply.Text], "items");

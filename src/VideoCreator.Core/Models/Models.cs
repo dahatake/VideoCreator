@@ -462,9 +462,34 @@ public sealed record CandidateApproval(DateTimeOffset At, string By, string Plan
 
 public static class EditPlanFingerprint
 {
-    /// <summary>SHA-256 of the plan's canonical JSON: every edit (telops, cuts, BGM, inserts…) changes it.</summary>
-    public static string Of(EditPlan plan) =>
-        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Json.Serialize(plan with { QaApprovals = null }))));
+    /// <summary>SHA-256 of the plan's canonical JSON: every edit (telops, cuts, BGM, inserts…) changes it.
+    /// The JSON is hashed as it is written, so a plan of several MB is never held as a string or byte array.</summary>
+    public static string Of(EditPlan plan)
+    {
+        using var sink = new HashingStream();
+        System.Text.Json.JsonSerializer.Serialize(sink, plan with { QaApprovals = null }, Json.Options);
+        return Convert.ToHexString(sink.Hash());
+    }
+
+    /// <summary>A write-only stream that feeds everything written to it into SHA-256.</summary>
+    sealed class HashingStream : Stream
+    {
+        readonly System.Security.Cryptography.IncrementalHash _hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        public byte[] Hash() => _hash.GetHashAndReset();
+        public override void Write(ReadOnlySpan<byte> buffer) => _hash.AppendData(buffer);
+        public override void Write(byte[] buffer, int offset, int count) => _hash.AppendData(buffer, offset, count);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) { _hash.AppendData(buffer.Span); return ValueTask.CompletedTask; }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) _hash.Dispose(); base.Dispose(disposing); }
+    }
 }
 
 // ---- Series (前編/後編): a long source edited into consecutive parts of a user-chosen length ----
@@ -1055,13 +1080,19 @@ public sealed record Render
 
 public static class RenderValidity
 {
-    public static bool IsStale(Render render, EditPlan? plan)
+    public static bool IsStale(Render render, EditPlan? plan) =>
+        plan == null || RenderHash(render) == null || IsStale(render, EditPlanFingerprint.Of(plan));
+
+    /// <summary>The same test against the current plan's hash (<see cref="EditPlanFingerprint.Of"/>), already computed; null = the plan is gone.</summary>
+    public static bool IsStale(Render render, string? planHash)
     {
-        var hash = render.PlanHash ?? render.Reproducibility?.PlanHash ?? render.Qa.FirstOrDefault(q => q.PlanHash != null)?.PlanHash;
-        return plan == null || hash == null || hash != EditPlanFingerprint.Of(plan)
+        var hash = RenderHash(render);
+        return planHash == null || hash == null || hash != planHash
             || !render.Qa.Any(q => q.CheckId == "H-11" && q.Status == QaStatus.Pass && q.PlanHash == hash)
             || render.Kind == "final" && render.Qa.Any(q => q.Hard && (q.Status is QaStatus.Fail or QaStatus.NotRun || q.PlanHash != hash));
     }
+
+    static string? RenderHash(Render render) => render.PlanHash ?? render.Reproducibility?.PlanHash ?? render.Qa.FirstOrDefault(q => q.PlanHash != null)?.PlanHash;
 }
 
 public sealed record RenderReproducibility

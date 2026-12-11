@@ -55,7 +55,7 @@ public static class ProjectSnapshot
             catch (JsonException) { running.Add(r.Id); }
         }
         var jobIds = finishedJobs.Select(r => r.Id).ToHashSet();
-        var plans = rows.Where(r => r.Kind == Kinds.EditPlan && r.Parent == projectId && !PlanOfRunningJob(r, running)).ToList();
+        var plans = rows.Where(r => r.Kind == Kinds.EditPlan && r.Parent == projectId && (running.Count == 0 || !PlanOfRunningJob(r, running))).ToList();
         var planIds = plans.Select(r => r.Id).ToHashSet();
 
         var chosen = new List<DocRow> { projectRow };
@@ -81,6 +81,39 @@ public static class ProjectSnapshot
     {
         try { return Json.Deserialize<EditPlan>(r.Json).Provenance?.JobId is { } j && running.Contains(j); }
         catch (JsonException) { return true; }
+    }
+
+    static bool Finished(string? jobJson)
+    {
+        try { return jobJson != null && Json.Deserialize<Job>(jobJson).Status is JobStatus.Ready or JobStatus.Done or JobStatus.Failed or JobStatus.Cancelled; }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>
+    /// For each project, a key that changes whenever a document its snapshot (<see cref="Build"/>) may contain changes, read from the stamps only
+    /// (no JSON). Running jobs and their candidates are left out, as in the snapshot, so a job's progress reports do not count as a change.
+    /// </summary>
+    public static Dictionary<string, string> ChangeKeys(IReadOnlyList<DocStamp> stamps, long generation)
+    {
+        var byParent = stamps.Where(s => s.Parent != null).ToLookup(s => s.Parent!, StringComparer.Ordinal);
+        static IEnumerable<DocStamp> Sorted(IEnumerable<DocStamp> xs) => xs.OrderBy(s => s.Kind, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal);
+        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var project in stamps.Where(s => s.Kind == Kinds.Project))
+        {
+            var key = new StringBuilder().Append(generation).Append('\n');
+            void Add(DocStamp s) => key.Append(s.Kind).Append('|').Append(s.Id).Append('|').Append(s.Updated).Append('\n');
+            Add(project);
+            foreach (var s in Sorted(byParent[project.Id].Where(s => s.Kind is Kinds.Asset or Kinds.Rights or Kinds.Bgm or Kinds.Job or Kinds.EditPlan)))
+            {
+                if (s.Kind == Kinds.Job && !Finished(s.Json)) continue;
+                Add(s);
+                var children = s.Kind == Kinds.Job ? byParent[s.Id].Where(c => c.Kind == Kinds.Candidate)
+                    : s.Kind == Kinds.EditPlan ? byParent[s.Id].Where(c => c.Kind is Kinds.Render or Kinds.QaRepair) : [];
+                foreach (var c in Sorted(children)) Add(c);
+            }
+            keys[project.Id] = key.ToString();
+        }
+        return keys;
     }
 
     public static string ToText(ProjectSnapshotFile f) => Json.Serialize(f, true);

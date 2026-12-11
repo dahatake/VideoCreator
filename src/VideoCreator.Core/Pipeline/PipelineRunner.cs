@@ -233,12 +233,12 @@ public sealed class PipelineRunner(PipelineServices s)
             Filled = filled.Count,
         };
         var repaired = reg with { AudioHealth = report, AudioRepair = view, Path = dest, Media = media };
-        warnings.AddRange(RepairSummary(name, view, outcome.AdapterNote));
+        warnings.AddRange(RepairSummary(name, view));
         s.Log($"audio repair {name}: {outcome.Seconds:F0}s on {outcome.Device}, adapter {(outcome.AdapterUsed ? "used" : outcome.AdapterNote ?? "off")}, {filled.Count} gaps filled, {outcome.Review.Count} gaps to review");
         return repaired;
     }
 
-    static IEnumerable<string> RepairSummary(string name, AudioRepairView v, string? adapterNote = null)
+    static IEnumerable<string> RepairSummary(string name, AudioRepairView v)
     {
         yield return $"{name}: 音声を自動修復しました（" + (v.AdapterUsed ? "この話者向けの追加学習あり" : "追加学習なし") + "）。修復の前後で字幕と音量を取り直しています";
         if (v.Filled > 0)
@@ -1280,8 +1280,7 @@ public sealed class PipelineRunner(PipelineServices s)
             var pre = QaEngine.PlanChecks(ctx).Where(q => q.Hard && q.Status == QaStatus.Fail).ToList();
             if (pre.Count > 0) throw new QaBlockedException(pre);
         }
-        var dir = preview ? Path.Combine(project.Directory, "previews") : ExportDirectory(project, preset, patternName);
-        var file = Path.Combine(dir, preview ? $"{renderId}.mp4" : exportBaseName + ".mp4");
+        var file = preview ? Path.Combine(project.Directory, "previews", $"{renderId}.mp4") : ExportPath(plan, exportBaseName ?? renderId, patternName);
         if (!preview) EnsureInside(ProjectsRootOf(project), file);
         var encodeStep = preview ? "映像と音声を合成しています" : "映像を書き出し、音量を 2 パスで合わせています";
         var toRender = plan; var notes = new List<string>();
@@ -1294,76 +1293,86 @@ public sealed class PipelineRunner(PipelineServices s)
                 progress == null ? null : new SyncProgress<double>(v => progress.Report((0, $"拡大表示する画面録画を高画質化しています（{v:P0}）"))), ct);
             foreach (var n in notes) s.Log(n);
         }
-        var outp = await s.Renderer.RenderAsync(toRender, preset, assets, file, preview, ct,
-            progress == null ? null : new SyncProgress<double>(v => progress.Report((0.9 * v, encodeStep))));
-        progress?.Report((0.9, "自動チェック（QA）をしています"));
-        var qa = await s.Qa.RunAsync(ctx, file, preview, Path.Combine(s.DataDir, "qa", renderId), ct);
-        if (outp.Bgm is { } mix)
+        Render render;
+        try
         {
-            var hashNow = EditPlanFingerprint.Of(plan);
-            qa = [.. qa, QaAdvisor.Attach(QaEngine.SpeechOverMusic(mix)) with { Stage = preview ? "preview" : "final", PlanHash = hashNow }];
-        }
-        var outputs = new Dictionary<string, string> { ["mp4"] = file };
-        RenderReproducibility? reproducibility = null;
-        if (!preview)
-        {
-            var hard = qa.Where(q => q.Hard && q.Status is QaStatus.Fail or QaStatus.NotRun).ToList();
-            if (hard.Count > 0)
+            var outp = await s.Renderer.RenderAsync(toRender, preset, assets, file, preview, ct,
+                progress == null ? null : new SyncProgress<double>(v => progress.Report((0.9 * v, encodeStep))));
+            progress?.Report((0.9, "自動チェック（QA）をしています"));
+            var qa = await s.Qa.RunAsync(ctx, file, preview, Path.Combine(s.DataDir, "qa", renderId), ct);
+            if (outp.Bgm is { } mix)
             {
-                var rejected = Path.Combine(project.Directory, "rejected", Path.GetFileName(file));
-                Directory.CreateDirectory(Path.GetDirectoryName(rejected)!);
-                File.Move(file, rejected, true);
-                throw new QaBlockedException(hard);
+                var hashNow = EditPlanFingerprint.Of(plan);
+                qa = [.. qa, QaAdvisor.Attach(QaEngine.SpeechOverMusic(mix)) with { Stage = preview ? "preview" : "final", PlanHash = hashNow }];
             }
-            progress?.Report((0.97, "字幕ファイルとサムネイル候補を作っています"));
-            var srt = Path.ChangeExtension(file, ".srt"); await File.WriteAllTextAsync(srt, AssWriter.Srt(shown, preset), new UTF8Encoding(false), ct); outputs["srt"] = srt;
-            var epj = Path.ChangeExtension(file, ".editplan.json"); await File.WriteAllTextAsync(epj, Json.Serialize(plan, true), ct); outputs["editplan"] = epj;
-            Func<double, Task<double>>? faceScore = s.Faces is { Available: true } fs
-                ? async t => (await fs.DetectAtAsync(file, t, ct)).Select(f => f.W * f.H).DefaultIfEmpty(0).Max()
-                : null;
-            var times = await ThumbnailPicker.PickAsync(plan, faceScore);
-            var thumbs = await s.Renderer.ThumbnailsAsync(file, times, Path.ChangeExtension(file, null), preset.Telop.IsVariety ? ThumbnailSaturation : 1.0, ct);
-            for (int i = 0; i < thumbs.Count; i++) outputs[$"thumb{i + 1}"] = thumbs[i];
-            var ass = Path.ChangeExtension(file, ".ass"); if (File.Exists(ass)) outputs["ass"] = ass;
-            if (!File.Exists(ass))
-                await File.WriteAllTextAsync(ass, AssWriter.Write(shown, preset), new UTF8Encoding(false), ct);
-            outputs["ass"] = ass;
-            var sourcePaths = plan.Timeline.Select(c => assets[c.AssetId].Path)
-                .Concat(plan.Timeline.Where(c => c.Pip != null).Select(c => assets[c.Pip!.AssetId].Path))
-                .Concat(plan.Timeline.SelectMany(c => c.Panels ?? []).Select(x => assets[x.AssetId].Path))
-                .Append(assets[plan.Audio.Master].Path)
-                .Concat(InsertMap.Active(plan).Where(i => i.Path != null).Select(i => i.Path!)).ToList();
-            if (plan.Audio.Bgm is { } bgm)
+            var outputs = new Dictionary<string, string> { ["mp4"] = file };
+            RenderReproducibility? reproducibility = null;
+            if (!preview)
             {
-                var bgmIds = plan.Audio.BgmCues.Count > 0 ? plan.Audio.BgmCues.Where(c => c.Track != null).Select(c => c.Track!).Distinct() : [bgm];
-                foreach (var id in bgmIds)
-                    if ((s.Audio?.Find(id)?.Path ?? s.Store.Get<BgmTrack>(Kinds.Bgm, id)?.Path) is { } bgmPath) sourcePaths.Add(bgmPath);
-            }
-            if (plan.Audio.SfxEnabled && s.Audio != null)
-                sourcePaths.AddRange(plan.Audio.Sfx.Select(e => s.Audio.SfxPath(e.Kind)).Where(path => path != null).Select(path => path!));
-            reproducibility = await RenderProvenance.CaptureAsync(s.Ff, plan, preset, sourcePaths, ass, ct);
-        }
-        var render = new Render
-        {
-            Id = renderId, EditplanId = plan.EditplanId, Kind = preview ? "preview" : "final", Path = file, Duration = plan.TotalDuration,
-            PlanHash = EditPlanFingerprint.Of(plan),
-            FfmpegVersion = await s.Ff.VersionAsync(), Commands = outp.Commands, Qa = qa, Outputs = outputs,
-            Reproducibility = reproducibility, Notes = notes,
-        };
-        if (!preview)
-        {
-            try
-            {
-                s.Store.Atomic(() =>
+                var hard = qa.Where(q => q.Hard && q.Status is QaStatus.Fail or QaStatus.NotRun).ToList();
+                if (hard.Count > 0)
                 {
-                    EnsureCurrentPlan(plan);
-                    if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
-                    return true;
-                });
+                    var rejected = Path.Combine(project.Directory, "rejected", Path.GetFileName(file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(rejected)!);
+                    File.Move(file, rejected, true);
+                    throw new QaBlockedException(hard);
+                }
+                progress?.Report((0.97, "字幕ファイルとサムネイル候補を作っています"));
+                var srt = Path.ChangeExtension(file, ".srt"); await File.WriteAllTextAsync(srt, AssWriter.Srt(shown, preset), new UTF8Encoding(false), ct); outputs["srt"] = srt;
+                var epj = Path.ChangeExtension(file, ".editplan.json"); await File.WriteAllTextAsync(epj, Json.Serialize(plan, true), ct); outputs["editplan"] = epj;
+                Func<double, Task<double>>? faceScore = s.Faces is { Available: true } fs
+                    ? async t => (await fs.DetectAtAsync(file, t, ct)).Select(f => f.W * f.H).DefaultIfEmpty(0).Max()
+                    : null;
+                var times = await ThumbnailPicker.PickAsync(plan, faceScore);
+                var thumbs = await s.Renderer.ThumbnailsAsync(file, times, Path.ChangeExtension(file, null), preset.Telop.IsVariety ? ThumbnailSaturation : 1.0, ct);
+                for (int i = 0; i < thumbs.Count; i++) outputs[$"thumb{i + 1}"] = thumbs[i];
+                var ass = Path.ChangeExtension(file, ".ass"); if (File.Exists(ass)) outputs["ass"] = ass;
+                if (!File.Exists(ass))
+                    await File.WriteAllTextAsync(ass, AssWriter.Write(shown, preset), new UTF8Encoding(false), ct);
+                outputs["ass"] = ass;
+                var sourcePaths = plan.Timeline.Select(c => assets[c.AssetId].Path)
+                    .Concat(plan.Timeline.Where(c => c.Pip != null).Select(c => assets[c.Pip!.AssetId].Path))
+                    .Concat(plan.Timeline.SelectMany(c => c.Panels ?? []).Select(x => assets[x.AssetId].Path))
+                    .Append(assets[plan.Audio.Master].Path)
+                    .Concat(InsertMap.Active(plan).Where(i => i.Path != null).Select(i => i.Path!)).ToList();
+                if (plan.Audio.Bgm is { } bgm)
+                {
+                    var bgmIds = plan.Audio.BgmCues.Count > 0 ? plan.Audio.BgmCues.Where(c => c.Track != null).Select(c => c.Track!).Distinct() : [bgm];
+                    foreach (var id in bgmIds)
+                        if ((s.Audio?.Find(id)?.Path ?? s.Store.Get<BgmTrack>(Kinds.Bgm, id)?.Path) is { } bgmPath) sourcePaths.Add(bgmPath);
+                }
+                if (plan.Audio.SfxEnabled && s.Audio != null)
+                    sourcePaths.AddRange(plan.Audio.Sfx.Select(e => s.Audio.SfxPath(e.Kind)).Where(path => path != null).Select(path => path!));
+                reproducibility = await RenderProvenance.CaptureAsync(s.Ff, plan, preset, sourcePaths, ass, ct);
             }
-            catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { Quarantine(render); throw; }
+            render = new Render
+            {
+                Id = renderId, EditplanId = plan.EditplanId, Kind = preview ? "preview" : "final", Path = file, Duration = plan.TotalDuration,
+                PlanHash = EditPlanFingerprint.Of(plan),
+                FfmpegVersion = await s.Ff.VersionAsync(), Commands = outp.Commands, Qa = qa, Outputs = outputs,
+                Reproducibility = reproducibility, Notes = notes,
+            };
+            if (!preview)
+            {
+                try
+                {
+                    s.Store.Atomic(() =>
+                    {
+                        EnsureCurrentPlan(plan);
+                        if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
+                        return true;
+                    });
+                }
+                catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { Quarantine(render); throw; }
+            }
+            else if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
         }
-        else if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
+        catch when (!preview)
+        {
+            // failed, rejected or interrupted (shutdown): nothing unchecked stays in the export folder; a resumed export renders again under a new name
+            DiscardExportFiles(file);
+            throw;
+        }
         progress?.Report((1, "完了しました"));
         return render;
     }
@@ -1405,6 +1414,28 @@ public sealed class PipelineRunner(PipelineServices s)
     /// <summary>Finished videos go to "&lt;projects folder&gt;/&lt;pattern name as shown on screen&gt;/", all files side by side.
     /// <paramref name="displayName"/> is the name the UI shows in its current language; without it the preset's own name is used.</summary>
     public static string ExportDirectory(Project project, Preset preset, string? displayName = null) => Path.Combine(ProjectsRootOf(project), PatternFolderName(preset, displayName));
+
+    /// <summary>The video file a final export of <paramref name="plan"/> named <paramref name="exportBaseName"/> is written to (its other files sit next to it with the same stem).</summary>
+    public string ExportPath(EditPlan plan, string exportBaseName, string? patternName = null) =>
+        Path.Combine(ExportDirectory(s.Store.Get<Project>(Kinds.Project, plan.ProjectId)!, s.Presets[plan.Preset.Id], patternName), exportBaseName + ".mp4");
+
+    /// <summary>
+    /// Deletes every file an unfinished export left next to <paramref name="videoPath"/>: the video (encoded but not yet checked by the final QA),
+    /// partial encodes, subtitles, edit plan, thumbnails and posting texts. Only names with this export's stem are touched (NFR-REL-01, FR-EXP-05④).
+    /// </summary>
+    public static void DiscardExportFiles(string videoPath)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(videoPath));
+        var stem = Path.GetFileNameWithoutExtension(videoPath);
+        if (dir == null || stem.Length == 0 || !Directory.Exists(dir)) return;
+        foreach (var f in Directory.EnumerateFiles(dir))
+        {
+            var name = Path.GetFileName(f);
+            if (!name.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) && !name.StartsWith(stem + "_thumb", StringComparison.OrdinalIgnoreCase)) continue;
+            try { File.Delete(f); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
 
     public const int MaxPatternFolderName = 80;
 

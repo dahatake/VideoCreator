@@ -211,7 +211,7 @@ dotnet run --project .\src\VideoCreator.App --no-build --no-launch-profile
 | NFR-PERF-03 |30-second export≤60seconds|30-second export11.8seconds,spike03;app57-second export40seconds including two-pass volume/QA.|
 | NFR-COST-01 |Pre-generation estimate|¥65.6 estimate→¥65.1 actual for64minutes; Azure Retail Prices API,JPY/japaneast.|
 | NFR-COST-03 |AI input≤50% of full text|**46%**,34.2k→18.8k input tokens;tradeoff§6.|
-| NFR-REL-02 |Resume|Restart requeues unfinished jobs; cache each stage's artifacts.|
+| NFR-REL-02 |Resume|Restart requeues unfinished jobs in request order (`CreatedAt`); each stage's artifacts are cached, and a short runs after the job that makes the analysis it reuses. The export queue is saved and resumed; files of an interrupted or failed export (including a video not yet checked by the final QA) never stay in the output folder (after a forced kill they are removed on the next start). Tests: `ProgressTests.Jobs_resumed_after_restart_run_in_the_order_they_were_requested`, `ApprovalExportTests.Export_interrupted_after_the_video_was_encoded_leaves_no_unchecked_file_behind`|
 | NFR-REL-04 |Determinism|See AT-03.|
 | NFR-SEC-01/05/06 |Loopback/path/injection safety|127.0.0.1 only;other Host400;POST without custom header403;writes confined to project;FFmpeg argument arrays;ASS escaping, tested.|
 | NFR-SEC-02 |Keyless|`DefaultAzureCredential`,resource local authentication disabled.|

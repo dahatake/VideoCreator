@@ -58,6 +58,8 @@ public sealed class QaEngine(FFmpeg ff)
     {
         var res = new List<QaResult>();
         var p = ctx.Preset; var plan = ctx.Plan; var tr = ctx.Transcript;
+        // one hash per run (a plan can be several MB); the repair loops run these checks many times
+        var hash = EditPlanFingerprint.Of(plan);
         var ins = InsertMap.Active(plan);
         QaItem TelopItem(Telop t, string detail) => new(t.Id, "telop", detail, Math.Round(InsertMap.ToFinal(ins, t.Start), 3), Math.Round(InsertMap.ToFinal(ins, t.End, true), 3));
         QaItem InsertItem(Insert i, string detail)
@@ -128,7 +130,7 @@ public sealed class QaEngine(FFmpeg ff)
             .Concat(plan.Inserts.Where(i => i.Enabled && i.Kind == "card" && i.Text.Length > 0 && !i.Approved).Select(i => InsertItem(i, "未承認のカード")))
             .Concat(p.HasTelop("ticker") ? (plan.Ticker?.Items ?? []).Where(i => i.Enabled && !i.Approved).Select(i => new QaItem(i.Id, "ticker", "未承認の速報項目（出典を確認して承認してください）")) : []).ToList();
         var unapproved = unapprovedItems.Count;
-        bool staleApproval = ctx.Approval != null && ctx.Approval.PlanHash != EditPlanFingerprint.Of(plan);
+        bool staleApproval = ctx.Approval != null && ctx.Approval.PlanHash != hash;
         res.Add(new("H-08", unapproved == 0 && !staleApproval ? QaStatus.Pass : QaStatus.Fail,
             staleApproval ? "候補の承認は編集後に失効しています" : unapproved.ToString(IC), "0・承認ハッシュが一致", "未承認テロップ・失効した承認") { Items = unapprovedItems });
 
@@ -240,8 +242,7 @@ public sealed class QaEngine(FFmpeg ff)
                 $"{plan.Canvas.Width}x{plan.Canvas.Height} 以上の素材（小さい素材は登録時に高画質化）", "オープニング・クロージングの解像度")
                 { Items = soft.Select(x => InsertItem(x.i, $"{x.s:0.##} 倍に拡大されます")).ToList() });
         }
-        var hash = EditPlanFingerprint.Of(plan);
-        return res.Select(q => QaAdvisor.Attach(q, plan) with { Stage = "plan", PlanHash = hash }).ToList();
+        return res.Select(q => QaAdvisor.Attach(q) with { Stage = "plan", PlanHash = hash }).ToList();
     }
 
     /// <summary>Series chapters on the rendered file's timeline (shifted past the opening and cards).</summary>

@@ -13,9 +13,11 @@ public static class QaApproval
         Items = result.Items?.Select(i => new { i.Target, i.Kind, i.Detail, i.Start, i.End }).ToList(),
     }))));
 
-    public static List<QaResult> Attach(EditPlan plan, IEnumerable<QaResult> results)
+    public static List<QaResult> Attach(EditPlan plan, IEnumerable<QaResult> results) => Attach(plan, results, EditPlanFingerprint.Of(plan));
+
+    /// <param name="planHash">The plan's <see cref="EditPlanFingerprint"/>, when the caller already has it.</param>
+    public static List<QaResult> Attach(EditPlan plan, IEnumerable<QaResult> results, string planHash)
     {
-        var planHash = EditPlanFingerprint.Of(plan);
         return results.Select(q =>
         {
             var hash = ResultHash(q);

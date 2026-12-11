@@ -39,8 +39,9 @@ public sealed record ExportStatus(string RenderId, string EditplanId, string Sta
 /// <summary>Progress of an on-demand preview re-render (review screen); <paramref name="Running"/> is false when none is in flight.</summary>
 public sealed record PreviewProgress(bool Running, double Progress, string? Step);
 
-/// <summary>The persisted request of a queued or rendering export: the plan snapshot it was queued with, so a restart renders exactly that.</summary>
-public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, string? PatternName, DateTimeOffset QueuedAt);
+/// <summary>The persisted request of a queued or rendering export: the plan snapshot it was queued with, so a restart renders exactly that.
+/// <paramref name="OutputPath"/> is the video file of the run that started rendering: if the app was killed meanwhile, its unchecked files are removed before the export runs again.</summary>
+public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, string? PatternName, DateTimeOffset QueuedAt, string? OutputPath = null);
 
 /// <summary>Single worker: generation jobs and final exports run one at a time (predictable CPU, deterministic output).</summary>
 public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, JobEvents events, ILogger<JobQueue> log) : BackgroundService
@@ -101,8 +102,8 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
 
     /// <summary>True while a generation job is queued/running or a final export is queued/rendering for the project.</summary>
     public bool IsBusy(string projectId) =>
-        _running.Keys.Any(id => store.Get<Job>(Kinds.Job, id)?.ProjectId == projectId)
-        || Exports.Values.Any(e => e.State is "queued" or "rendering" && store.Get<EditPlan>(Kinds.EditPlan, e.EditplanId)?.ProjectId == projectId);
+        _running.Keys.Any(id => store.Parent(Kinds.Job, id) == projectId)
+        || Exports.Values.Any(e => e.State is "queued" or "rendering" && store.Parent(Kinds.EditPlan, e.EditplanId) == projectId);
 
     /// <summary>True while the job is generating, or one of its edit plans is being exported or re-previewed.</summary>
     public bool IsJobBusy(string jobId, IReadOnlyCollection<string> planIds) =>
@@ -125,7 +126,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
 
     void EnqueueExport(QueuedExport request, string message)
     {
-        var (renderId, plan, rank, patternName, queuedAt) = request;
+        var (renderId, plan, rank, patternName, queuedAt, _) = request;
         store.Put(Kinds.ExportQueue, renderId, plan.ProjectId, request);
         Exports[renderId] = new ExportStatus(renderId, plan.EditplanId, "queued", message, QueuedAt: queuedAt, PlanHash: EditPlanFingerprint.Of(plan));
         _work.Writer.TryWrite(async ct =>
@@ -133,13 +134,17 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             // queued → rendering only if nobody cancelled it meanwhile (CancelExport makes the opposite transition atomically)
             if (!Exports.TryGetValue(renderId, out var queued) || queued.State != "queued"
                 || !Exports.TryUpdate(renderId, queued with { State = "rendering", Message = "書き出しています（2パス音量調整・QA を含みます）", Progress = 0 }, queued)) return;
+            Render? render = null; bool kept = false;
             try
             {
                 var runner = runnerFactory();
                 var project = store.Get<Project>(Kinds.Project, plan.ProjectId)!;
+                DiscardInterrupted(renderId);
+                var baseName = PipelineRunner.ExportBaseName(project, plan, rank);
+                store.Put(Kinds.ExportQueue, renderId, plan.ProjectId, request with { OutputPath = runner.ExportPath(plan, baseName, patternName) });
                 var report = new Media.SyncProgress<(double Progress, string Step)>(p =>
                     Exports[renderId] = Exports[renderId] with { Progress = Math.Round(Math.Max(Exports[renderId].Progress ?? 0, 0.95 * p.Progress), 4), Step = p.Step });
-                var render = await runner.RenderAsync(plan, preview: false, ct, PipelineRunner.ExportBaseName(project, plan, rank), renderId, report, patternName);
+                render = await runner.RenderAsync(plan, preview: false, ct, baseName, renderId, report, patternName);
                 var cand = plan.Provenance.CandidateId is string cid ? store.Get<Candidate>(Kinds.Candidate, cid) : null;
                 if (cand != null)
                 {
@@ -163,6 +168,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     });
                 }
                 catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { runner.Quarantine(render); throw; }
+                kept = true;
                 Exports[renderId] = Exports[renderId] with { State = "done", Message = "書き出しが完了しました", Progress = 1, Step = null };
             }
             catch (QaBlockedException qa) { Exports[renderId] = Exports[renderId] with { State = "failed", Message = qa.Message, Failures = qa.Failures, ErrorCode = "E-QA-HARDFAIL" }; }
@@ -173,11 +179,24 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             }
             finally
             {
+                // rendered but not recorded (the posting texts failed, or the app stopped): no file without a finished export stays behind.
+                // RenderAsync already cleans up after its own failures.
+                if (!kept && render != null) PipelineRunner.DiscardExportFiles(render.Path);
                 // Shutdown keeps the request so the export resumes on the next start (NFR-REL-02); any other end is final.
                 if (!ct.IsCancellationRequested) ForgetQueued(renderId);
                 else log.LogInformation("export {Render} interrupted by shutdown; it resumes on the next start", renderId);
             }
         });
+    }
+
+    /// <summary>Removes what a run of this export left when the app was killed in the middle of it (nothing could clean up then).</summary>
+    void DiscardInterrupted(string renderId)
+    {
+        try
+        {
+            if (store.Get<QueuedExport>(Kinds.ExportQueue, renderId)?.OutputPath is { } earlier) PipelineRunner.DiscardExportFiles(earlier);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { log.LogWarning(ex, "could not remove the files of the interrupted export {Render}", renderId); }
     }
 
     void ForgetQueued(string renderId)
@@ -191,6 +210,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     {
         if (!(Exports.TryGetValue(renderId, out var cur) && cur.State == "queued"
             && Exports.TryUpdate(renderId, cur with { State = "cancelled", Message = "書き出しを取り消しました" }, cur))) return false;
+        DiscardInterrupted(renderId);
         ForgetQueued(renderId);
         return true;
     }
@@ -305,6 +325,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             if (Exports.ContainsKey(e.RenderId)) continue;
             if (store.Get<EditPlan>(Kinds.EditPlan, e.Plan.EditplanId) == null || store.Get<Project>(Kinds.Project, e.Plan.ProjectId) == null)
             {
+                DiscardInterrupted(e.RenderId);
                 ForgetQueued(e.RenderId);
                 continue;
             }
@@ -315,8 +336,10 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // NFR-REL-02 / UX-05: resume jobs interrupted by a restart (stages are cached, so this is cheap)
-        foreach (var j in store.List<Job>(Kinds.Job).Where(j => j.Status is not (JobStatus.Ready or JobStatus.Done or JobStatus.Failed or JobStatus.Cancelled)))
+        // NFR-REL-02 / UX-05: resume jobs interrupted by a restart (stages are cached, so this is cheap), in the order they were requested:
+        // the store lists by last update, and a short must still run after the job whose analysis it reuses (FR-SHORT-01)
+        foreach (var j in store.List<Job>(Kinds.Job).Where(j => j.Status is not (JobStatus.Ready or JobStatus.Done or JobStatus.Failed or JobStatus.Cancelled))
+                     .OrderBy(j => j.CreatedAt).ThenBy(j => j.Id, StringComparer.Ordinal))
         {
             store.Atomic(() =>
             {

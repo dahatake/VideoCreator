@@ -54,7 +54,7 @@ public sealed class ShortPresetTests : IAsyncLifetime
         var store = Rt.Store;
         await _app.DisposeAsync();
         store.Dispose();
-        Directory.Delete(_root, true);
+        try { Directory.Delete(_root, true); } catch (IOException) { }   // a scanner may still hold a just-closed file under load; the temp folder is left
     }
 
     void AddLandscapeSource(double duration = 600)
@@ -158,6 +158,8 @@ public sealed class ShortPresetTests : IAsyncLifetime
         Assert.Equal(ids[0], jobs[2].CompanionJobId);
         Assert.Null(jobs[1].CompanionJobId);
         Assert.Equal(ids[2], body.GetProperty("companion_job_id").GetString());
+        // a restart resumes jobs by CreatedAt, so the request order must survive in it
+        Assert.True(jobs[0].CreatedAt < jobs[1].CreatedAt && jobs[1].CreatedAt < jobs[2].CreatedAt);
     }
 
     [Fact]

@@ -137,6 +137,9 @@ public sealed class VersionTests
                 Assert.Null(SingleInstance.TryAcquire(data));
                 var running = await SingleInstance.RunningUrlAsync(data, http, ct);
                 Assert.Equal(client.BaseAddress!.GetLeftPart(UriPartial.Authority) + "/", running);
+                // the test host must not put a tray icon (and its first-run balloon) on the desktop
+                for (var i = 0; i < 10 && !File.Exists(Path.Combine(data, "tray-tip-shown")); i++) await Task.Delay(100, ct);
+                Assert.False(File.Exists(Path.Combine(data, "tray-tip-shown")));
             }
             // stopping the app releases the folder for the next start
             using (var next = SingleInstance.TryAcquire(data))

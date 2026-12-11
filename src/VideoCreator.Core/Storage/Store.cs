@@ -19,6 +19,8 @@ public sealed class Store : IDisposable
         Exec(c, "PRAGMA journal_mode=WAL;");
         Exec(c, "CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, parent TEXT, json TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(kind,id));");
         Exec(c, "CREATE INDEX IF NOT EXISTS ix_docs_parent ON docs(kind,parent);");
+        // `updated` is stored after the (multi-MB) json column: without this covering index, reading a document's version or parent walks its whole JSON
+        Exec(c, "CREATE INDEX IF NOT EXISTS ix_docs_version ON docs(kind,id,updated,parent);");
     }
 
     SqliteConnection Open() { var c = new SqliteConnection(_cs); c.Open(); return c; }
@@ -72,12 +74,45 @@ public sealed class Store : IDisposable
         return list;
     }
 
+    long _generation;
+    /// <summary>Changes when documents are rewritten without a new update time (<see cref="ReplaceJson"/>, imports), so <see cref="Stamps"/> alone cannot tell.</summary>
+    public long Generation => Interlocked.Read(ref _generation);
+
+    /// <summary>
+    /// What identifies each document's current version without reading it: kind, id, parent and update time (with <see cref="Generation"/>).
+    /// The JSON is included only for jobs (small; their status decides what a project snapshot contains).
+    /// </summary>
+    public List<DocStamp> Stamps()
+    {
+        using var c = Open();
+        var jobs = new Dictionary<string, string>(StringComparer.Ordinal);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id,json FROM docs WHERE kind=$job";
+            cmd.Parameters.AddWithValue("$job", Kinds.Job);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) jobs[r.GetString(0)] = r.GetString(1);
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT kind,id,parent,updated FROM docs INDEXED BY ix_docs_version";
+            using var r = cmd.ExecuteReader(); var list = new List<DocStamp>();
+            while (r.Read())
+            {
+                var (kind, id) = (r.GetString(0), r.GetString(1));
+                list.Add(new(kind, id, r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), kind == Kinds.Job ? jobs.GetValueOrDefault(id) : null));
+            }
+            return list;
+        }
+    }
+
     /// <summary>Adds documents that do not exist yet, keeping their update times, in one transaction. Existing documents are never overwritten. Returns the number added.</summary>
     public int Import(IEnumerable<DocRow> docs)
     {
         int n;
         lock (_gate)
         {
+            Interlocked.Increment(ref _generation);
             using var c = Open(); using var tx = c.BeginTransaction();
             using var cmd = c.CreateCommand(); cmd.Transaction = tx;
             cmd.CommandText = "INSERT OR IGNORE INTO docs(kind,id,parent,json,updated) VALUES($k,$i,$p,$j,$u)";
@@ -86,6 +121,7 @@ public sealed class Store : IDisposable
             n = 0;
             foreach (var d in docs) { k.Value = d.Kind; i.Value = d.Id; p.Value = (object?)d.Parent ?? DBNull.Value; j.Value = d.Json; u.Value = d.Updated; n += cmd.ExecuteNonQuery(); }
             tx.Commit();
+            if (n > 0) Interlocked.Increment(ref _generation);
         }
         if (n > 0) RaiseChanged();
         return n;
@@ -99,6 +135,7 @@ public sealed class Store : IDisposable
         int changed;
         lock (_gate)
         {
+            Interlocked.Increment(ref _generation);
             using var c = Open(); using var tx = c.BeginTransaction();
             changed = 0;
             using (var cmd = c.CreateCommand())
@@ -122,17 +159,62 @@ public sealed class Store : IDisposable
                 }
             }
             tx.Commit();
+            if (changed > 0) Interlocked.Increment(ref _generation);
         }
         if (changed > 0) RaiseChanged();
         return changed;
     }
 
-    public T? Get<T>(string kind, string id) where T : class
+    public T? Get<T>(string kind, string id) where T : class => GetJson(kind, id) is { } s ? Json.Deserialize<T>(s) : null;
+
+    /// <summary>The stored JSON of a document, without deserializing it (null when it does not exist).</summary>
+    public string? GetJson(string kind, string id)
     {
         using var c = Open(); using var cmd = c.CreateCommand();
         cmd.CommandText = "SELECT json FROM docs WHERE kind=$k AND id=$i";
         cmd.Parameters.AddWithValue("$k", kind); cmd.Parameters.AddWithValue("$i", id);
-        return cmd.ExecuteScalar() is string s ? Json.Deserialize<T>(s) : null;
+        return cmd.ExecuteScalar() as string;
+    }
+
+    /// <summary>The parent a document was stored under (an edit plan's or job's project), without reading the document; null when it does not exist.</summary>
+    public string? Parent(string kind, string id)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT parent FROM docs INDEXED BY ix_docs_version WHERE kind=$k AND id=$i";
+        cmd.Parameters.AddWithValue("$k", kind); cmd.Parameters.AddWithValue("$i", id);
+        return cmd.ExecuteScalar() as string;
+    }
+
+    const int MaxDerived = 4096;
+    readonly System.Collections.Concurrent.ConcurrentDictionary<(string Kind, string Id, string Name), (string Version, object Value)> _derived = new();
+
+    /// <summary>
+    /// A value computed from a document's JSON by <paramref name="compute"/>, kept until the document changes: a multi-MB edit plan is read and
+    /// parsed once per version, not on every request. The version is the document's update time with <see cref="Generation"/>. Null when the
+    /// document does not exist.
+    /// </summary>
+    public T? Derived<T>(string kind, string id, string name, Func<string, T> compute) where T : class
+    {
+        var version = Generation + "|";
+        using var c = Open();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT updated FROM docs INDEXED BY ix_docs_version WHERE kind=$k AND id=$i";
+            cmd.Parameters.AddWithValue("$k", kind); cmd.Parameters.AddWithValue("$i", id);
+            if (cmd.ExecuteScalar() is not string updated) return null;
+            if (_derived.TryGetValue((kind, id, name), out var hit) && hit.Version == version + updated) return (T)hit.Value;
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT json, updated FROM docs WHERE kind=$k AND id=$i";
+            cmd.Parameters.AddWithValue("$k", kind); cmd.Parameters.AddWithValue("$i", id);
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return null;
+            var value = compute(r.GetString(0));
+            if (_derived.Count >= MaxDerived) _derived.Clear();
+            _derived[(kind, id, name)] = (version + r.GetString(1), value);
+            return value;
+        }
     }
 
     public List<T> List<T>(string kind, string? parent = null)
@@ -175,6 +257,7 @@ public sealed class Store : IDisposable
         int n;
         lock (_gate)
         {
+            Interlocked.Increment(ref _generation);
             using var c = Open(); using var tx = c.BeginTransaction();
             using var cmd = c.CreateCommand(); cmd.Transaction = tx;
             cmd.CommandText = "UPDATE docs SET json=$j WHERE kind=$k AND id=$i";
@@ -182,6 +265,7 @@ public sealed class Store : IDisposable
             n = 0;
             foreach (var (kind, id, json) in docs) { k.Value = kind; i.Value = id; j.Value = json; n += cmd.ExecuteNonQuery(); }
             tx.Commit();
+            if (n > 0) Interlocked.Increment(ref _generation);
         }
         if (n > 0) RaiseChanged();
         return n;
@@ -214,6 +298,9 @@ public sealed class Store : IDisposable
 }
 
 public sealed record DocRow(string Kind, string Id, string? Parent, string Json, string Updated);
+
+/// <summary>A document's identity and version (see <see cref="Store.Stamps"/>); <paramref name="Json"/> is set for jobs only.</summary>
+public sealed record DocStamp(string Kind, string Id, string? Parent, string Updated, string? Json);
 
 public static class Kinds
 {

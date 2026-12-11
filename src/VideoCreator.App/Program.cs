@@ -287,7 +287,8 @@ app.Lifetime.ApplicationStarted.Register(() =>
         }
     }
 #if WINDOWS
-    app.Services.GetRequiredService<TrayIcon>().Start(url);
+    if (LaunchArgs.IsAppProcess)
+        app.Services.GetRequiredService<TrayIcon>().Start(url);
 #endif
 });
 // Closing the console window (--console, or a console host) arrives as SIGHUP: stop like Ctrl+C instead of being killed at once,

@@ -65,7 +65,7 @@ public sealed class SelectionService(IHighlightSelector? llm, Action<string>? lo
             var system = SelectionPrompt.System(p, chunks.Count == 1 ? ask : Math.Max(3, count), mustReturn: chunks.Count == 1 && FitsTarget(tr, p)) + VideoLanguages.Prompt(tr.Language);
             var tasks = chunks.Select(async c =>
             {
-                var user = SelectionPrompt.User(p, duration, c.sents, SelectionPrompt.SignalSummary(sig, c.window), instruction, exclude);
+                var user = SelectionPrompt.User(duration, c.sents, SelectionPrompt.SignalSummary(sig, c.window), instruction, exclude);
                 Interlocked.Add(ref sentChars, c.sents.Sum(s => s.Text.Length));
                 return await CallWithRetryAsync(system, user, ct);
             }).ToList();

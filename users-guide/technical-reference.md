@@ -63,7 +63,7 @@ AppとTestsは `net10.0-windows`、Coreは `net10.0`。[Appのcsproj](../src/Vid
 | Render | EditPlanの子。preview / final、実ファイル、Outputs、段階別QA、再現記録 |
 | BrandKit / BgmTrack / setting | 共通登録またはプロジェクト用の音、保存先設定 |
 
-StoreはSQLiteの `docs(kind,id,parent,json,updated)` を使うJSON document storeです。JSONは共有の `Json.Options` によるsnake_caseと文字列enumです。フォルダーのファイルとDBは別であり、出力JSONだけでプロジェクト全体をインポートするAPIはありません。
+StoreはSQLiteの `docs(kind,id,parent,json,updated)` を使うJSON document storeです。JSONは共有の `Json.Options` によるsnake_caseと文字列enumです。`updated` は数MBになるJSONの後ろに保存されるため、版や親だけを読む処理は索引 `ix_docs_version(kind,id,updated,parent)` で本文を読まずに済ませ、編集計画の指紋など本文から求める値は `Store.Derived` で版（`updated` と `Generation`）ごとに1回だけ計算します。フォルダーのファイルとDBは別であり、出力JSONだけでプロジェクト全体をインポートするAPIはありません。
 
 キャッシュはDataDirの `cache\<素材SHA-256の先頭16文字>`。[PipelineRunner.TranscriptFile](../src/VideoCreator.Core/Pipeline/PipelineRunner.cs)はASRのName・プロジェクトの動画言語・辞書をキーへ含め、言語別に書き起こしを分離します（`ja-JP` は既存キーとの互換のため言語接頭辞なし）。AzureFastTranscriber.Nameは一定であり、言語を含むNameではありません。[Runtime.AsrForLanguage](../src/VideoCreator.App/Runtime.cs)が実際の認識言語をプロバイダーへ渡します。**エンドポイントだけの変更ではキャッシュが無効になるとは限りません。** 信号は `signals.v2.json`（ショット境界・暗転・音量など）で、ほかに顔・画面解析等があります。新プロバイダーや解析アルゴリズムでは、キーの衝突・互換性・無効化方針をテストしてください。
 

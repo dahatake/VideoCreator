@@ -519,6 +519,12 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
         Rt.Store.Put(Kinds.ExportQueue, "r_resume", _project, new QueuedExport("r_resume", plan, 1, null, DateTimeOffset.UtcNow.AddMinutes(-1)));
         Rt.Store.Put(Kinds.ExportQueue, "r_gone", _project, new QueuedExport("r_gone", plan with { EditplanId = "ep_gone" }, 2, null, DateTimeOffset.UtcNow));
+        // a run killed in the middle (no handler ran) left its files; another video in the same folder must stay
+        var folder = Path.Combine(_root, "projects", "killed");
+        Directory.CreateDirectory(folder);
+        string[] leftovers = ["appr_P4_1_20261201-000000.mp4", "appr_P4_1_20261201-000000.mp4.part.mp4", "appr_P4_1_20261201-000000.srt", "appr_P4_1_20261201-000000_thumb1.png"];
+        foreach (var name in leftovers.Append("appr_P4_1_20261201-000000-other.mp4")) await File.WriteAllBytesAsync(Path.Combine(folder, name), [0], Ct);
+        Rt.Store.Put(Kinds.ExportQueue, "r_resume", _project, Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_resume")! with { OutputPath = Path.Combine(folder, leftovers[0]) });
         var store = Rt.Store;
         _http.Dispose();
         await _app.DisposeAsync();
@@ -535,5 +541,40 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.True(Q.Exports["r_resume"].State == "done", Q.Exports["r_resume"].Message);
         Assert.NotNull(Rt.Store.Get<Render>(Kinds.Render, "r_resume"));
         Assert.Null(Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_resume"));
+        Assert.Equal(["appr_P4_1_20261201-000000-other.mp4"], Directory.GetFiles(folder).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task Export_interrupted_after_the_video_was_encoded_leaves_no_unchecked_file_behind()
+    {
+        using (var approved = await ApproveAsync("c1", true)) approved.EnsureSuccessStatusCode();
+        using (var started = await ExportAsync("c1")) Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        var projects = Path.Combine(_root, "projects");
+        string[] Exported() => Directory.Exists(projects)
+            ? Directory.GetFiles(projects, "*", SearchOption.AllDirectories)
+                .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(d => d is "previews" or "rejected" or ".videocreator")).ToArray()
+            : [];
+        // the encoded video is already under its final name while loudness, final QA, subtitles and thumbnails are still being made
+        var until = DateTime.UtcNow.AddMinutes(3);
+        while (!Exported().Any(f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".part.mp4", StringComparison.OrdinalIgnoreCase)) && DateTime.UtcNow < until) await Task.Delay(10, Ct);
+        Assert.Contains(Q.Exports.Values, e => e.State == "rendering");
+        var store = Rt.Store;
+        _http.Dispose();
+        await _app.DisposeAsync();   // the app stops (sign-out, update restart) in the middle of the export
+        store.Dispose();
+        await Task.Delay(1100, Ct);   // the export file name carries the time to the second
+
+        StartApp();
+        until = DateTime.UtcNow.AddSeconds(10);
+        while (Q.Exports.IsEmpty && DateTime.UtcNow < until) await Task.Delay(50, Ct);
+        var resumed = Assert.Single(Q.Exports.Values);
+        until = DateTime.UtcNow.AddMinutes(3);
+        while (Q.Exports[resumed.RenderId].State is "queued" or "rendering" && DateTime.UtcNow < until) await Task.Delay(200, Ct);
+        Assert.True(Q.Exports[resumed.RenderId].State == "done", Q.Exports[resumed.RenderId].Message);
+        var render = Rt.Store.Get<Render>(Kinds.Render, resumed.RenderId)!;
+        // only the finished export's own files are in the export folder: no unchecked video from the interrupted run
+        var mine = render.Outputs.Values.Append(render.Path).Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var orphans = Exported().Select(Path.GetFullPath).Where(f => !mine.Contains(f)).Select(Path.GetFileName).ToList();
+        Assert.True(orphans.Count == 0, "left in the export folder: " + string.Join(", ", orphans));
     }
 }

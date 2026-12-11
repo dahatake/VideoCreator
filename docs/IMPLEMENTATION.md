@@ -209,7 +209,7 @@ dotnet run --project .\src\VideoCreator.App --no-build --no-launch-profile
 | NFR-PERF-03 | 30秒の書き出し 60秒 | 30秒の書き出し 11.8秒（spike 03）、アプリでの57秒の書き出し 40秒（2パス音量調整と QA 込み） |
 | NFR-COST-01 | 事前見積もり | 見積もり ¥65.6 → 実績 ¥65.1（64分）。価格は Azure Retail Prices API（JPY・japaneast）の値 |
 | NFR-COST-03 | AI 入力を全文の50%以下 | 長尺で **46%**（入力トークン 34.2k → 18.8k）。※トレードオフは §6 |
-| NFR-REL-02 | 途中再開 | 再起動時に未完了ジョブを再投入（各段の成果物はキャッシュ） |
+| NFR-REL-02 | 途中再開 | 再起動時に未完了ジョブを依頼の順（`CreatedAt`）で再投入（各段の成果物はキャッシュ。ショートは解析を作る先のジョブの後に動く）。書き出しの待ち行列は保存して再開し、中断・失敗した書き出しのファイル（最終 QA 前の動画を含む）は出力フォルダーに残さない（強制終了でも次の起動で消す）。テスト：`ProgressTests.Jobs_resumed_after_restart_run_in_the_order_they_were_requested`、`ApprovalExportTests.Export_interrupted_after_the_video_was_encoded_leaves_no_unchecked_file_behind` |
 | NFR-REL-04 | 決定性 | AT-03 のとおり |
 | NFR-SEC-01/05/06 | ループバック・パス・注入 | 127.0.0.1 のみ、Host 検証（他ホストは 400）、独自ヘッダーなしの POST は 403、書き込み先をプロジェクト内に限定、FFmpeg は引数配列、ASS はエスケープ（テストあり） |
 | NFR-SEC-02 | キーレス | `DefaultAzureCredential`、リソースのローカル認証は無効 |

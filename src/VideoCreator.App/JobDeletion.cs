@@ -17,7 +17,9 @@ public static class JobDeletion
     public static List<string> PlanIds(Store store, Job job)
     {
         var ids = store.List<Candidate>(Kinds.Candidate, job.Id).Select(c => c.EditPlanId).OfType<string>().ToHashSet();
-        foreach (var p in store.List<EditPlan>(Kinds.EditPlan, job.ProjectId)) if (p.Provenance.JobId == job.Id) ids.Add(p.EditplanId);
+        // the job a plan was made by never changes, so each (multi-MB) plan is parsed for it once per version, not on every listing
+        foreach (var id in store.Ids(Kinds.EditPlan, job.ProjectId))
+            if (store.Derived(Kinds.EditPlan, id, "job", json => Json.Deserialize<EditPlan>(json).Provenance.JobId ?? "") == job.Id) ids.Add(id);
         return [.. ids];
     }
 

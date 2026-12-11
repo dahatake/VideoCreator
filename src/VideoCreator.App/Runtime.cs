@@ -1,5 +1,4 @@
 using Azure.Core;
-using Azure.Identity;
 using VideoCreator.Asr;
 using VideoCreator.Audio;
 using VideoCreator.Faces;

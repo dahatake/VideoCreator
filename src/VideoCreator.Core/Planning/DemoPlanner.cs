@@ -22,8 +22,6 @@ public static class DemoPlanner
     /// <summary>A cluster of operations needs this many active steps (of <see cref="Step"/>) to count as a demo and not a stray cursor move.</summary>
     const int MinActiveCells = 4;
     public const double MinOverviewSec = 2.5, MaxOverviewSec = 8, MinSummarySec = 3, MaxSummarySec = 8;
-    /// <summary>Steps are only drawn when the demo has room for them.</summary>
-    const double MinStepStripSec = 12;
 
     public sealed record Run(double M0, double M1, bool Fast, double Factor)
     {

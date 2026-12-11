@@ -15,6 +15,8 @@ public sealed class ProjectSnapshots : BackgroundService
     readonly SemaphoreSlim _wake = new(0);
     readonly SemaphoreSlim _gate = new(1);
     readonly Dictionary<string, string> _written = [];
+    /// <summary>Projects whose snapshot file matched the store at <c>Key</c> (<see cref="ProjectSnapshot.ChangeKeys"/>): skipped until the key changes.</summary>
+    readonly Dictionary<string, (string Key, string Dir, List<string> Shas)> _current = new(StringComparer.Ordinal);
     readonly HashSet<string> _awaitingImportChoice = new(StringComparer.Ordinal);
 
     /// <summary>How long the store must be quiet before snapshots are written.</summary>
@@ -98,10 +100,23 @@ public sealed class ProjectSnapshots : BackgroundService
         try
         {
             Interlocked.Increment(ref _flushes);
-            var rows = _rt.Store.Rows();
+            var keys = ProjectSnapshot.ChangeKeys(_rt.Store.Stamps(), _rt.Store.Generation);
+            List<DocRow>? rows = null;   // the whole store (all JSON): read only when some project changed
             var written = 0;
-            foreach (var project in rows.Where(r => r.Kind == Kinds.Project))
+            foreach (var (projectId, key) in keys)
             {
+                // nothing in this project's snapshot changed since it was last written or found up to date
+                if (_current.TryGetValue(projectId, out var known) && known.Key == key && !_awaitingImportChoice.Contains(projectId)
+                    && Directory.Exists(known.Dir) && File.Exists(ProjectSnapshot.StatePath(known.Dir)))
+                {
+                    try { ProjectSnapshot.MirrorCache(known.Dir, _rt.Options.ResolvedDataDir, known.Shas); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.LogWarning(ex, "Could not save the snapshot of project {Project}", projectId); }
+                    continue;
+                }
+                _current.Remove(projectId);
+                rows ??= _rt.Store.Rows();
+                var project = rows.FirstOrDefault(r => r.Kind == Kinds.Project && r.Id == projectId);
+                if (project == null) continue;
                 try
                 {
                     var snap = ProjectSnapshot.Build(rows, project.Id);
@@ -128,12 +143,15 @@ public sealed class ProjectSnapshots : BackgroundService
                             continue;
                         }
                     }
-                    var shas = rows.Where(r => r.Kind == Kinds.Asset && r.Parent == project.Id).Select(r => Json.Deserialize<SourceAsset>(r.Json).Sha256);
+                    var shas = rows.Where(r => r.Kind == Kinds.Asset && r.Parent == project.Id).Select(r => Json.Deserialize<SourceAsset>(r.Json).Sha256).ToList();
                     ProjectSnapshot.MirrorCache(dir, _rt.Options.ResolvedDataDir, shas);
-                    if (_written.TryGetValue(project.Id, out var last) && last == text && File.Exists(statePath)) continue;
-                    ProjectSnapshot.Write(dir, text);
-                    _written[project.Id] = text;
-                    written++;
+                    if (!(_written.TryGetValue(project.Id, out var last) && last == text && File.Exists(statePath)))
+                    {
+                        ProjectSnapshot.Write(dir, text);
+                        _written[project.Id] = text;
+                        written++;
+                    }
+                    _current[project.Id] = (key, dir, shas);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
                 {

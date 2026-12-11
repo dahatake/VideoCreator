@@ -37,7 +37,7 @@ public static class QaAdvisor
 
     public static bool IsRepairable(string checkId) => Table.TryGetValue(checkId, out var a) && a.Repair != "manual";
 
-    public static QaResult Attach(QaResult q, EditPlan? plan = null)
+    public static QaResult Attach(QaResult q)
     {
         if (q.Status is not (QaStatus.Warn or QaStatus.Fail) || !Table.TryGetValue(q.CheckId, out var a)) return q;
         var repair = a.Repair;

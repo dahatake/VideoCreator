@@ -66,7 +66,8 @@ public static class SelectionPrompt
 
     const string MustReturnRule = "- この動画は発話全体が尺の上限に収まる短い素材です。規則を完全に満たす区間がなくても、最善の区間を必ず1件以上返す（見つからなければ発話全体を1件として返し、scores で弱さを表す）";
 
-    public static string User(Preset p, double duration, IEnumerable<Sentence> sentences, string signalSummary, string? instruction, IEnumerable<Interval> exclude)
+    /// <summary>The user message: the source's length, the user's instruction, excluded ranges, signals and transcript. The pattern's rules are in <see cref="System"/>.</summary>
+    public static string User(double duration, IEnumerable<Sentence> sentences, string signalSummary, string? instruction, IEnumerable<Interval> exclude)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"動画の長さ: {duration:F1}秒");

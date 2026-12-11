@@ -244,6 +244,39 @@ public sealed class ProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task Jobs_resumed_after_restart_run_in_the_order_they_were_requested()
+    {
+        // two requests, each a main pattern and its short (FR-SHORT-01: the short reuses the analysis its main job made just before)
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var t0 = DateTimeOffset.UtcNow.AddMinutes(-5);
+        string[] ids = ["job_main1", "job_short1", "job_main2", "job_short2"];
+        for (int i = 0; i < ids.Length; i++)
+            store.Put(Kinds.Job, ids[i], "p_order", new Job { Id = ids[i], ProjectId = "p_order", PresetIds = [i % 2 == 0 ? "P4" : "P12"], CreatedAt = t0.AddTicks(i) });
+        await Task.Delay(20, Ct);
+        // the first job was running when the app stopped: its progress made it the most recently updated document
+        store.Put(Kinds.Job, ids[0], "p_order", store.Get<Job>(Kinds.Job, ids[0])! with { Status = JobStatus.Transcribing, Progress = 0.3 });
+
+        var order = new List<string>();
+        var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var q = new JobQueue(store, () =>
+        {
+            lock (order)
+            {
+                order.Add(store.List<Job>(Kinds.Job).Single(j => j.Status == JobStatus.Ingesting).Id);
+                if (order.Count == ids.Length) all.TrySetResult();
+            }
+            throw new InvalidOperationException("fixture");
+        }, new JobEvents(), NullLogger<JobQueue>.Instance);
+        await q.StartAsync(Ct);
+        try
+        {
+            await all.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            Assert.Equal(ids, order);
+        }
+        finally { await q.StopAsync(CancellationToken.None); }
+    }
+
+    [Fact]
     public async Task Waiting_job_cancellation_is_exposed_by_the_real_api_and_event_stream()
     {
         var asr = new BlockingAsr();

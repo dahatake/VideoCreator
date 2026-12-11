@@ -65,7 +65,7 @@ App/Tests target `net10.0-windows`; Core `net10.0`. [App csproj](../../src/Video
 | Render | EditPlan child; preview/final, files, Outputs, staged QA, reproduction record |
 | BrandKit / BgmTrack / setting | Shared/project audio registrations and storage settings |
 
-Store is a SQLite JSON-document store, `docs(kind,id,parent,json,updated)`. Shared `Json.Options` uses snake_case/string enums. Files and DB are separate; exported JSON is not a full-project import format/API.
+Store is a SQLite JSON-document store, `docs(kind,id,parent,json,updated)`. Shared `Json.Options` uses snake_case/string enums. `updated` is stored after the JSON, which can be several MB, so reads of only a version or parent use the index `ix_docs_version(kind,id,updated,parent)` without reading the JSON, and values computed from the JSON (such as an edit plan's fingerprint) are computed once per version (`updated` and `Generation`) by `Store.Derived`. Files and DB are separate; exported JSON is not a full-project import format/API.
 
 Cache: DataDir `cache\<first 16 source SHA-256 characters>`. [PipelineRunner.TranscriptFile](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs) keys transcripts by ASR Name, project video language and dictionary, separating languages (`ja-JP` omits the language prefix for backward compatibility). AzureFastTranscriber.Name is constant, not locale-dependent. [Runtime.AsrForLanguage](../../src/VideoCreator.App/Runtime.cs) supplies the actual recognition language. **Changing only the endpoint does not necessarily invalidate transcripts.** Signals use `signals.v2.json` (shots/fades/volume); face/screen caches also exist. Test collision/compatibility/invalidation policies for new providers/algorithms.
 

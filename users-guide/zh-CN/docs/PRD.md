@@ -488,7 +488,7 @@ ID 格式 `FR-<领域>-<编号>`，M=Must、S=Should、C=Could。
 | FR-RND-03 | 正式渲染遵§4.2 | M | §4.2 |
 | FR-RND-04 | 任务日志保存FFmpeg命令版本stderr，供复现排障 | M | AP-1 |
 | FR-EXP-01 | 输出MP4、SRT、计划JSON、三PNG，全部同正式EditPlan plan_hash，JSON含hash | M | US-10,FR-REV-07 |
-| FR-EXP-02 | 文件名 `<项目名>_<模式ID>_<候选号>_<YYYYMMDD-HHMM>.mp4` | M | — |
+| FR-EXP-02 | 文件名 `<项目名>_<模式ID>_<候选号>_<YYYYMMDD-HHMMSS>.mp4`（系列视频用两位分集编号和标签代替候选号）。时间精确到秒，是为了在一分钟内再次导出同一候选时不覆盖之前的文件（FR-EXP-05⑥） | M | FR-EXP-05 |
 | FR-EXP-03 | 导出文本元数据含三标题、描述、标签、源链接填写栏。LLM仅收到应用Job屏蔽词后的转写 | S | R§2 S2 |
 | FR-EXP-04 | 写实AI修改如生成镜头时显示“需要披露AI use” | M | C-6 |
 | FR-EXP-05 | **批量导出**：同Job一请求多条。①启动前全件按单导相同序：未批准→hash变化→计划硬失败→导出中；任一则零启动，逐视频原因code，同单导§10.1 Q-10。②按排名／部分顺序串行正式，不并发。③用受理时EditPlan，拒等待／执行中计划和批准修改FR-REV-07。④可单取消等待，执行中不停止避免残片。⑤个别失败取消不阻其他，逐条结果。⑥遵EXP01～03文件不重名 | S | US-13,REV07,REL01 |

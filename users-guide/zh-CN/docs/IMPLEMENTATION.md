@@ -211,7 +211,7 @@ dotnet run --project .\src\VideoCreator.App --no-build --no-launch-profile
 | NFR-PERF-03 | 30 秒视频在 60 秒内导出 | spike 03 为 11.8 秒；应用中的 57 秒视频耗时 40 秒，包含两遍音量调整与 QA。 |
 | NFR-COST-01 | 事前估价 | 64 分钟估 ¥65.6、实 ¥65.1；价格来自 Azure Retail Prices API 的 JPY、japaneast。 |
 | NFR-COST-03 | AI 输入不超过全文 50% | 长片实测 46%，输入 token 从 34.2k 减至 18.8k；取舍见 §6。 |
-| NFR-REL-02 | 中途恢复 | 重启时重新投递未完成任务，各阶段产物使用缓存。 |
+| NFR-REL-02 | 中途恢复 | 重启时按请求顺序（`CreatedAt`）重新投递未完成任务，各阶段产物使用缓存；短视频在生成其复用分析的前一个任务之后运行。导出队列会保存并恢复；中断或失败的导出文件（包括尚未经过最终 QA 的视频）不会留在输出文件夹中（强制结束时在下次启动时删除）。测试：`ProgressTests.Jobs_resumed_after_restart_run_in_the_order_they_were_requested`、`ApprovalExportTests.Export_interrupted_after_the_video_was_encoded_leaves_no_unchecked_file_behind` |
 | NFR-REL-04 | 确定性 | 结果见 AT-03。 |
 | NFR-SEC-01/05/06 | 回环、路径、注入防护 | 仅监听 127.0.0.1；Host 非本机返回 400；无自定义头 POST 返回 403；限制写入项目内；FFmpeg 使用参数数组，ASS 做转义，均有测试。 |
 | NFR-SEC-02 | 无密钥认证 | 使用 DefaultAzureCredential，资源本地认证已禁用。 |

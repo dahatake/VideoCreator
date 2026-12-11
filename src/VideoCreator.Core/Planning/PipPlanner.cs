@@ -150,7 +150,7 @@ public static class PipPlanner
                         var shown = anchors.Where(x => Covers(x, main, a, b)).ToList();
                         if (shown.Count >= 2)
                         {
-                            item = item with { Panels = SplitPanels(shown, speaking, main, a, b, anchorFaces, preset, canvas) };
+                            item = item with { Panels = SplitPanels(shown, speaking, main, a, anchorFaces, preset, canvas) };
                             splitSeconds += item.Length;
                         }
                     }
@@ -236,10 +236,11 @@ public static class PipPlanner
     }
 
     /// <summary>
-    /// One box per anchor recording that covers [a, b] (in anchor order): side by side on a landscape canvas, stacked on a portrait one, 2×2 for four.
-    /// Each box is cover-cropped around the median face of its recording (no face: upper centre) and kept between 9:16 and 16:9; the speaker's box is framed.
+    /// One box per anchor recording in <paramref name="shown"/> (the caller picks those covering the clip), in anchor order: side by side on a landscape canvas,
+    /// stacked on a portrait one, 2×2 for four. Each box starts at master time <paramref name="a"/>, is cover-cropped around the median face of its whole
+    /// recording (no face: upper centre; one framing for the whole edit) and kept between 9:16 and 16:9; the speaker's box is framed.
     /// </summary>
-    public static List<PipSpec> SplitPanels(IReadOnlyList<SourceAsset> shown, SourceAsset? speaking, SourceAsset main, double a, double b,
+    public static List<PipSpec> SplitPanels(IReadOnlyList<SourceAsset> shown, SourceAsset? speaking, SourceAsset main, double a,
         IReadOnlyDictionary<string, List<FaceSample>>? faces, Preset preset, Canvas canvas)
     {
         int n = Math.Min(shown.Count, MaxPanels);

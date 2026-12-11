@@ -81,6 +81,24 @@ public sealed class ProjectSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void A_value_derived_from_a_document_is_computed_once_per_version_of_it()
+    {
+        _a = new Store(Path.Combine(_root, "derived", "db.sqlite"));
+        int computed = 0;
+        string? Name() => _a.Derived(Kinds.Project, "p1", "name", json => { computed++; return Json.Deserialize<Project>(json).Name; });
+        Assert.Null(Name());
+        _a.Put(Kinds.Project, "p1", null, new Project { Id = "p1", Name = "一", Directory = _root });
+        Assert.Equal(("一", "一", 1), (Name(), Name(), computed));
+        _a.Put(Kinds.Project, "p1", null, new Project { Id = "p1", Name = "二", Directory = _root });
+        Assert.Equal(("二", 2), (Name(), computed));
+        // rewritten without a new update time (path maintenance): still a new version
+        _a.ReplaceJson([(Kinds.Project, "p1", _a.GetJson(Kinds.Project, "p1")!.Replace("二", "三", StringComparison.Ordinal))]);
+        Assert.Equal(("三", 3), (Name(), computed));
+        _a.Delete([(Kinds.Project, "p1")]);
+        Assert.Null(Name());
+    }
+
+    [Fact]
     public void A_copied_project_folder_restores_the_project_on_another_device()
     {
         var copy = SaveAndCopy(out var dirA);
@@ -427,5 +445,42 @@ public sealed class ProjectSnapshotServiceTests : IAsyncLifetime
         var last = $"step {n - 1}";
         for (var i = 0; i < 50 && !File.ReadAllText(state).Contains(last); i++) await Task.Delay(100, Ct);
         Assert.Contains(last, File.ReadAllText(state));
+    }
+
+    [Fact]
+    public async Task Unchanged_projects_are_skipped_but_every_change_in_the_snapshot_is_still_written()
+    {
+        var snapshots = _app.Services.GetRequiredService<ProjectSnapshots>();
+        var store = _app.Services.GetRequiredService<Runtime>().Store;
+        snapshots.Debounce = TimeSpan.FromMinutes(10);   // only the explicit flushes below run
+        await Task.Delay(2500, Ct);   // the startup pass (old debounce) has finished
+        using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "差分保存" }, Ct);
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct)).GetProperty("id").GetString()!;
+        var state = ProjectSnapshot.StatePath(store.Get<Project>(Kinds.Project, id)!.Directory);
+        snapshots.Flush();
+        Assert.True(File.Exists(state));
+
+        // a running job's progress is not part of the snapshot: the file stays as it is
+        var saved = File.ReadAllText(state);
+        store.Put(Kinds.Job, "job_running", id, new Job { Id = "job_running", ProjectId = id, PresetIds = ["P4"], Status = JobStatus.Analyzing, Message = "解析中" });
+        Assert.Equal(0, snapshots.Flush());
+        Assert.Equal(saved, File.ReadAllText(state));
+
+        // finishing it is
+        store.Put(Kinds.Job, "job_running", id, new Job { Id = "job_running", ProjectId = id, PresetIds = ["P4"], Status = JobStatus.Ready, Message = "完了" });
+        Assert.Equal(1, snapshots.Flush());
+        Assert.Contains("job_running", File.ReadAllText(state));
+
+        // a rewrite that keeps the update time (moving the projects folder rewrites paths this way) is a change too
+        var json = store.GetJson(Kinds.Project, id)!.Replace("\"name\":\"差分保存\"", "\"name\":\"書き換え後\"", StringComparison.Ordinal);
+        Assert.Equal(1, store.ReplaceJson([(Kinds.Project, id, json)]));
+        Assert.Equal(1, snapshots.Flush());
+        Assert.Contains("書き換え後", File.ReadAllText(state));
+
+        // a snapshot file deleted outside the app is noticed even though nothing changed here
+        File.Delete(state);
+        snapshots.Flush();
+        Assert.False(File.Exists(state));   // waits for an import choice instead of writing again
     }
 }

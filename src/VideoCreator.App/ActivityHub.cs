@@ -66,7 +66,7 @@ public sealed class ActivityHub(Runtime rt, JobQueue q, BackgroundWork bg, Brand
                 items.Add(new($"job:{id}", "job", "動画の生成", job.ProjectId, Math.Round(job.Progress, 3), job.Message));
         foreach (var e in q.Exports.Values.Where(e => e.State is "queued" or "rendering").OrderBy(e => e.QueuedAt ?? DateTimeOffset.MaxValue).ThenBy(e => e.RenderId, StringComparer.Ordinal))
             items.Add(new($"export:{e.RenderId}", e.State == "queued" ? "export-queued" : "export", e.State == "queued" ? "書き出し待ち" : "書き出し",
-                rt.Store.Get<EditPlan>(Kinds.EditPlan, e.EditplanId)?.ProjectId, e.Progress is { } p ? Math.Round(p, 3) : null, e.Step ?? e.Message));
+                rt.Store.Parent(Kinds.EditPlan, e.EditplanId), e.Progress is { } p ? Math.Round(p, 3) : null, e.Step ?? e.Message));
         foreach (var w in bg.Running)
         {
             PreviewProgress? preview = null;

@@ -211,7 +211,7 @@ dotnet run --project .\src\VideoCreator.App --no-build --no-launch-profile
 | NFR-PERF-03 | 30초 내보내기 60초 | 30초 출력 11.8초(spike 03), 앱 57초 출력 40초(2패스 음량·QA 포함) |
 | NFR-COST-01 | 사전 견적 | 추정 ¥65.6 → 실제 ¥65.1(64분). Azure Retail Prices API(JPY·japaneast) 가격 |
 | NFR-COST-03 | AI 입력을 전문의 50% 이하 | 긴 영상 **46%**(입력 토큰 34.2k → 18.8k). 절충은 §6 |
-| NFR-REL-02 | 중단 재개 | 재시작 시 미완료 작업 재투입(단계별 산출물 캐시) |
+| NFR-REL-02 | 중단 재개 | 재시작 시 미완료 작업을 요청 순서(`CreatedAt`)대로 재투입(단계별 산출물 캐시. 쇼트는 재사용할 분석을 만드는 앞 작업 뒤에 실행). 내보내기 대기열은 저장해 재개하며, 중단·실패한 내보내기의 파일(최종 QA 전 영상 포함)은 출력 폴더에 남기지 않는다(강제 종료 시에도 다음 시작 때 삭제). 테스트: `ProgressTests.Jobs_resumed_after_restart_run_in_the_order_they_were_requested`, `ApprovalExportTests.Export_interrupted_after_the_video_was_encoded_leaves_no_unchecked_file_behind` |
 | NFR-REL-04 | 결정성 | AT-03 참조 |
 | NFR-SEC-01/05/06 | 루프백·경로·주입 | 127.0.0.1만, Host 검증(다른 호스트 400), 자체 헤더 없는 POST 403, 쓰기 경로 프로젝트 내부 제한, FFmpeg 인수 배열, ASS 이스케이프(테스트 있음) |
 | NFR-SEC-02 | 키리스 | `DefaultAzureCredential`, 리소스 로컬 인증 비활성 |

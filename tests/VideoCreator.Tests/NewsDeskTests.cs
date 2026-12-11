@@ -61,7 +61,7 @@ public class NewsDeskTests : IAsyncLifetime
     {
         var canvas = landscape ? Canvas.Landscape() : new Canvas();
         var anchors = Enumerable.Range(0, n).Select(i => Cam($"a{i}", i == 0 ? AssetRole.Main : AssetRole.CamA)).ToList();
-        var panels = PipPlanner.SplitPanels(anchors, anchors[1], anchors[0], 1, 3, null, P13, canvas);
+        var panels = PipPlanner.SplitPanels(anchors, anchors[1], anchors[0], 1, null, P13, canvas);
         Assert.Equal(n, panels.Count);
         AssertLayout(panels, canvas);
         Assert.Equal(["a1"], panels.Where(x => x.Border > 0).Select(x => x.AssetId));
@@ -82,8 +82,8 @@ public class NewsDeskTests : IAsyncLifetime
         {
             ["a"] = Enumerable.Range(0, 9).Select(i => new FaceSample(i, [new(0.75, 0.3, 0.1, 0.2, 1)])).Append(new FaceSample(9, [new(0.05, 0.3, 0.1, 0.2, 1)])).ToList(),
         };
-        var early = PipPlanner.SplitPanels(anchors, null, anchors[0], 0, 2, faces, P13, canvas)[0];
-        var late = PipPlanner.SplitPanels(anchors, null, anchors[0], 9, 11, faces, P13, canvas)[0];
+        var early = PipPlanner.SplitPanels(anchors, null, anchors[0], 0, faces, P13, canvas)[0];
+        var late = PipPlanner.SplitPanels(anchors, null, anchors[0], 9, faces, P13, canvas)[0];
         Assert.Equal((early.CropX, early.CropY), (late.CropX, late.CropY));
         Assert.InRange(early.CropX + early.CropW / 2.0, 0.8 * 1280 - early.CropW / 2.0 - 2, 0.8 * 1280 + 2);   // shifted towards the face at x = 0.8
         Assert.True(early.CropX > 0);

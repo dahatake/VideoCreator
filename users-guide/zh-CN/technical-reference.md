@@ -65,7 +65,7 @@ App 和 Tests 为 `net10.0-windows`，Core 为 `net10.0`。[App csproj](../../sr
 | Render | EditPlan 子对象。preview / final、实际文件、Outputs、分阶段 QA、复现记录 |
 | BrandKit / BgmTrack / setting | 共享注册或项目音频、保存位置配置 |
 
-Store 是使用 SQLite `docs(kind,id,parent,json,updated)` 的 JSON 文档存储。JSON 按共享 `Json.Options` 使用 snake_case 和字符串枚举。文件夹文件与 DB 分离，没有仅凭输出 JSON 导入整个项目的 API。
+Store 是使用 SQLite `docs(kind,id,parent,json,updated)` 的 JSON 文档存储。JSON 按共享 `Json.Options` 使用 snake_case 和字符串枚举。`updated` 保存在可能达数 MB 的 JSON 之后，因此只读取版本或父项的处理通过索引 `ix_docs_version(kind,id,updated,parent)` 完成而不读取正文；编辑计划指纹等由正文求得的值由 `Store.Derived` 按版本（`updated` 与 `Generation`）只计算一次。文件夹文件与 DB 分离，没有仅凭输出 JSON 导入整个项目的 API。
 
 缓存位于 DataDir 的 `cache\<素材SHA-256前16字符>`。[PipelineRunner.TranscriptFile](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs) 将 ASR Name、项目视频语言和词典纳入键，按语言隔离转录（`ja-JP` 为兼容旧键省略语言前缀）。AzureFastTranscriber.Name 是常量，不包含 locale。[Runtime.AsrForLanguage](../../src/VideoCreator.App/Runtime.cs) 负责传递实际识别语言。**仅改变终结点不一定使缓存失效。** 信号使用 `signals.v2.json`，另有人脸、屏幕缓存。新增提供程序／算法须测试键冲突、兼容与失效策略。
 
