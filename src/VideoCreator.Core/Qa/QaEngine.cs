@@ -33,7 +33,7 @@ public sealed class QaEngine(FFmpeg ff)
         {
             (null, null) => true,
             ({ } p, { } q) => p.Shape == q.Shape && p.X == q.X && p.Y == q.Y && p.Width == q.Width && p.Height == q.Height
-                && (p.Second, q.Second) switch { (null, null) => true, ({ } s, { } t) => s.X == t.X && s.Y == t.Y && s.D == t.D, _ => false },
+                && p.Wipes().Count == q.Wipes().Count && p.Wipes().Skip(1).Zip(q.Wipes().Skip(1)).All(w => w.First.X == w.Second.X && w.First.Y == w.Second.Y && w.First.D == w.Second.D),
             _ => false,
         }
         && (a.Panels, b.Panels) switch

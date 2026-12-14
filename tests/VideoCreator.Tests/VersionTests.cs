@@ -16,6 +16,28 @@ namespace VideoCreator.Tests;
 public sealed class VersionTests
 {
     [Fact]
+    public void Web_root_is_found_from_build_output_and_prefers_published_assets()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "vc-webroot-" + Guid.NewGuid().ToString("N"));
+        var output = Path.Combine(root, "bin", "Release", "net10.0-windows");
+        var sourceWebRoot = Path.Combine(root, "wwwroot");
+        var publishedWebRoot = Path.Combine(output, "wwwroot");
+        try
+        {
+            Directory.CreateDirectory(output);
+            Assert.Null(Runtime.FindUp("wwwroot", output));
+            Directory.CreateDirectory(sourceWebRoot);
+            Assert.Equal(sourceWebRoot, Runtime.FindUp("wwwroot", output));
+            Directory.CreateDirectory(publishedWebRoot);
+            Assert.Equal(publishedWebRoot, Runtime.FindUp("wwwroot", output));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Assemblies_share_the_central_version_and_file_metadata()
     {
         var props = XDocument.Load(Path.Combine(Fixtures.RepoRoot, "Directory.Build.props"));

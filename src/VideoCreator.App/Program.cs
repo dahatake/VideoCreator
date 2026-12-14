@@ -18,8 +18,8 @@ else if (!background && LaunchArgs.IsAppProcess) DesktopConsole.AttachToLauncher
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = LaunchArgs.Strip(args).Where(a => !a.Equals("--prepare-audio", StringComparison.OrdinalIgnoreCase)).ToArray(),
-    // Published content (including a self-extracted bundle) must not depend on the caller's working directory.
-    ContentRootPath = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")) ? AppContext.BaseDirectory : null,
+    // Published assets are next to the executable; build outputs use the source project's wwwroot.
+    ContentRootPath = Runtime.FindUp("wwwroot") is { } webRoot ? Directory.GetParent(webRoot)!.FullName : null,
 });
 // A single-file build runs from its extraction folder, so the user's own settings live next to the executable:
 // they override the bundled appsettings.json, and environment variables / command-line arguments still override them.
@@ -226,7 +226,7 @@ app.UseStatusCodePages(async status =>
     var (code, message) = http.Response.StatusCode switch
     {
         400 => ("E-VALIDATION", "リクエストの形式が正しくありません"),
-        404 => ("E-NOT-FOUND", "この API はありません"),
+        404 => ("E-NOT-FOUND", "この API はありません。画面とアプリの版が異なる可能性があります。アプリを再起動してください"),
         405 => ("E-METHOD", "この API はこの操作（HTTP メソッド）に対応していません"),
         415 => ("E-VALIDATION", "Content-Type: application/json で送信してください"),
         var other => ("E-HTTP", $"HTTP {other}"),

@@ -5,6 +5,14 @@
 ### Preview the registered source frame, including participant areas in meeting recordings
 GET {{baseUrl}}/api/assets/{{asset}}/frame?t=5&original=true
 
+### Detect left-to-right speaker crops in the registered source frame without changing settings
+GET {{baseUrl}}/api/assets/{{asset}}/speaker-regions?t=5
+X-VideoCreator: 1
+
+### Reject a frame time outside the video (422 E-SPEAKER-INTRO)
+GET {{baseUrl}}/api/assets/{{asset}}/speaker-regions?t=-1
+X-VideoCreator: 1
+
 ### Suggest a scene where distinct faces are visible in both regions (does not change settings)
 POST {{baseUrl}}/api/assets/{{asset}}/speaker-scene
 X-VideoCreator: 1

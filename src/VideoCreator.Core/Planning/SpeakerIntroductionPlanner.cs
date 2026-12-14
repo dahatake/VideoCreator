@@ -66,7 +66,7 @@ public static class SpeakerIntroductionPlanner
         return null;
     }
 
-    static bool ContainsFaces(IReadOnlyList<SpeakerPortrait> people, IReadOnlyList<FaceBox> boxes)
+    public static bool ContainsFaces(IReadOnlyList<SpeakerPortrait> people, IReadOnlyList<FaceBox> boxes)
     {
         if (boxes.Count < people.Count) return false;
         var owners = Enumerable.Repeat(-1, boxes.Count).ToArray();
@@ -84,6 +84,33 @@ public static class SpeakerIntroductionPlanner
             return false;
         }
         return Enumerable.Range(0, people.Count).All(i => Assign(i, new bool[boxes.Count]));
+    }
+
+    /// <summary>Builds left-to-right crops around visible faces, with room for hair and shoulders.</summary>
+    public static List<SpeakerPortrait> SuggestRegions(MediaInfo media, IReadOnlyList<FaceBox> boxes)
+    {
+        var faces = boxes.Where(f => double.IsFinite(f.X) && double.IsFinite(f.Y) && double.IsFinite(f.W) && double.IsFinite(f.H))
+            .Select(f =>
+            {
+                double x = Math.Clamp(f.X, 0, 1), y = Math.Clamp(f.Y, 0, 1);
+                return f with { X = x, Y = y, W = Math.Clamp(f.X + f.W, 0, 1) - x, H = Math.Clamp(f.Y + f.H, 0, 1) - y };
+            })
+            .Where(f => f.W * media.Width >= 2 && f.H * media.Height >= 2)
+            .OrderBy(f => f.Cx).ToArray();
+
+        static double Border(FaceBox left, FaceBox right) => left.X + left.W <= right.X
+            ? (left.X + left.W + right.X) / 2 : (left.Cx + right.Cx) / 2;
+        var regions = new List<SpeakerPortrait>();
+        for (int i = 0; i < faces.Length; i++)
+        {
+            var f = faces[i];
+            double left = Math.Max(f.X - f.W, i == 0 ? 0 : Border(faces[i - 1], f));
+            double right = Math.Min(f.X + f.W * 2, i == faces.Length - 1 ? 1 : Border(f, faces[i + 1]));
+            double top = Math.Max(0, f.Y - f.H * .5), bottom = Math.Min(1, f.Y + f.H * 3.5);
+            var region = new SpeakerPortrait { X = left, Y = top, Width = right - left, Height = bottom - top };
+            if (ValidRegion(region, media)) regions.Add(region);
+        }
+        return regions;
     }
 
     public static string? Validate(SpeakerIntroduction? intro, IReadOnlyList<SourceAsset> assets)

@@ -45,7 +45,7 @@ AppとTestsは `net10.0-windows`、Coreは `net10.0`。[Appのcsproj](../src/Vid
 7. **編集**：PlanEditor等で計画を更新、履歴保存、計画QA再実行。プレビューは明示更新。計画変更で候補承認の指紋が不一致になる。
 8. **最終出力**：計画のハードQAを先に確認。1080×1920で合成、音量調整、最終QA。すべてのハード結果がpassの場合だけ公開用出力を確定し、SRT・ASS・計画・サムネイル・メタデータを作る。
 
-横動画の「人物を中心に寄せる」は既定オフです。[SpeakerFaceAnalysis](../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)は安定した2人の位置と複数の長い発話の口元の動きをローカルで比較し、十分に一致するときだけ話者と左右を対応付けます。視線や身元は検出せず、動きには誤判定の可能性があります。[PeopleReframe](../src/VideoCreator.Core/Planning/PeopleReframe.cs)は1〜2人の画角と長い発話中の寄りを計画し、根拠不足・3人以上・画面素材・PiPなどでは全員または元の画角を維持します。0.8秒の滑らかな遷移と画質に基づく拡大上限を用い、[TelopLayout](../src/VideoCreator.Core/Rendering/TelopLayout.cs)は変更後の画角に顔を投影します。設定は新しい生成にのみ反映され、映り方と話者の対応はプレビューで確認してください。
+横動画の「人物を中心に寄せる」は既定オフです。[SpeakerFaceAnalysis](../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)は安定した2人の位置と複数の長い発話の口元の動きをローカルで比較し、十分に一致するときだけ話者と左右を対応付けます。視線や身元は検出せず、動きには誤判定の可能性があります。[PeopleReframe](../src/VideoCreator.Core/Planning/PeopleReframe.cs)は1〜3人の画角と、2人のときの長い発話中の寄りを計画し、3人は寄らずに全員を収めます。根拠不足・4人以上・画面素材・PiPなどでは全員または元の画角を維持します。0.8秒の滑らかな遷移と画質に基づく拡大上限を用い、[TelopLayout](../src/VideoCreator.Core/Rendering/TelopLayout.cs)は変更後の画角に顔を投影します。設定は新しい生成にのみ反映され、映り方と話者の対応はプレビューで確認してください。
 
 **設計上の境界**：AIは区間・文案を提案します。Rendererは確定した計画と素材から映像を作ります。LLMのプロンプトだけで品質制約を保証しません。元音声の意味や権利の最終判断は利用者に残します。
 

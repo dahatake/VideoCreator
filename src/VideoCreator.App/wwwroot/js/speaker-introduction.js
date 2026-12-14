@@ -19,19 +19,22 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       value.duration >= 2 && value.duration <= 10 && media.duration >= value.duration
       ? Math.floor((media.duration - value.duration) * 1000) / 1000 : null;
   };
-  const canSearch = () => {
+  const validRegion = p => {
     const media = originalMedia();
-    return value.enabled && maxStart() !== null && value.people.length > 0 && value.people.length <= 32 &&
-      value.people.every(p => [p.x, p.y, p.width, p.height].every(Number.isFinite) &&
-        p.x >= 0 && p.y >= 0 && p.width > 0 && p.height > 0 && p.x + p.width <= 1.000001 &&
-        p.y + p.height <= 1.000001 && p.width * media.width >= 2 && p.height * media.height >= 2);
+    return media && p && [p.x, p.y, p.width, p.height].every(Number.isFinite) &&
+      p.x >= 0 && p.y >= 0 && p.width > 0 && p.height > 0 && p.x + p.width <= 1.000001 &&
+      p.y + p.height <= 1.000001 && p.width * media.width >= 2 && p.height * media.height >= 2;
   };
+  const canSearch = () => value.enabled && maxStart() !== null && value.people.length > 0 && value.people.length <= 32 &&
+    value.people.every(validRegion);
+  const canDetect = () => value.enabled && maxStart() !== null && value.source_t >= 0 && value.source_t <= maxStart() &&
+    $('#speakerTime')?.getAttribute('aria-invalid') !== 'true';
   const frameUrl = t => `/api/assets/${encodeURIComponent(value.asset_id)}/frame?t=${encodeURIComponent(t)}&original=true`;
   const searchSignature = () => JSON.stringify([value.asset_id, value.duration, value.source_t,
     value.people.map(p => [p.x, p.y, p.width, p.height])]);
 
   function syncControls() {
-    const max = maxStart(), seek = $('#speakerSeek'), find = $('#speakerFind');
+    const max = maxStart(), seek = $('#speakerSeek'), find = $('#speakerFind'), detect = $('#speakerDetect');
     if (seek) {
       seek.disabled = max === null;
       seek.max = max ?? 0;
@@ -39,16 +42,20 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     }
     for (const id of ['#speakerEarlier', '#speakerLater']) if ($(id)) $(id).disabled = max === null;
     if (find) {
-      find.disabled = !search && !canSearch();
-      find.textContent = search ? trUi('speaker.cancelSearch') : trUi('speaker.findScene');
+      find.disabled = (!search || search.frameOnly) && !canSearch();
+      find.textContent = search && !search.frameOnly ? trUi('speaker.cancelSearch') : trUi('speaker.findScene');
+    }
+    if (detect) {
+      detect.disabled = !search?.frameOnly && !canDetect();
+      detect.textContent = search?.frameOnly ? trUi('speaker.cancelSearch') : trUi('speaker.detectRegions');
     }
   }
-  function cancelSearch(message = '') {
+  function cancelSearch() {
     clearTimeout(autoTimer); autoTimer = null;
     if (search) { const active = search; search = null; active.controller.abort(); }
     candidate = null;
     if ($('#speakerSuggestion')) $('#speakerSuggestion').hidden = true;
-    if ($('#speakerSearchMsg')) $('#speakerSearchMsg').textContent = message;
+    for (const id of ['#speakerSearchMsg', '#speakerRegionMsg']) if ($(id)) $(id).textContent = '';
     syncControls();
   }
   function scheduleAutoSearch() {
@@ -59,38 +66,65 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       if (root.isConnected && available() && (!group || group.open) && value.source_t === 0 && canSearch()) findScene();
     }, 300);
   }
-  async function findScene() {
+  function applyRegions(regions) {
+    if (!Array.isArray(regions) || !regions.every((p, i) => validRegion(p) &&
+      (i === 0 || p.x + p.width / 2 > regions[i - 1].x + regions[i - 1].width / 2))) {
+      throw new Error(trUi('speaker.invalidRegionsResponse'));
+    }
+    const count = value.people.length;
+    const status = $('#speakerRegionMsg');
+    if (!regions.length) status.textContent = trUi('speaker.noRegions');
+    else if (regions.length > 32 || (count > 0 && count !== regions.length)) {
+      status.textContent = trUi('speaker.regionCountMismatch', [regions.length, count]);
+    } else {
+      value.people = regions.map(({ x, y, width, height }, i) => ({
+        name: value.people[i]?.name ?? '', title: value.people[i]?.title ?? '', x, y, width, height,
+      }));
+      render(false);
+      $('#speakerRegionMsg').textContent = trUi('speaker.regionsApplied', [regions.length]);
+      $('#speakerDetect').focus();
+      onChange();
+    }
+  }
+  async function findScene(frameOnly = false) {
     cancelSearch();
-    if (!available() || !canSearch()) return;
-    const active = { controller: new AbortController(), timedOut: false };
+    if (!available() || !(frameOnly ? canDetect() : canSearch())) return;
+    const active = { controller: new AbortController(), timedOut: false, frameOnly };
     const signature = searchSignature();
+    const status = $(frameOnly ? '#speakerRegionMsg' : '#speakerSearchMsg');
     search = active;
     syncControls();
-    $('#speakerSearchMsg').textContent = trUi('speaker.searching');
+    status.textContent = frameOnly ? trUi('speaker.detectingRegions') : trUi('speaker.searching');
     const timeout = setTimeout(() => { active.timedOut = true; active.controller.abort(); }, 45000);
     const detached = setInterval(() => { if (!root.isConnected) active.controller.abort(); }, 500);
     try {
-      const result = await api(`/api/assets/${encodeURIComponent(value.asset_id)}/speaker-scene`, {
-        method: 'POST', signal: active.controller.signal,
-        body: { duration: value.duration, regions: value.people.map(({ x, y, width, height }) => ({ x, y, width, height })) },
-      });
+      const assetUrl = `/api/assets/${encodeURIComponent(value.asset_id)}`;
+      const signal = active.controller.signal;
+      const result = frameOnly
+        ? await api(`${assetUrl}/speaker-regions?t=${encodeURIComponent(value.source_t)}`, { signal })
+        : await api(`${assetUrl}/speaker-scene`, {
+          method: 'POST', signal,
+          body: { duration: value.duration, regions: value.people.map(({ x, y, width, height }) => ({ x, y, width, height })) },
+        });
       if (search !== active || !root.isConnected || signature !== searchSignature()) return;
-      if (result?.time === null) {
-        $('#speakerSearchMsg').textContent = trUi('speaker.noScene');
+      if (frameOnly) {
+        applyRegions(result?.regions);
+      } else if (result?.time === null) {
+        status.textContent = trUi('speaker.noScene');
       } else if (!Number.isFinite(result?.time) || result.time < 0 || result.time > maxStart()) {
         throw new Error(trUi('speaker.invalidSceneResponse'));
       } else if (result.time === value.source_t) {
-        $('#speakerSearchMsg').textContent = trUi('speaker.currentScene');
+        status.textContent = trUi('speaker.currentScene');
       } else {
         candidate = { time: result.time, signature };
-        $('#speakerSearchMsg').textContent = trUi('speaker.sceneCandidate', [result.time]);
+        status.textContent = trUi('speaker.sceneCandidate', [result.time]);
         const preview = $('#speakerSuggestionFrame'), use = $('#speakerUseScene');
         use.disabled = true;
         preview.onload = () => { if (candidate?.signature === signature && root.isConnected) use.disabled = false; };
         preview.onerror = () => {
           if (candidate?.signature === signature && root.isConnected) {
             use.disabled = true;
-            $('#speakerSearchMsg').textContent = trUi('speaker.sceneImageError');
+            status.textContent = trUi('speaker.sceneImageError');
           }
         };
         preview.src = frameUrl(result.time);
@@ -99,10 +133,11 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     } catch (e) {
       if (search !== active || !root.isConnected) return;
       if (active.controller.signal.aborted) {
-        if (active.timedOut) $('#speakerSearchMsg').textContent = trUi('speaker.searchTimeout');
+        if (active.timedOut) status.textContent = frameOnly ? trUi('speaker.regionsTimeout') : trUi('speaker.searchTimeout');
       } else {
         const detail = typeof e.detail === 'string' ? ` (${e.detail})` : '';
-        $('#speakerSearchMsg').textContent = trUi('speaker.searchError', [errorMessage(e) + detail]);
+        const error = errorMessage(e) + detail;
+        status.textContent = frameOnly ? trUi('speaker.regionsError', [error]) : trUi('speaker.searchError', [error]);
       }
     } finally {
       clearTimeout(timeout); clearInterval(detached);
@@ -170,7 +205,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     };
     next.src = frameUrl(value.source_t);
   }
-  function render() {
+  function render(autoSearch = true) {
     cancelSearch();
     clearTimeout(seekTimer);
     root.innerHTML = `<label><input id="speakerEnabled" type="checkbox" ${value.enabled ? 'checked' : ''}> ${trUi('speaker.title')}</label>
@@ -190,7 +225,10 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
           <img id="speakerSuggestionFrame" alt="${trUi('speaker.sceneFrame')}" style="width:100%;max-width:480px">
           <button id="speakerUseScene" type="button" class="native" disabled>${trUi('speaker.useScene')}</button>
         </div>
-        <button id="speakerFrame" type="button" class="native">${trUi('speaker.refresh')}</button>
+        <div class="row"><button id="speakerFrame" type="button" class="native">${trUi('speaker.refresh')}</button>
+          <button id="speakerDetect" type="button" class="native">${trUi('speaker.detectRegions')}</button></div>
+        <p class="caption">${trUi('speaker.detectHelp')}</p>
+        <p id="speakerRegionMsg" class="caption" role="status"></p>
         <p id="speakerFrameMsg" class="caption" role="status"></p>
         <canvas id="speakerSourceFrame" aria-label="${trUi('speaker.frame')}" style="width:100%;height:auto;touch-action:none"></canvas>
         <p class="caption">${trUi('speaker.previewHelp')}</p>
@@ -206,7 +244,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       </div>`;
     syncControls();
     loadFrame();
-    scheduleAutoSearch();
+    if (autoSearch) scheduleAutoSearch();
   }
   root.addEventListener('input', event => {
     const input = event.target;
@@ -233,6 +271,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
         clearTimeout(seekTimer);
         clearFrame();
         input.setAttribute('aria-invalid', 'true');
+        syncControls();
         $('#speakerFrameMsg').textContent = trUi('speaker.invalidTime');
         return;
       }
@@ -255,9 +294,13 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       if ($('#speakerTime').getAttribute('aria-invalid') === 'true') $('#speakerFrameMsg').textContent = trUi('speaker.invalidTime');
       else loadFrame();
     }
-    else if (button.id === 'speakerFind') {
-      if (search) cancelSearch(trUi('speaker.searchCancelled'));
-      else findScene();
+    else if (button.id === 'speakerFind' || button.id === 'speakerDetect') {
+      const frameOnly = button.id === 'speakerDetect';
+      if (search?.frameOnly === frameOnly) {
+        cancelSearch();
+        $(frameOnly ? '#speakerRegionMsg' : '#speakerSearchMsg').textContent =
+          frameOnly ? trUi('speaker.regionsCancelled') : trUi('speaker.searchCancelled');
+      } else findScene(frameOnly);
     } else if (button.id === 'speakerUseScene' && candidate && candidate.signature === searchSignature()) {
       const time = candidate.time;
       setTime(time);
@@ -270,8 +313,13 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     else if (button.dataset.remove !== undefined) {
       value.people.splice(Number(button.dataset.remove), 1); selected = Math.max(0, selected - 1); render(); onChange();
     } else if (button.id === 'speakerAdd' && value.people.length < 32) {
-      const last = value.people.at(-1), x = last ? Math.min(.95, last.x + last.width) : 0;
-      value.people.push({ name: '', title: '', x, y: 0, width: Math.min(.5, 1 - x), height: 1 });
+      const count = value.people.length, previousWidth = 1 / Math.max(2, count), width = 1 / Math.max(2, count + 1);
+      const unchanged = value.people.every((p, i) => Math.abs(p.x - i * previousWidth) < 1e-8 &&
+        Math.abs(p.width - previousWidth) < 1e-8 && p.y === 0 && p.height === 1);
+      if (unchanged) value.people.forEach((p, i) => Object.assign(p, { x: i * width, width }));
+      const last = value.people.at(-1);
+      const x = unchanged ? count * width : Math.min(.95, Math.max(1 - width, last.x + last.width / 2));
+      value.people.push({ name: '', title: '', x, y: 0, width: unchanged ? width : 1 - x, height: 1 });
       selected = value.people.length - 1; render(); onChange();
     }
   });
