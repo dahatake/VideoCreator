@@ -592,11 +592,19 @@ public sealed record PipSpec
     /// <summary>tl | tr | bl | br — chosen to cover the least on-screen activity.</summary>
     public string Corner { get; init; } = "br";
     /// <summary>
-    /// Circle insets only: a second wipe of the same recording at the same time (two people on the presenter camera, one per wipe: this one top-left,
-    /// the second top-right). Only its crop, position, diameter, ring and corner are used; asset and time are this inset's.
+    /// Circle insets only: a second wipe of the same recording at the same time (two or three people on the presenter camera, one per wipe, left to right;
+    /// a third person's wipe is this one's <see cref="Second"/>'s <see cref="Second"/>). Only its crop, position, diameter, ring and corner are used; asset and time are this inset's.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PipSpec? Second { get; init; }
+
+    /// <summary>This inset followed by its chained <see cref="Second"/> wipes, left to right.</summary>
+    public IReadOnlyList<PipSpec> Wipes()
+    {
+        var list = new List<PipSpec>();
+        for (var w = this; w != null && list.Count < 8; w = w.Second) list.Add(w);
+        return list;
+    }
 }
 
 public sealed record Clip

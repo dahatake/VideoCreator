@@ -18,6 +18,8 @@ let assets = [asset], rights = [{ asset_id: asset.id }], failSettingsSave = fals
 let brandKit = { registered: false, opening: null, closing: null };
 let analyzeCount = 0, slowResolve;
 let sceneReply = { time: 5 }, sceneFailure = false, sceneWait = null, frameWait = null;
+const detected = [{ x: .14, y: .18, width: .24, height: .6 }, { x: .60, y: .18, width: .16, height: .6 }, { x: .77, y: .18, width: .16, height: .6 }];
+let regionReply = { regions: detected };
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
@@ -25,6 +27,8 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/assets/a-main/frame') {
       if (frameWait) { const wait = frameWait; frameWait = null; await wait; }
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      if (url.searchParams.get('t') === '2')
+        return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><path fill="black" d="M0 0h480v270H0z"/><path fill="blue" d="M104 70h40v80h-40z"/><path fill="lime" d="M310 70h32v80h-32z"/><path fill="red" d="M393 70h30v80h-30z"/></svg>');
       const left = Number(url.searchParams.get('t')) >= 5 ? 'blue' : 'black';
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><path fill="${left}" d="M0 0h240v270H0z"/><path fill="red" d="M240 0h240v270H240z"/></svg>`);
     }
@@ -39,6 +43,8 @@ const server = createServer(async (req, res) => {
       if (sceneFailure) return json(res, { error: { code: 'E-FACE-MODEL', message: '顔検出モデルがありません。設定またはツールを確認してください。' } }, 503);
       return json(res, sceneReply);
     }
+    if (url.pathname === '/api/assets/a-main/speaker-regions')
+      return json(res, url.searchParams.get('t') === '2' ? regionReply : { regions: [] });
     if (url.pathname.endsWith('/body-trim/analyze')) {
       analyzeCount++;
       if (slowResolve) { const wait = slowResolve; slowResolve = null; await wait; }
@@ -333,6 +339,36 @@ try {
     runOnly: { type: 'rule', values: ['label', 'button-name', 'aria-valid-attr', 'aria-valid-attr-value'] },
   })).violations);
   assert.deepEqual(speakerViolations, [], 'speaker controls are labeled');
+  for (const [key, number] of Object.entries({ x: '0', y: '0', width: '50', height: '100' })) {
+    const field = person(0).locator(`[data-key="${key}"]`);
+    await field.fill(number);
+    await field.blur();
+  }
+  await page.locator('#speakerAdd').click();
+  assert.equal(await person(2).locator('[data-key="width"]').inputValue(), '33.333', 'adding a third default region does not leave a narrow strip');
+  await person(2).locator('[data-key="name"]').fill('右端の氏名');
+  await person(2).locator('[data-key="title"]').fill('右端の肩書');
+  await person(2).locator('[data-key="title"]').blur();
+  regionReply = { regions: detected.slice(0, 2) };
+  await page.locator('#speakerDetect').click();
+  await page.waitForFunction(() => document.querySelector('#speakerRegionMsg')?.textContent.includes('枠は変更していません'));
+  assert.equal(await person(2).locator('[data-key="width"]').inputValue(), '33.333', 'fewer detections must not overwrite existing regions');
+  regionReply = { regions: detected };
+  await page.locator('#speakerDetect').click();
+  await page.waitForFunction(() => document.querySelector('#speakerRegionMsg')?.textContent.includes('左から3人分の枠を設定しました'));
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  const savedPeople = project.generation_settings.speaker_introduction.people;
+  assert.deepEqual(savedPeople.map(({ name, title, ...region }) => region), detected);
+  assert.deepEqual(savedPeople.map(p => p.name), ['左の氏名', '右の氏名', '右端の氏名']);
+  assert.equal(savedPeople[2].title, '右端の肩書');
+  assert.equal(await page.locator('#speakerTime').inputValue(), '2', 'detecting crops keeps the selected time');
+  await page.locator('#speakerCrop').waitFor();
+  for (const [i, expected] of [[0, [0, 0, 255]], [1, [0, 255, 0]], [2, [255, 0, 0]]]) {
+    await person(i).locator('[data-preview]').click();
+    const rgb = await page.locator('#speakerCrop').evaluate(el => [...el.getContext('2d').getImageData(320, 170, 1, 1).data].slice(0, 3));
+    assert.deepEqual(rgb, expected, `speaker ${i + 1} shows only its assigned position`);
+  }
+  await person(2).locator('[data-remove]').click();
   await person(1).locator('[data-remove]').click();
   assert.equal(await page.locator('[data-person]').count(), 1);
   await page.locator('#speakerEnabled').uncheck();

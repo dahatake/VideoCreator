@@ -34,11 +34,14 @@ public static class SpeakerFaceAnalysis
         double.IsFinite(f.X) && double.IsFinite(f.Y) && double.IsFinite(f.W) && double.IsFinite(f.H) &&
         f.X >= 0 && f.Y >= 0 && f.W >= 0.015 && f.H >= 0.04 && f.X + f.W <= 1.01 && f.Y + f.H <= 1.01;
 
-    internal static (FaceBox Left, FaceBox Right)? Pair(FaceSample sample)
+    internal static (FaceBox Left, FaceBox Right)? Pair(FaceSample sample) => Group(sample, 2) is { } g ? (g[0], g[1]) : null;
+
+    /// <summary>Exactly <paramref name="n"/> valid faces, left to right, each clearly beside the next (not one person detected twice).</summary>
+    internal static FaceBox[]? Group(FaceSample sample, int n)
     {
-        if (sample.Boxes.Count != 2 || sample.Boxes.Any(f => !Valid(f))) return null;
-        var pair = sample.Boxes.OrderBy(f => f.Cx).ToArray();
-        return pair[1].Cx - pair[0].Cx >= 0.08 ? (pair[0], pair[1]) : null;
+        if (sample.Boxes.Count != n || sample.Boxes.Any(f => !Valid(f))) return null;
+        var g = sample.Boxes.OrderBy(f => f.Cx).ToArray();
+        return g.Zip(g.Skip(1)).All(p => p.Second.Cx - p.First.Cx >= 0.08) ? g : null;
     }
 
     static double Median(IEnumerable<double> values)

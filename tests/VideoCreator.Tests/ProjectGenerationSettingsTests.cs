@@ -182,6 +182,65 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Speaker_regions_isolate_three_faces_including_two_close_small_faces_on_the_right()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("FFmpeg is required");
+        var source = Path.Combine(_root, "three-speakers.mp4");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=1280x720:r=5:d=5",
+            "-i", Path.Combine(Fixtures.Dir, "faces", "face1.jpg"),
+            "-i", Path.Combine(Fixtures.Dir, "faces", "face2.jpg"),
+            "-i", Path.Combine(Fixtures.Dir, "faces", "face3.jpg"),
+            "-filter_complex", "[1:v]scale=220:270[l];[2:v]scale=95:128[m];[3:v]scale=102:128[r];" +
+                "[0:v][l]overlay=170:195:enable='gte(t,1)'[a];[a][m]overlay=840:205:enable='gte(t,1)'[b];[b][r]overlay=1000:201:enable='gte(t,1)'[v]",
+            "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", source], ct);
+        var media = await new MediaProbe(ff).ProbeAsync(source, ct);
+        var rt = _app.Services.GetRequiredService<Runtime>();
+        var asset = new SourceAsset { Id = "three-speakers", ProjectId = _id, Path = Path.Combine(_root, "meeting-copy.mp4"), Sha256 = "x",
+            Media = media with { Width = 640 },
+            MeetingView = new() { OriginalPath = source, OriginalMedia = media, Crop = new(0, 0, 640, 720) } };
+        rt.Store.Put(Kinds.Asset, asset.Id, _id, asset);
+        string url = $"/api/assets/{asset.Id}/speaker-regions";
+
+        using var response = await _http.GetAsync(url + "?t=1", ct);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+        var result = await response.Content.ReadFromJsonAsync<Api.SpeakerRegionsResponse>(VideoCreator.Json.Options, ct);
+        var centers = new[] { (X: .22, Y: .40), (X: .69, Y: .36), (X: .82, Y: .35) };
+        var regions = Assert.IsType<Api.SpeakerRegionsResponse>(result).Regions;
+        Assert.Equal(centers.Length, regions.Count);
+        bool Contains(Api.SpeakerSceneRegion r, (double X, double Y) p) =>
+            p.X >= r.X && p.X <= r.X + r.Width && p.Y >= r.Y && p.Y <= r.Y + r.Height;
+        for (int i = 0; i < regions.Count; i++)
+            Assert.Equal(new[] { centers[i] }, centers.Where(p => Contains(regions[i], p)));
+        Assert.True((await rt.Faces.DetectAtAsync(source, 1, ct)).Count < 3, "The fixture must exercise the zoomed views.");
+
+        var intro = new SpeakerIntroduction { Enabled = true, AssetId = asset.Id, SourceT = 1, Duration = 2,
+            People = regions.Select((r, i) => new SpeakerPortrait { Name = $"Person {i + 1}", Title = "Speaker",
+                X = r.X, Y = r.Y, Width = r.Width, Height = r.Height }).ToList() };
+        var inserts = new List<Insert>();
+        SpeakerIntroductionPlanner.Add(inserts, intro, [asset], [], Canvas.Landscape(), []);
+        Assert.Equal(centers.Length, inserts.Count);
+        for (int i = 0; i < inserts.Count; i++)
+        {
+            var crop = Assert.IsType<PixelRect>(inserts[i].SpeakerCrop);
+            Assert.InRange(centers[i].X * media.Width, crop.X, crop.X + crop.W);
+            Assert.InRange(centers[i].Y * media.Height, crop.Y, crop.Y + crop.H);
+        }
+
+        using var scene = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-scene", new { duration = 2, regions }, ct);
+        Assert.True(scene.IsSuccessStatusCode, await scene.Content.ReadAsStringAsync(ct));
+        Assert.Equal(3, (await scene.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("time").GetDouble());
+        Assert.Null(rt.Store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction);
+
+        using var noFaces = await _http.GetAsync(url + "?t=0", ct);
+        Assert.Equal(HttpStatusCode.OK, noFaces.StatusCode);
+        Assert.Empty((await noFaces.Content.ReadFromJsonAsync<Api.SpeakerRegionsResponse>(VideoCreator.Json.Options, ct))!.Regions);
+        using var invalid = await _http.GetAsync(url + "?t=5", ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+    }
+
+    [Fact]
     public async Task Speaker_scene_search_finds_people_at_the_end_of_a_low_frame_rate_video()
     {
         var ct = TestContext.Current.CancellationToken;

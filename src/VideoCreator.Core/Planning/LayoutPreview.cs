@@ -87,15 +87,16 @@ public static class LayoutPreview
         screen ??= Placeholder("screen", Desktop);
         var presenter = (main.Id != screen.Id ? main : assets.FirstOrDefault(a => a.Id != screen.Id && a.Role != AssetRole.AudioMaster)) ?? Placeholder("presenter", Camera);
         var lay = ScreenLayout.For(c, p);
-        // the cached faces are the presenter's (AssetRoles.Presenter): two people get a wipe each, top-left and top-right, as ScreenPlanner.PlacePip does
-        bool pair = faces != null && presenter.Id == AssetRoles.Presenter(assets)?.Id
-            && ScreenPlanner.PresenterCrop(faces, presenter.Media.Width, presenter.Media.Height).Right != null;
+        // the cached faces are the presenter's (AssetRoles.Presenter): two or three people get a wipe each along the top, as ScreenPlanner.PlacePip does
+        var crop = faces != null && presenter.Id == AssetRoles.Presenter(assets)?.Id
+            ? ScreenPlanner.PresenterCrop(faces, presenter.Media.Width, presenter.Media.Height) : null;
         var wipes = new List<Box>();
-        if (pair)
+        if (crop?.Right != null)
         {
-            int ring = lay.PairD + 2 * lay.Border;
-            wipes.Add(new Box("presenter", Id(presenter), "circle", lay.Margin, lay.BoxY + lay.Margin, ring, ring));
-            wipes.Add(new Box("presenter", Id(presenter), "circle", lay.W - lay.Margin - ring, lay.BoxY + lay.Margin, ring, ring));
+            bool trio = crop.Third != null;
+            int ring = (trio ? lay.TrioD : lay.PairD) + 2 * lay.Border;
+            foreach (int x in trio ? new[] { lay.Margin, (lay.W - ring) / 2 & ~1, lay.W - lay.Margin - ring } : [lay.Margin, lay.W - lay.Margin - ring])
+                wipes.Add(new Box("presenter", Id(presenter), "circle", x, lay.BoxY + lay.Margin, ring, ring));
         }
         else
         {

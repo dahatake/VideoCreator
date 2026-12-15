@@ -22,6 +22,8 @@ public static class Api
         bool? MeetingRecording = null, bool? KeepParticipants = null);
     /// <summary>A person's region in fractions of the registered video's displayed frame.</summary>
     public sealed record SpeakerSceneRegion(double X, double Y, double Width, double Height);
+    /// <summary>Suggested regions from left to right, or an empty list when no faces were detected.</summary>
+    public sealed record SpeakerRegionsResponse(List<SpeakerSceneRegion> Regions);
     /// <summary>Regions and per-person duration to use when suggesting a source scene.</summary>
     public sealed record FindSpeakerSceneRequest(double Duration, List<SpeakerSceneRegion?>? Regions);
     /// <summary>A sampled scene start, or null when no suitable scene was detected.</summary>
@@ -773,19 +775,21 @@ public static class Api
         });
         api.MapPost("/assets/{id}/speaker-scene", async (Runtime rt, string id, FindSpeakerSceneRequest req, CancellationToken ct) =>
         {
-            var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
-            if (a == null || !File.Exists(a.Registered().Path)) return Error(404, "E-NOT-FOUND", "素材がありません");
+            var asset = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
+            var path = asset?.Registered().Path;
+            if (asset == null || path == null || !File.Exists(path)) return Error(404, "E-NOT-FOUND", "素材がありません");
             if (req.Regions is null || req.Regions.Any(r => r is null))
                 return Error(422, "E-SPEAKER-INTRO", "登壇者紹介の入力形式が正しくありません。");
             var regions = req.Regions.Select(r => new SpeakerPortrait { X = r!.X, Y = r.Y, Width = r.Width, Height = r.Height }).ToList();
-            if (SpeakerIntroductionPlanner.ValidateSceneSearch(a, req.Duration, regions) is { } error)
+            if (SpeakerIntroductionPlanner.ValidateSceneSearch(asset, req.Duration, regions) is { } error)
                 return Error(422, "E-SPEAKER-INTRO", error);
             if (!rt.Faces.Available)
                 return Error(503, "E-FACE-MODEL", "顔検出モデルがありません。設定またはツールを確認してください。");
             try
             {
                 var time = await SpeakerIntroductionPlanner.FindSceneAsync(a, req.Duration, regions,
-                    (t, token) => rt.Faces.DetectDetailedAtAsync(a.Registered().Path, t, token), ct);
+                    (t, token) => rt.Faces.DetectSpeakerFrameAsync(a.Registered().Path, t, token,
+                        boxes => SpeakerIntroductionPlanner.ContainsFaces(regions, boxes)), ct);
                 return Results.Json(new FindSpeakerSceneResponse(time), Json.Options);
             }
             catch (FFmpegException ex)
@@ -816,6 +820,29 @@ public static class Api
         }).WithSummary("元動画から登壇者を検出し、人物ごとの範囲と開始時刻を提案する")
           .WithDescription("元動画の複数時刻をローカルで調べ、繰り返し映る顔を人物とみなします。設定は変更しません。見つからない場合は time が null、people が空です。")
           .Produces<DetectSpeakerPeopleResponse>().Produces(404).Produces(422).Produces(503);
+        api.MapGet("/assets/{id}/speaker-regions", async (Runtime rt, string id, double t, CancellationToken ct) =>
+        {
+            var source = rt.Store.Get<SourceAsset>(Kinds.Asset, id)?.Registered();
+            if (source == null || !File.Exists(source.Path)) return Error(404, "E-NOT-FOUND", "素材がありません");
+            var media = source.Media;
+            if (media.Width < 2 || media.Height < 2 || !double.IsFinite(media.Duration) || !double.IsFinite(t) || t < 0 || t >= media.Duration)
+                return Error(422, "E-SPEAKER-INTRO", "登壇者紹介に使う動画とフレーム時刻を確認してください。");
+            if (!rt.Faces.Available)
+                return Error(503, "E-FACE-MODEL", "顔検出モデルがありません。設定またはツールを確認してください。");
+            try
+            {
+                var boxes = await rt.Faces.DetectSpeakerFrameAsync(source.Path, t, ct);
+                var regions = SpeakerIntroductionPlanner.SuggestRegions(media, boxes)
+                    .Select(p => new SpeakerSceneRegion(p.X, p.Y, p.Width, p.Height)).ToList();
+                return Results.Json(new SpeakerRegionsResponse(regions), Json.Options);
+            }
+            catch (FFmpegException ex)
+            {
+                return Error(422, ex.Code, "指定フレームから人物枠を検出できませんでした。", ex.Message);
+            }
+        }).WithSummary("指定フレームで登壇者の切り抜き範囲を検出する")
+          .WithDescription("元動画のフレームをローカルで調べ、幅・高さに対する割合で人物枠を左から順に返します。編集設定は変更しません。")
+          .Produces<SpeakerRegionsResponse>().Produces(404).Produces(422).Produces(503);
         api.MapPatch("/assets/{id}", (Runtime rt, JobQueue q, string id, PatchAsset req) => rt.Store.Atomic<IResult>(() =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);

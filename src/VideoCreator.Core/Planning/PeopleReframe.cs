@@ -62,14 +62,23 @@ public static class PeopleReframe
     {
         closeups = 0; pairWithoutMap = false;
         var samples = all.Where(s => s.T >= clip.SrcIn - 0.25 && s.T <= clip.SrcOut + 0.25).OrderBy(s => s.T).ToList();
-        if (clip.Length < 2 || !Covered(samples, clip.SrcIn, clip.SrcOut) || samples.Any(s => s.Boxes.Count > 2)) return null;
-        var pairs = samples.Select(SpeakerFaceAnalysis.Pair).Where(p => p != null).Select(p => p!.Value).ToList();
+        if (clip.Length < 2 || !Covered(samples, clip.SrcIn, clip.SrcOut)) return null;
         var singles = samples.Where(s => s.Boxes.Count == 1 && SpeakerFaceAnalysis.Valid(s.Boxes[0])).Select(s => s.Boxes[0]).ToList();
-        bool two = pairs.Count >= samples.Count * 0.8, one = singles.Count >= samples.Count * 0.8 && samples.All(s => s.Boxes.Count <= 1);
-        if (!two && !one) return null;
-        var group = Frame(two ? pairs.SelectMany(p => new[] { p.Left, p.Right }).ToList() : singles, media, canvas);
+        bool one = singles.Count >= samples.Count * 0.8 && samples.All(s => s.Boxes.Count <= 1);
+        // two or three people who stay in the shot are framed together; any extra face (a passer-by) keeps the original framing
+        int people = one ? 1 : 0; var groups = new List<FaceBox[]>();
+        foreach (int n in one ? [] : new[] { 2, 3 })
+        {
+            if (samples.Any(s => s.Boxes.Count > n)) continue;
+            var g = samples.Select(s => SpeakerFaceAnalysis.Group(s, n)).Where(x => x != null).Select(x => x!).ToList();
+            if (g.Count >= samples.Count * 0.8) { people = n; groups = g; break; }
+        }
+        if (people == 0) return null;
+        bool two = people == 2;
+        var group = Frame(people >= 2 ? groups.SelectMany(g => g).ToList() : singles, media, canvas);
         var keys = new List<ReframeKey> { group };
-        pairWithoutMap = two && map == null;
+        // a close-up needs each diarized speaker tied to a face, which is only established for two people
+        pairWithoutMap = people > 2 || two && map == null;
 
         if (two && map != null)
         {

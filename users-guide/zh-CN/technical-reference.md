@@ -47,7 +47,7 @@ App 和 Tests 为 `net10.0-windows`，Core 为 `net10.0`。[App csproj](../../sr
 7. **编辑**：通过 PlanEditor 等更新计划、保存历史并重跑计划 QA。显式更新预览，修改计划使候选批准指纹不匹配。
 8. **最终输出**：先检查计划硬性 QA。以 1080×1920 合成、调整音量、执行最终 QA。仅全部硬性结果 pass 时确定发布输出，并生成 SRT、ASS、计划、缩略图与元数据。
 
-横屏“聚焦人物”默认关闭。[SpeakerFaceAnalysis](../../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)在本地比较两个稳定的人脸位置与多个较长发言期间的嘴部运动，仅在证据充分一致时对应左右人物与说话人。不检测视线或身份，运动也可能误判。[PeopleReframe](../../src/VideoCreator.Core/Planning/PeopleReframe.cs)规划一至两人的画面及较长发言时的推近；证据不足、三人以上、屏幕素材或画中画等保留所有人或原画面。使用 0.8 秒平滑过渡及基于画质的放大上限；[TelopLayout](../../src/VideoCreator.Core/Rendering/TelopLayout.cs)将人脸投影到调整后的画面。设置仅用于新生成，请在预览中确认构图及说话人对应关系。
+横屏“聚焦人物”默认关闭。[SpeakerFaceAnalysis](../../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)在本地比较两个稳定的人脸位置与多个较长发言期间的嘴部运动，仅在证据充分一致时对应左右人物与说话人。不检测视线或身份，运动也可能误判。[PeopleReframe](../../src/VideoCreator.Core/Planning/PeopleReframe.cs)规划一至三人的画面及两人时较长发言的推近，三人时不推近而完整收入所有人；证据不足、四人以上、屏幕素材或画中画等保留所有人或原画面。使用 0.8 秒平滑过渡及基于画质的放大上限；[TelopLayout](../../src/VideoCreator.Core/Rendering/TelopLayout.cs)将人脸投影到调整后的画面。设置仅用于新生成，请在预览中确认构图及说话人对应关系。
 
 **设计边界**：AI 建议区间和文案，Renderer 从已确定计划与素材生成视频。不能仅靠 LLM 提示保证质量约束。源音频含义与权利的最终判断仍由用户承担。
 

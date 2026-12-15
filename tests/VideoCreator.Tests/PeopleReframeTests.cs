@@ -97,6 +97,31 @@ public class PeopleReframeTests
         Assert.Equal(left.Right, visible.Right, 2);
     }
 
+    [Fact] // three people who stay in the shot: everyone is framed together; no close-up, since a diarized speaker is only tied to a face for two people
+    public void Three_people_are_framed_together_without_a_close_up()
+    {
+        var mid = new FaceBox(0.47, 0.32, 0.05, 0.10, 0.99);
+        var trio = Samples().Select(s => s with { Boxes = [Left, mid, Right] }).ToList();
+        var notes = new List<string>();
+        var face = new Dictionary<string, List<FaceSample>> { ["a"] = trio };
+        var clip = Assert.Single(PeopleReframe.Apply([Clip], [Asset], Transcript, face, new Dictionary<string, SpeakerFaceMap> { ["a"] = Map }, Canvas.Landscape(), notes));
+        var key = Assert.Single(Assert.IsType<List<ReframeKey>>(clip.Reframe.Motion));
+        Assert.True(key.Zoom > 1, $"{key}");
+        var canvas = Canvas.Landscape();
+        foreach (var t in new[] { 0.0, 5, 14 })
+        foreach (var f in new[] { Left, mid, Right })
+        {
+            var r = TelopLayout.Project(f, clip, Media, canvas, t);
+            Assert.True(r.Left >= 0 && r.Right <= canvas.Width && r.Top >= 0 && r.Bottom <= canvas.Height, $"{f} at {t}: {r}");
+        }
+        Assert.Contains(notes, n => n.Contains("話者を特定せず全員を表示"));
+
+        var fourth = trio.Select((s, i) => i == 10 ? s with { Boxes = [.. s.Boxes, new(0.10, 0.3, 0.04, 0.08, 0.9)] } : s).ToList();
+        Assert.Equal("fit", Plan(fourth, Map).Reframe.Mode);
+        var sometimesTwo = trio.Select((s, i) => i % 3 == 0 ? s with { Boxes = [Left, Right] } : s).ToList();
+        Assert.Equal("fit", Plan(sometimesTwo, Map).Reframe.Mode);
+    }
+
     [Fact]
     public void Uncertain_or_ineligible_scenes_do_not_crop_a_person_out()
     {
