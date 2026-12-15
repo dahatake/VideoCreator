@@ -787,8 +787,8 @@ public static class Api
                 return Error(503, "E-FACE-MODEL", "顔検出モデルがありません。設定またはツールを確認してください。");
             try
             {
-                var time = await SpeakerIntroductionPlanner.FindSceneAsync(a, req.Duration, regions,
-                    (t, token) => rt.Faces.DetectSpeakerFrameAsync(a.Registered().Path, t, token,
+                var time = await SpeakerIntroductionPlanner.FindSceneAsync(asset, req.Duration, regions,
+                    (t, token) => rt.Faces.DetectSpeakerFrameAsync(path, t, token,
                         boxes => SpeakerIntroductionPlanner.ContainsFaces(regions, boxes)), ct);
                 return Results.Json(new FindSpeakerSceneResponse(time), Json.Options);
             }
