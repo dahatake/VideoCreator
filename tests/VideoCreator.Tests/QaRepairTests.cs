@@ -107,6 +107,25 @@ public sealed class QaRepairTests
         Assert.Contains(bad.Skipped, s => s.CheckId == "H-11" && s.Target == "e1");
     }
 
+    [Theory]
+    [InlineData("新しい方法を試します。")]
+    [InlineData("売れなかったの！？")]
+    public async Task Variety_summary_repair_uses_the_same_grounding_rules_as_the_check(string answer)
+    {
+        var tr = TranscriptOf(("先週は売れなかった。", 1), ("新しい方法を試します。", 1));
+        var headline = T("h1", TelopType.Headline, 1, 3, "先週は売れました。") with
+        {
+            Speaker = null, SummarySource = new(0, 30),
+        };
+        var preset = Fixtures.Presets["P3"];
+        var ctx = Ctx(Plan(headline) with { Preset = preset.Ref }, tr) with { Preset = preset };
+        var r = await QaRepair.RunAsync(ctx, ["S-09"], new RepairLlm(_ => answer), Ct);
+        Assert.True(Assert.Single(r.Changes).NeedsApproval);
+        Assert.Equal(answer, Assert.Single(r.Plan.Telops).Text);
+        Assert.Equal(QaStatus.Pass, r.After.Single(q => q.CheckId == "S-09").Status);
+        Assert.Equal(QaStatus.Pass, r.After.Single(q => q.CheckId == "H-11").Status);
+    }
+
     const string Long = "今日はみんなでパワーアップの方法を話します";
 
     /// <summary>One utterance split into recogniser words, 0.4 s each from <paramref name="t0"/>.</summary>

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using VideoCreator.Models;
+using VideoCreator.Selection;
 
 namespace VideoCreator.Planning;
 
@@ -42,7 +43,8 @@ public static partial class TelopGrounding
         return words.All(w => clips.Any(c => w.T0 >= c.MasterIn - 0.15 && w.T1 <= c.MasterOut + 0.15)) ? words : [];
     }
 
-    public static List<string> Problems(Telop t, IReadOnlyList<Clip> clips, Transcript tr, IEnumerable<string>? dictionary = null, SeriesInfo? series = null)
+    public static List<string> Problems(Telop t, IReadOnlyList<Clip> clips, Transcript tr, IEnumerable<string>? dictionary = null,
+        SeriesInfo? series = null, bool variety = false)
     {
         if (t.SummarySource is { } range)
         {
@@ -53,7 +55,8 @@ public static partial class TelopGrounding
                 return ["概要文の根拠区間が表示区間と一致しません"];
             var summarySource = SceneDescriptionPlanner.SourceText(range.T0, range.T1, clips, tr);
             if (string.IsNullOrWhiteSpace(summarySource)) return ["概要文の根拠区間に発話がありません"];
-            var problem = SceneDescriptionPlanner.Problem(t.Text, summarySource, tr.Language);
+            var problem = SceneDescriptionPlanner.Problem(t.Text, summarySource, tr.Language,
+                varietyReaction: variety && IsNegatedReaction(t.Text));
             return problem == null ? [] : [problem];
         }
         var words = Evidence(t, clips, tr);
@@ -117,11 +120,32 @@ public static partial class TelopGrounding
             end < targetStart ? targetStart - end : targetEnd < start ? start - targetEnd : 0;
     }
 
-    public static bool NegationDropped(Telop t, IReadOnlyList<Clip> clips, Transcript tr) =>
-        Applies(t) && Negation().IsMatch(t.SummarySource is { } range
-            ? SceneDescriptionPlanner.SourceText(range.T0, range.T1, clips, tr)
-            : VideoLanguages.JoinWords(Evidence(t, clips, tr).Select(w => w.Text), tr.Language))
-        && !Negation().IsMatch(t.Text);
+    public static bool NegationDropped(Telop t, IReadOnlyList<Clip> clips, Transcript tr, bool variety = false)
+    {
+        if (!Applies(t) || HasNegation(t.Text) || variety && IsNegatedReaction(t.Text)) return false;
+        if (t.SummarySource is not { } range)
+            return HasNegation(VideoLanguages.JoinWords(Evidence(t, clips, tr).Select(w => w.Text), tr.Language));
+        if (!variety || t.Type != TelopType.Headline)
+            return HasNegation(SceneDescriptionPlanner.SourceText(range.T0, range.T1, clips, tr));
+
+        var sentences = CandidateValidator.SentencesOf(tr, SceneDescriptionPlanner.SourceSpans(range.T0, range.T1, clips)).ToList();
+        if (!HasNegation(VideoLanguages.JoinWords(sentences.Select(s => s.Text), tr.Language))) return false;
+        // A complete affirmative source sentence confirms the headline; unrelated negation elsewhere does not.
+        var headline = TrimSentenceEnd(t.Text);
+        return headline.Length == 0 || !sentences.Any(s => !HasNegation(s.Text)
+            && string.Equals(TrimSentenceEnd(s.Text), headline, StringComparison.OrdinalIgnoreCase));
+
+        static string TrimSentenceEnd(string text) => text.Trim().TrimEnd('。', '.', '！', '!', '？', '?').TrimEnd();
+    }
+
+    static bool IsNegatedReaction(string text) =>
+        ReactionEnd().IsMatch(text) && (HasNegation(text) || VarietyNegation().IsMatch(text));
+
+    [GeneratedRegex(@"[!！]*[?？][!?！？]*\s*$")]
+    private static partial Regex ReactionEnd();
+
+    [GeneratedRegex(@"(?:で|では)なく|(?:せ|れ|ら|か|き|し|でき)ぬ")]
+    private static partial Regex VarietyNegation();
 
     static List<string> Names(string text) => JapaneseText.ProperTokens(text)
         .Concat(LatinName().Matches(text.Normalize(NormalizationForm.FormKC)).Select(m => m.Value))

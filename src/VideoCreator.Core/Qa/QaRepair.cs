@@ -917,7 +917,9 @@ public static class QaRepair
         var text = answer.Text;
         if (plan.Telops.FirstOrDefault(t => t.Id == item.Target) is { } t)
         {
-            var s = CaptionText.Normalize(text, plan.Language);
+            var variety = ctx.Preset.Telop.IsVariety;
+            var s = variety && t is { Type: TelopType.Headline, SummarySource: not null }
+                ? text.Trim() : CaptionText.Normalize(text, plan.Language);
             if (t.Type == TelopType.Caption)
             {
                 // a unit (S-01) condenses this caption and its neighbours into one caption over their whole time
@@ -960,10 +962,10 @@ public static class QaRepair
                     return (new(check, item, "ai", SetTelop(plan, t.Id, x => x with { Text = s, Approved = false }), t.Text, s, true), null);
                 default:
                     var kept = t with { Text = s, Approved = false };
-                    var cand = TelopGrounding.Problems(kept, plan.Timeline, ctx.Transcript, ctx.Dictionary, plan.Series).Count == 0 && !TelopGrounding.NegationDropped(kept, plan.Timeline, ctx.Transcript)
+                    var cand = TelopGrounding.Problems(kept, plan.Timeline, ctx.Transcript, ctx.Dictionary, plan.Series, variety).Count == 0 && !TelopGrounding.NegationDropped(kept, plan.Timeline, ctx.Transcript, variety)
                         ? kept : TelopGrounding.Bind(kept with { SourceWordIds = [] }, plan.Timeline, ctx.Transcript, ctx.Dictionary, plan.Series);
-                    if (TelopGrounding.Problems(cand, plan.Timeline, ctx.Transcript, ctx.Dictionary, plan.Series).Count > 0) return (null, "修正案を根拠発話で確認できませんでした");
-                    if (TelopGrounding.NegationDropped(cand, plan.Timeline, ctx.Transcript)) return (null, "修正案で否定が抜けています");
+                    if (TelopGrounding.Problems(cand, plan.Timeline, ctx.Transcript, ctx.Dictionary, plan.Series, variety).Count > 0) return (null, "修正案を根拠発話で確認できませんでした");
+                    if (TelopGrounding.NegationDropped(cand, plan.Timeline, ctx.Transcript, variety)) return (null, "修正案で否定が抜けています");
                     return (new(check, item, "ai", SetTelop(plan, t.Id, _ => cand), t.Text, s, true), null);
             }
         }

@@ -205,16 +205,19 @@ public static class SceneDescriptionPlanner
         return topics.Select((topic, i) => topic with { Title = descriptions[i] }).ToList();
     }
 
-    internal static string? Problem(string text, string source, string language, int widthLimit = MaxDescriptionWidth)
+    internal static string? Problem(string text, string source, string language, int widthLimit = MaxDescriptionWidth,
+        bool varietyReaction = false)
     {
         if (string.IsNullOrWhiteSpace(text)) return "概要文が空です";
         var width = JapaneseText.DisplayWidth(text);
         if (width > widthLimit) return $"実測は全角換算{width:0.#}字で、上限{widthLimit}字を{width - widthLimit:0.#}字超えています。{TargetDescriptionWidth}字以内を目安に文全体を書き直してください";
         if (text.Contains('…') || text.Contains("...", StringComparison.Ordinal)) return "省略せず一文で言い切ってください";
         if (text[^1] is not ('。' or '！' or '？' or '.' or '!' or '?')) return "終止符まで含む完全な一文にしてください";
-        if (language == "ja-JP" && !new[] { "です。", "ます。", "でした。", "ました。", "ません。" }.Any(s => text.EndsWith(s, StringComparison.Ordinal)))
+        if (language == "ja-JP" && !varietyReaction && !new[] { "です。", "ます。", "でした。", "ました。", "ません。" }.Any(s => text.EndsWith(s, StringComparison.Ordinal)))
             return "名詞句や発話の断片でなく、です・ます調の概要文にしてください";
-        if (language == "ja-JP" && text.Count(c => c is '。' or '！' or '？' or '!' or '?') != 1)
+        if (language == "ja-JP" && (varietyReaction
+            ? text.TrimEnd('！', '？', '!', '?').Any(c => c is '。' or '！' or '？' or '!' or '?')
+            : text.Count(c => c is '。' or '！' or '？' or '!' or '?') != 1))
             return "複数の文ではなく要点を一文にまとめてください";
         if (text.Contains("について話す場面", StringComparison.Ordinal)
             || text is "会話の要点を確認しています。" or "話題の要点を確認しています。"

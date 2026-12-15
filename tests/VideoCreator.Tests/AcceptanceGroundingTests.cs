@@ -56,6 +56,45 @@ public sealed class AcceptanceGroundingTests
     }
 
     [Theory]
+    [InlineData("P3", "新しい方法を試します。", 30, QaStatus.Pass)]
+    [InlineData("P4", "新しい方法を試します。", 30, QaStatus.Warn)]
+    [InlineData("P3", "売れました。", 30, QaStatus.Warn)]
+    [InlineData("P3", "新しい方法を試します。", 3, QaStatus.Warn)]
+    public void Variety_summary_does_not_inherit_unrelated_negation_when_affirmative_speech_supports_it(
+        string preset, string text, double rangeEnd, QaStatus expected)
+    {
+        var tr = TranscriptOf(("先週は売れなかった。", 1), ("新しい方法を試します。", 1));
+        var summary = Text(text) with { Type = TelopType.Headline, SummarySource = new(0, rangeEnd) };
+        var check = Check(summary, tr, preset).Single(q => q.CheckId == "S-09");
+        Assert.Equal(expected, check.Status);
+    }
+
+    [Theory]
+    [InlineData("P3", "IT側でなく業務側なの！？", QaStatus.Pass)]
+    [InlineData("P3", "IT側でなく業務側なの?!", QaStatus.Pass)]
+    [InlineData("P4", "IT側でなく業務側なの！？", QaStatus.Warn)]
+    [InlineData("P3", "業務側なの!?", QaStatus.Warn)]
+    public void Variety_reaction_preserves_negation_without_excusing_punctuation_alone(
+        string preset, string text, QaStatus expected)
+    {
+        var tr = TranscriptOf(("IT側ではありません。", 1));
+        Assert.Equal(expected, Check(Text(text, "w0"), tr, preset).Single(q => q.CheckId == "S-09").Status);
+    }
+
+    [Theory]
+    [InlineData("P3", "売れなかったの！？", QaStatus.Pass)]
+    [InlineData("P4", "売れなかったの！？", QaStatus.Fail)]
+    [InlineData("P3", "100万円も売れなかったの！？", QaStatus.Fail)]
+    [InlineData("P3", "昨日は売れた。今日は売れなかったの！？", QaStatus.Fail)]
+    [InlineData("P3", "売れたの！？", QaStatus.Fail)]
+    public void Variety_reaction_headline_retains_other_grounding_requirements(string preset, string text, QaStatus expected)
+    {
+        var tr = TranscriptOf(("先週は売れなかった。", 1));
+        var summary = Text(text) with { Type = TelopType.Headline, SummarySource = new(0, 30) };
+        Assert.Equal(expected, Check(summary, tr, preset).Single(q => q.CheckId == "H-11").Status);
+    }
+
+    [Theory]
     [InlineData("A社１００万円", true)]
     [InlineData("A社百万円", true)]
     [InlineData("A社500万円", false)]

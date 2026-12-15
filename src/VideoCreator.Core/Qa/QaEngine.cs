@@ -116,12 +116,12 @@ public sealed class QaEngine(FFmpeg ff)
             { Items = ungroundedHits.Select(x => x.item($"「{string.Join("」「", x.claims)}」が発話にありません")).ToList() });
 
         var evidence = plan.Telops.Where(t => t.Enabled && (TelopGrounding.Applies(t) || p.Planner == "switch" && t.Speaker != null))
-            .Select(t => (t, problems: TelopGrounding.Problems(t, plan.Timeline, tr, ctx.Dictionary, plan.Series))).Where(x => x.problems.Count > 0).ToList();
+            .Select(t => (t, problems: TelopGrounding.Problems(t, plan.Timeline, tr, ctx.Dictionary, plan.Series, p.Telop.IsVariety))).Where(x => x.problems.Count > 0).ToList();
         var evidenceErrors = evidence.SelectMany(x => x.problems.Select(message => $"{x.t.Id}: {message}")).ToList();
         res.Add(new("H-11", evidenceErrors.Count == 0 ? QaStatus.Pass : QaStatus.Fail,
             evidenceErrors.Count == 0 ? "0" : string.Join(", ", evidenceErrors), "引用は連続した単語・数字/単位/対象・話者が一致。概要文は根拠区間の発話と照合（意味は要確認）", "テロップと発話の対応")
             { Items = evidence.Select(x => TelopItem(x.t, string.Join(" / ", x.problems))).ToList() });
-        var lostNegation = plan.Telops.Where(t => t.Enabled && TelopGrounding.NegationDropped(t, plan.Timeline, tr)).ToList();
+        var lostNegation = plan.Telops.Where(t => t.Enabled && TelopGrounding.NegationDropped(t, plan.Timeline, tr, p.Telop.IsVariety)).ToList();
         res.Add(new("S-09", lostNegation.Count == 0 ? QaStatus.Pass : QaStatus.Warn,
             lostNegation.Count == 0 ? "0" : string.Join(", ", lostNegation.Select(t => t.Id)), "根拠発話の否定を保持", "否定の脱落")
             { Items = lostNegation.Select(t => TelopItem(t, "根拠発話の否定（〜ない など）がテロップから抜けています")).ToList() });

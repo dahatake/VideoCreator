@@ -12,7 +12,10 @@ public static class CandidateValidator
     public const double LlmWeight = 0.6, SignalWeight = 0.4;
 
     public static string TextOf(Transcript tr, IEnumerable<Interval> segs) =>
-        VideoLanguages.JoinWords(segs.SelectMany(s => tr.Sentences.Where(x => x.T1 > s.T0 + 0.05 && x.T0 < s.T1 - 0.05)).Distinct().Select(x => x.Text), tr.Language);
+        VideoLanguages.JoinWords(SentencesOf(tr, segs).Select(x => x.Text), tr.Language);
+
+    internal static IEnumerable<Sentence> SentencesOf(Transcript tr, IEnumerable<Interval> segs) =>
+        segs.SelectMany(s => tr.Sentences.Where(x => x.T1 > s.T0 + 0.05 && x.T0 < s.T1 - 0.05)).Distinct();
 
     public static Candidate Normalize(RawCandidate raw, Transcript tr, SignalSet sig, double duration, string id, string source = "llm")
     {

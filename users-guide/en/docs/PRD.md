@@ -832,7 +832,7 @@ Store each QAResult with its `plan_hash` and stage.
 | S-06 |S|Black/freeze|None≥.5s,exceptP9|blackdetect/freezedetect|preview,final|
 | S-07 |S|Demonstrative opening|No initial demonstrative|Transcript|plan|
 | S-08 |S|Japanese line rules|JIS initial/final;continuation not particle/auxiliary,manual too; whole words such as はい, words split by ASR (なりたて) and utterances after a ≥0.6s pause are not flagged|Plan/transcript|plan|
-| S-09 |S|Dropped negation|Grounded②④⑥omits speech negation|Plan/transcript|plan|
+| S-09 |S|Dropped negation|Grounded②④⑥omits speech negation. In Variety, a summary headline that matches an affirmative sentence in its evidence range is not flagged for negation elsewhere in that range. Variety also permits question-style reactions such as “!?” that preserve negation, including contrastive Japanese forms such as でなく. Punctuation alone does not clear a warning.|Plan/transcript|plan|
 | S-10 |S|>1min claim|>60s with user music/third party:warn worldwide block on active claim|Plan duration/BGM/inserts|plan|
 | S-11 |S|Series platform length|≤60min implemented TikTok cap,source/date missing Q9|Total incl.inserts|plan|
 | S-12 |S|Opening/closing resolution|Enabled noncard inserts≤1.05×upscale;enhance registration then assess resolution|Plan|plan|
