@@ -48,6 +48,69 @@ public sealed class FaceDetector : IDisposable
         return keep;
     }
 
+    /// <summary>Smallest face width (share of the frame width) kept by <see cref="DetectDetailed"/>; tiles also report a few px of texture as faces.</summary>
+    public const double MinDetailedFace = 0.012;
+
+    /// <summary>
+    /// Faces in a larger rgb24 frame: the whole picture plus overlapping tiles of the detector's 4:3 shape, so small faces in a wide shot are not
+    /// shrunk below the model's smallest anchor and keep their real proportions. A tile box touching an inner tile edge is a cut-off face that a
+    /// neighbouring tile sees whole, so it is dropped; duplicates keep the highest score.
+    /// </summary>
+    public List<FaceBox> DetectDetailed(byte[] rgb, int width, int height, float minScore = 0.7f)
+    {
+        var found = new List<FaceBox>(Detect(Resample(rgb, width, height, 0, 0, width, height), 0, minScore));
+        int th = Math.Min(height / 2, width * 3 / 4), tw = th * 4 / 3;
+        if (th >= H)
+        {
+            foreach (var ty in Positions(height, th))
+                foreach (var tx in Positions(width, tw))
+                    foreach (var b in Detect(Resample(rgb, width, height, tx, ty, tw, th), 0, minScore))
+                    {
+                        const double edge = 0.01;
+                        if (b.X < edge && tx > 0 || b.Y < edge && ty > 0 || b.X + b.W > 1 - edge && tx + tw < width || b.Y + b.H > 1 - edge && ty + th < height) continue;
+                        found.Add(new FaceBox((tx + b.X * tw) / width, (ty + b.Y * th) / height, b.W * tw / width, b.H * th / height, b.Score));
+                    }
+        }
+        var keep = new List<FaceBox>();
+        foreach (var f in found.Where(f => f.W >= MinDetailedFace).OrderByDescending(f => f.Score))
+        {
+            bool dup = keep.Any(k =>
+            {
+                double ix = Math.Max(0, Math.Min(k.X + k.W, f.X + f.W) - Math.Max(k.X, f.X)), iy = Math.Max(0, Math.Min(k.Y + k.H, f.Y + f.H) - Math.Max(k.Y, f.Y));
+                return ix * iy > 0.5 * Math.Min(k.W * k.H, f.W * f.H);
+            });
+            if (!dup) keep.Add(f);
+        }
+        return keep;
+    }
+
+    /// <summary>Tile starts covering <paramref name="length"/> with at least a quarter of each tile shared with the next.</summary>
+    static IEnumerable<int> Positions(int length, int tile)
+    {
+        int n = length <= tile ? 1 : (int)Math.Ceiling((length - tile) / (tile * 0.75)) + 1;
+        for (int i = 0; i < n; i++) yield return n == 1 ? 0 : (int)Math.Round((double)i * (length - tile) / (n - 1));
+    }
+
+    /// <summary>Box-filtered copy of a region of an rgb24 frame at the detector's input size.</summary>
+    static byte[] Resample(byte[] rgb, int width, int height, int x0, int y0, int w, int h)
+    {
+        var dst = new byte[W * H * 3];
+        for (int y = 0; y < H; y++)
+        {
+            int sy0 = y0 + y * h / H, sy1 = Math.Max(sy0 + 1, Math.Min(height, y0 + (y + 1) * h / H));
+            for (int x = 0; x < W; x++)
+            {
+                int sx0 = x0 + x * w / W, sx1 = Math.Max(sx0 + 1, Math.Min(width, x0 + (x + 1) * w / W));
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int sy = sy0; sy < sy1; sy++)
+                    for (int sx = sx0, i = (sy * width + sx0) * 3; sx < sx1; sx++, i += 3) { r += rgb[i]; g += rgb[i + 1]; b += rgb[i + 2]; n++; }
+                int o = (y * W + x) * 3;
+                dst[o] = (byte)(r / n); dst[o + 1] = (byte)(g / n); dst[o + 2] = (byte)(b / n);
+            }
+        }
+        return dst;
+    }
+
     public void Dispose() => _session.Dispose();
 }
 
@@ -116,6 +179,36 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
         if (r.ExitCode != 0 || buf.Length < FaceDetector.W * FaceDetector.H * 3)
             throw new FFmpegException("顔検出用のフレーム抽出に失敗しました: " + FFmpeg.Tail(r.StdErr));
         return detector.Detect(buf, 0);
+    }
+
+    /// <summary>Faces in one frame found with <see cref="FaceDetector.DetectDetailed"/> on a copy whose long side is at most 1280 px.</summary>
+    public async Task<List<FaceBox>> DetectDetailedAtAsync(string video, double t, CancellationToken ct)
+    {
+        var detector = Detector();
+        using var ms = new MemoryStream();
+        var r = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", t.ToString("0.###", CultureInfo.InvariantCulture), "-i", video, "-map", "0:v:0", "-frames:v", "1",
+            "-vf", "scale=w='if(gte(iw,ih),min(1280,iw),-2)':h='if(gte(iw,ih),-2,min(1280,ih))'", "-f", "image2pipe", "-c:v", "ppm", "-"], ct, stdout: ms);
+        var buf = ms.ToArray();
+        if (r.ExitCode != 0 || !TryReadPpm(buf, out int width, out int height, out int offset))
+            throw new FFmpegException("顔検出用のフレーム抽出に失敗しました: " + FFmpeg.Tail(r.StdErr));
+        return detector.DetectDetailed(buf.AsSpan(offset, width * height * 3).ToArray(), width, height);
+    }
+
+    static bool TryReadPpm(byte[] buf, out int width, out int height, out int offset)
+    {
+        width = height = offset = 0;
+        var fields = new int[3]; int pos = 2, field = 0;
+        if (buf.Length < 2 || buf[0] != 'P' || buf[1] != '6') return false;
+        while (field < 3 && pos < buf.Length)
+        {
+            while (pos < buf.Length && char.IsWhiteSpace((char)buf[pos])) pos++;
+            int start = pos;
+            while (pos < buf.Length && char.IsAsciiDigit((char)buf[pos])) fields[field] = fields[field] * 10 + buf[pos++] - '0';
+            if (pos == start) return false;
+            field++;
+        }
+        (width, height, offset) = (fields[0], fields[1], pos + 1);
+        return field == 3 && fields[2] == 255 && width > 0 && height > 0 && buf.Length >= offset + width * height * 3;
     }
 }
 

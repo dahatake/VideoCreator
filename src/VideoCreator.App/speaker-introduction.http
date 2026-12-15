@@ -18,6 +18,13 @@ Content-Type: application/json
   ]
 }
 
+### Detect the people in the video: regions left to right and a start time showing everyone (does not change settings)
+POST {{baseUrl}}/api/assets/{{asset}}/speaker-people
+X-VideoCreator: 1
+Content-Type: application/json
+
+{ "duration": 4, "time": 0 }
+
 ### Save introductions alongside project generation settings (PUT replaces the settings)
 PUT {{baseUrl}}/api/projects/{{project}}/generation-settings
 X-VideoCreator: 1

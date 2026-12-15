@@ -2,7 +2,7 @@ import { trUi } from './i18n.js';
 
 export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, landscape, api, errorMessage }) {
   let selected = 0, image = null, frameRequest = 0, drag = null;
-  let search = null, candidate = null, autoTimer = null, seekTimer = null;
+  let search = null, candidate = null, autoTimer = null, seekTimer = null, detecting = null;
   const videos = assets.filter(a => a.media.width > 0 && a.media.height > 0);
   const group = root.closest('[data-group="speaker"]');
   const $ = selector => root.querySelector(selector);
@@ -38,6 +38,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       seek.value = max === null || !Number.isFinite(value.source_t) ? 0 : Math.max(0, Math.min(max, value.source_t));
     }
     for (const id of ['#speakerEarlier', '#speakerLater']) if ($(id)) $(id).disabled = max === null;
+    if ($('#speakerDetect')) $('#speakerDetect').disabled = !!detecting || !value.enabled || max === null;
     if (find) {
       find.disabled = !search && !canSearch();
       find.textContent = search ? trUi('speaker.cancelSearch') : trUi('speaker.findScene');
@@ -67,7 +68,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     search = active;
     syncControls();
     $('#speakerSearchMsg').textContent = trUi('speaker.searching');
-    const timeout = setTimeout(() => { active.timedOut = true; active.controller.abort(); }, 45000);
+    const timeout = setTimeout(() => { active.timedOut = true; active.controller.abort(); }, 90000);
     const detached = setInterval(() => { if (!root.isConnected) active.controller.abort(); }, 500);
     try {
       const result = await api(`/api/assets/${encodeURIComponent(value.asset_id)}/speaker-scene`, {
@@ -107,6 +108,55 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     } finally {
       clearTimeout(timeout); clearInterval(detached);
       if (search === active) { search = null; syncControls(); }
+    }
+  }
+  function cancelDetect() {
+    if (!detecting) return;
+    const active = detecting; detecting = null; active.controller.abort();
+    if ($('#speakerDetectMsg')) $('#speakerDetectMsg').textContent = '';
+    syncControls();
+  }
+  async function detectPeople() {
+    cancelSearch();
+    if (detecting || !available() || maxStart() === null) return;
+    const active = { controller: new AbortController(), timedOut: false, asset: value.asset_id, duration: value.duration };
+    const current = () => detecting === active && root.isConnected && value.asset_id === active.asset && value.duration === active.duration;
+    detecting = active;
+    syncControls();
+    $('#speakerDetectMsg').textContent = trUi('speaker.detecting');
+    const timeout = setTimeout(() => { active.timedOut = true; active.controller.abort(); }, 120000);
+    const detached = setInterval(() => { if (!root.isConnected) active.controller.abort(); }, 500);
+    try {
+      const result = await api(`/api/assets/${encodeURIComponent(value.asset_id)}/speaker-people`, {
+        method: 'POST', signal: active.controller.signal, body: { duration: value.duration, time: value.source_t },
+      });
+      if (!current()) return;
+      const people = Array.isArray(result?.people) ? result.people : [];
+      if (people.length === 0) {
+        $('#speakerDetectMsg').textContent = trUi(result?.cast > 0 ? 'speaker.peopleMissing' : 'speaker.noPeople', [result?.cast]);
+        return;
+      }
+      if (!Number.isFinite(result.time) || result.time < 0 || result.time > maxStart()) throw new Error(trUi('speaker.invalidSceneResponse'));
+      const previous = value.people;
+      value.people = people.map(({ x, y, width, height }, i) => ({ name: previous[i]?.name ?? '', title: previous[i]?.title ?? '', x, y, width, height }));
+      value.source_t = result.time;
+      selected = 0;
+      detecting = null;
+      render();
+      onChange();
+      $('#speakerDetectMsg').textContent = trUi('speaker.peopleFound', [people.length, result.time]) +
+        (result.cast > people.length ? ' ' + trUi('speaker.peopleMissing', [result.cast]) : '');
+    } catch (e) {
+      if (!current()) return;
+      if (active.controller.signal.aborted) {
+        if (active.timedOut) $('#speakerDetectMsg').textContent = trUi('speaker.detectTimeout');
+      } else {
+        const detail = typeof e.detail === 'string' ? ` (${e.detail})` : '';
+        $('#speakerDetectMsg').textContent = trUi('speaker.detectError', [errorMessage(e) + detail]);
+      }
+    } finally {
+      clearTimeout(timeout); clearInterval(detached);
+      if (detecting === active) { detecting = null; syncControls(); }
     }
   }
   function setTime(time) {
@@ -177,6 +227,9 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       <div id="speakerFields" class="stack" ${value.enabled ? '' : 'hidden'}>
         <p class="caption">${trUi('speaker.help')}</p>
         <label>${trUi('speaker.source')} <select id="speakerSource" class="native"><option value="">${trUi('speaker.choose')}</option>${videos.map(a => `<option value="${esc(a.id)}" ${value.asset_id === a.id ? 'selected' : ''}>${esc(a.path.split(/[\\/]/).pop())}</option>`).join('')}</select></label>
+        <button id="speakerDetect" type="button" class="native">${trUi('speaker.detect')}</button>
+        <p class="caption">${trUi('speaker.detectHelp')}</p>
+        <p id="speakerDetectMsg" class="caption" role="status"></p>
         <div class="row"><label>${trUi('speaker.time')} <input id="speakerTime" class="native" type="number" min="0" step="0.001" value="${esc(value.source_t)}"></label>
         <label>${trUi('speaker.duration')} <input id="speakerDuration" class="native" type="number" min="2" max="10" step="0.1" value="${esc(value.duration)}"></label></div>
         <label>${trUi('speaker.seek')} <input id="speakerSeek" type="range" min="0" max="0" step="0.001" style="width:100%"></label>
@@ -225,8 +278,8 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
   });
   root.addEventListener('change', event => {
     const input = event.target;
-    if (input.id === 'speakerEnabled') { value.enabled = input.checked; render(); }
-    else if (input.id === 'speakerSource') { cancelSearch(); value.asset_id = input.value; syncControls(); loadFrame(); scheduleAutoSearch(); }
+    if (input.id === 'speakerEnabled') { cancelDetect(); value.enabled = input.checked; render(); }
+    else if (input.id === 'speakerSource') { cancelSearch(); cancelDetect(); value.asset_id = input.value; syncControls(); loadFrame(); scheduleAutoSearch(); }
     else if (input.id === 'speakerTime') {
       const time = Number(input.value), max = maxStart();
       if (!input.value.trim() || !Number.isFinite(time) || time < 0 || max === null || time > max) {
@@ -239,7 +292,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       setTime(time); return;
     }
     else if (input.id === 'speakerSeek') { setTime(Number(input.value)); return; }
-    else if (input.id === 'speakerDuration') { cancelSearch(); value.duration = Number(input.value); syncControls(); }
+    else if (input.id === 'speakerDuration') { cancelSearch(); cancelDetect(); value.duration = Number(input.value); syncControls(); }
     else if (input.dataset.key) {
       selected = Number(input.closest('[data-person]').dataset.person);
       value.people[selected][input.dataset.key] = input.type === 'number' ? Number(input.value) / 100 : input.value;
@@ -255,6 +308,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       if ($('#speakerTime').getAttribute('aria-invalid') === 'true') $('#speakerFrameMsg').textContent = trUi('speaker.invalidTime');
       else loadFrame();
     }
+    else if (button.id === 'speakerDetect') detectPeople();
     else if (button.id === 'speakerFind') {
       if (search) cancelSearch(trUi('speaker.searchCancelled'));
       else findScene();
@@ -313,7 +367,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
     const active = available();
     if (active === wasAvailable) return;
     wasAvailable = active;
-    if (!active) { clearTimeout(seekTimer); cancelSearch(); clearFrame(); }
+    if (!active) { clearTimeout(seekTimer); cancelSearch(); cancelDetect(); clearFrame(); }
     else { loadFrame(); scheduleAutoSearch(); }
   };
 }

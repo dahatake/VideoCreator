@@ -204,6 +204,44 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Speaker_people_detection_finds_three_small_people_the_whole_frame_detector_misses()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("FFmpeg is required");
+        var source = Path.Combine(_root, "three-speakers.mp4");
+        // a wide 1080p shot: one person on the left (seated from 5 s) and two sitting close together on the right
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=0x404040:s=1920x1080:r=10:d=14",
+            "-loop", "1", "-framerate", "10", "-i", Path.Combine(Fixtures.Dir, "faces", "face1.jpg"),
+            "-loop", "1", "-framerate", "10", "-i", Path.Combine(Fixtures.Dir, "faces", "face2.jpg"),
+            "-filter_complex", "[1:v]scale=150:187,split[a][c];[2:v]scale=150:187[b];[0:v][a]overlay=480:300:enable='gte(t,5)'[x];[x][b]overlay=1260:310[y];[y][c]overlay=1560:300:shortest=1,format=yuv420p[v]",
+            "-map", "[v]", "-t", "14", "-c:v", "libx264", "-preset", "ultrafast", source], ct);
+        var media = await new MediaProbe(ff).ProbeAsync(source, ct);
+        var runtime = _app.Services.GetRequiredService<Runtime>();
+        Assert.True((await runtime.Faces.DetectAtAsync(source, 6, ct)).Count < 3);
+        var asset = new SourceAsset { Id = "three-speakers", ProjectId = _id, Path = source, Sha256 = "x", Media = media };
+        runtime.Store.Put(Kinds.Asset, asset.Id, _id, asset);
+
+        using var response = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-people", new { duration = 4, time = 0 }, ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal(3, result.GetProperty("cast").GetInt32());
+        Assert.InRange(result.GetProperty("time").GetDouble(), 5, 10);
+        var people = result.GetProperty("people").EnumerateArray()
+            .Select(p => (X: p.GetProperty("x").GetDouble(), W: p.GetProperty("width").GetDouble())).ToList();
+        Assert.Equal(3, people.Count);
+        foreach (var (person, faceCenter) in people.Zip(new[] { 555 / 1920d, 1335 / 1920d, 1635 / 1920d }))
+            Assert.InRange(faceCenter, person.X, person.X + person.W);
+        Assert.True(people[0].X + people[0].W <= people[1].X && people[1].X + people[1].W <= people[2].X);
+        Assert.Null(runtime.Store.Get<Project>(Kinds.Project, _id)!.GenerationSettings.SpeakerIntroduction);
+
+        using var notFound = await _http.PostAsJsonAsync("/api/assets/missing/speaker-people", new { duration = 4 }, ct);
+        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+        using var invalid = await _http.PostAsJsonAsync($"/api/assets/{asset.Id}/speaker-people", new { duration = 20 }, ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+    }
+
+    [Fact]
     public async Task Invalid_pattern_lists_are_rejected_without_overwriting_saved_settings()
     {
         var ct = TestContext.Current.CancellationToken;

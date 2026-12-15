@@ -27,6 +27,12 @@ public static class Api
     /// <summary>A sampled scene start, or null when no suitable scene was detected.</summary>
     public sealed record FindSpeakerSceneResponse(
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)] double? Time);
+    /// <summary>Per-person duration and the start the editor is looking at (kept when everyone is visible there).</summary>
+    public sealed record DetectSpeakerPeopleRequest(double Duration, double? Time);
+    /// <summary>People found in the video, left to right, at <see cref="Time"/> (null when nobody was found); <see cref="Cast"/> counts everyone seen in the samples.</summary>
+    public sealed record DetectSpeakerPeopleResponse(
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)] double? Time,
+        List<SpeakerSceneRegion> People, int Cast, int Samples);
     public sealed record Regenerate(string? Instruction, List<string>? ExcludeCandidateIds);
     public sealed record PatchPlan(List<PlanOp> Ops);
     /// <summary>A BGM file that could not be added (the others in the same upload still are).</summary>
@@ -779,7 +785,7 @@ public static class Api
             try
             {
                 var time = await SpeakerIntroductionPlanner.FindSceneAsync(a, req.Duration, regions,
-                    (t, token) => rt.Faces.DetectAtAsync(a.Registered().Path, t, token), ct);
+                    (t, token) => rt.Faces.DetectDetailedAtAsync(a.Registered().Path, t, token), ct);
                 return Results.Json(new FindSpeakerSceneResponse(time), Json.Options);
             }
             catch (FFmpegException ex)
@@ -789,6 +795,27 @@ public static class Api
         }).WithSummary("各登壇者の範囲に顔が映る元動画の場面を探す")
           .WithDescription("元動画の複数時刻をローカルで調べます。候補は自動適用せず、見つからない場合は time が null です。")
           .Produces<FindSpeakerSceneResponse>().Produces(404).Produces(422).Produces(503);
+        api.MapPost("/assets/{id}/speaker-people", async (Runtime rt, string id, DetectSpeakerPeopleRequest req, CancellationToken ct) =>
+        {
+            var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
+            if (a == null || !File.Exists(a.Registered().Path)) return Error(404, "E-NOT-FOUND", "素材がありません");
+            if (SpeakerIntroductionPlanner.ValidateSource(a, req.Duration) is { } error) return Error(422, "E-SPEAKER-INTRO", error);
+            if (!rt.Faces.Available)
+                return Error(503, "E-FACE-MODEL", "顔検出モデルがありません。設定またはツールを確認してください。");
+            try
+            {
+                var found = await SpeakerIntroductionPlanner.DetectPeopleAsync(a, req.Duration, req.Time,
+                    (t, token) => rt.Faces.DetectDetailedAtAsync(a.Registered().Path, t, token), ct);
+                return Results.Json(new DetectSpeakerPeopleResponse(found.People.Count > 0 ? found.Time : null,
+                    found.People.Select(p => new SpeakerSceneRegion(p.X, p.Y, p.Width, p.Height)).ToList(), found.Cast, found.Samples), Json.Options);
+            }
+            catch (FFmpegException ex)
+            {
+                return Error(422, ex.Code, "映像から人物を検出できませんでした。", ex.Message);
+            }
+        }).WithSummary("元動画から登壇者を検出し、人物ごとの範囲と開始時刻を提案する")
+          .WithDescription("元動画の複数時刻をローカルで調べ、繰り返し映る顔を人物とみなします。設定は変更しません。見つからない場合は time が null、people が空です。")
+          .Produces<DetectSpeakerPeopleResponse>().Produces(404).Produces(422).Produces(503);
         api.MapPatch("/assets/{id}", (Runtime rt, JobQueue q, string id, PatchAsset req) => rt.Store.Atomic<IResult>(() =>
         {
             var a = rt.Store.Get<SourceAsset>(Kinds.Asset, id);

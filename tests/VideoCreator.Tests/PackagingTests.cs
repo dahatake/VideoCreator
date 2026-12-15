@@ -134,6 +134,44 @@ public class PackagingTests : IAsyncLifetime
         Assert.NotNull(SpeakerIntroductionPlanner.ValidateSceneSearch(shortSource, 4, [regions[0] with { X = double.NaN }]));
     }
 
+    [Fact]
+    public async Task Detecting_people_finds_each_seated_person_and_ignores_hands_and_close_ups()
+    {
+        var source = new SourceAsset { Id = "a", ProjectId = "p", Path = "source.mp4", Sha256 = "x", Media = Fixtures.Landscape(120) };
+        // the reported layout: one person on the left, two sitting close together on the right
+        var seated = new[] { new FaceBox(.25, .30, .04, .07, .9), new FaceBox(.66, .31, .04, .07, .95), new FaceBox(.82, .30, .038, .07, .9) };
+        var hand = new FaceBox(.74, .62, .03, .05, .8);
+        var closeUp = new FaceBox(.45, .2, .12, .2, .99);
+        List<FaceBox> Frame(double t) =>
+            t is > 50 and < 51 ? [closeUp] :
+            t is > 30 and < 31 ? [.. seated, hand] :
+            t < 20 ? [seated[1], seated[2]] : [.. seated];
+        var detect = (double t, CancellationToken ct) => Task.FromResult(Frame(t));
+
+        var found = await SpeakerIntroductionPlanner.DetectPeopleAsync(source, 4, null, detect, Ct);
+        Assert.Equal(3, found.Cast);
+        Assert.Equal(SpeakerIntroductionPlanner.PeopleSamples, found.Samples);
+        Assert.Equal(20.174, found.Time);
+        Assert.Equal(3, found.People.Count);
+        for (int i = 0; i < 3; i++)
+        {
+            var (p, f) = (found.People[i], seated[i]);
+            Assert.InRange(f.Cx, p.X, p.X + p.Width);
+            Assert.InRange(f.Y, p.Y, f.Y);
+            Assert.True(p.Y + p.Height >= f.Y + f.H * 4, "the region reaches below the face to the upper body");
+            if (i > 0) Assert.True(found.People[i - 1].X + found.People[i - 1].Width <= p.X, "regions do not overlap");
+        }
+        var named = found.People.Select((p, i) => p with { Name = $"N{i}", Title = "T" }).ToList();
+        Assert.Null(SpeakerIntroductionPlanner.Validate(new SpeakerIntroduction { Enabled = true, AssetId = "a", SourceT = found.Time, People = named }, [source]));
+        // the existing scene search (each region holds a different face) agrees with the detected regions as soon as everyone is seated
+        Assert.Equal(20, await SpeakerIntroductionPlanner.FindSceneAsync(source, 4, found.People, detect, Ct));
+
+        Assert.Equal(60, (await SpeakerIntroductionPlanner.DetectPeopleAsync(source, 4, 60, detect, Ct)).Time);
+        Assert.Equal(20.174, (await SpeakerIntroductionPlanner.DetectPeopleAsync(source, 4, 10, detect, Ct)).Time);
+        var empty = await SpeakerIntroductionPlanner.DetectPeopleAsync(source, 4, 10, (_, _) => Task.FromResult(new List<FaceBox>()), Ct);
+        Assert.Equal((0, 0), (empty.People.Count, empty.Cast));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
