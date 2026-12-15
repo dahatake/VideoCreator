@@ -25,14 +25,14 @@
 | Cannot launch, missing tools (source edition) | Inspect `FAIL` in `.\run.cmd --check`; reinstall with `.\run.cmd --setup`. Ask administrators about offline/install restrictions |
 | Double-clicking the packaged exe shows “Windows protected your PC” | The packaged edition is not code-signed, so this may appear. Choose **More info** → **Run anyway**. If company rules do not allow running it, ask your administrator |
 | Double-clicking the packaged exe does not start a new copy | VideoCreator is already running with the same data folder (its icon is in the notification area). To prevent data corruption, a second copy does not start; it opens the running app's page in the browser instead. If the browser does not open, choose **Open VideoCreator** from the notification-area icon. If the app cannot start, a message shows the reason (packaged editions 1.2.2 and earlier close with a port-in-use error when started twice) |
-| The app keeps running after the browser is closed | This is by design: generation, exports, and previews run to the end on your PC. Running work is shown as RN runningR at the top of the page and on the notification-area icon. To stop the app, right-click the notification-area icon and choose **Quit**. Logs are in **Open the log folder** (the location is also shown in **Settings** → RRunning in the backgroundR). While work runs, the PC does not go to sleep on its own (closing the lid or pressing the power button still puts it to sleep) |
-| `az` is not found, or the connection test says to run `az login` first | After installing Azure CLI, reopen the terminal and then run `az login`. If it still appears, quit the app once from the notification area and start it again (a running app keeps using the PATH from before the installation) |
+| The app keeps running after the browser is closed | This is by design: generation, exports, and previews run to the end on your PC. Running work is shown under **Running jobs** at the top of the page (all projects; pause, resume, and cancel are there too) and on the notification-area icon. When a video's analysis or export ends, one notification per video says so, such as “The analysis of “…” has finished.” (also when it failed; clicking it opens that page). To stop the app, right-click the notification-area icon and choose **Quit**. Logs are in **Open the log folder** (the location is also shown in **Settings** → “Background running and start at sign-in”). While work runs, the PC does not go to sleep on its own (closing the lid or pressing the power button still puts it to sleep) |
+| `az` is not found, or the connection test says “Could not get a Microsoft Entra ID token” | After installing Azure CLI, reopen the terminal and then run `az login`. If it still appears, quit the app once from the notification area and start it again (a running app keeps using the PATH from before the installation) |
 | Settings shows “Unavailable: Microsoft Foundry is not connected yet.” | The connection has not been saved yet. It goes away when you **Test and save** Microsoft Foundry under **Settings → AI connections**. Packaged editions 1.2.2 and earlier show “Run scripts/setup.ps1.” instead, but the remedy is the same |
 | The exported video is landscape (1920×1080) | **Output orientation** was left at “Match the input” with a landscape video. For portrait, choose **Portrait 9:16 (1080×1920)** and create the candidates again |
 | Browser cannot connect | Use startup-log URL, default `http://127.0.0.1:8765/`; changed port means changed URL. Other PCs cannot connect by design |
 | Port already in use at launch | If another program is using the default port (8765), the app starts on a free local port and opens that URL (both packaged and source editions; packaged editions 1.2.2 and earlier do not switch automatically, so start with an option such as `--VideoCreator:Port=8766`). If the browser does not open, use the URL in the startup log. If VideoCreator is already running with the same data folder, a second copy does not start and that app's page opens instead |
 | `E-RIGHTS-REQUIRED` | Confirm every source's rights; separately confirm BGM/registered clips/images |
-| `E-ING-UNSUPPORTED` | Check path, real format, video track, 10-second–3-hour duration; renaming an extension does not fix encoding |
+| `E-ING-UNSUPPORTED` | Check path, real format, video track, a duration of at least 10 seconds and a short side of at least 360 px (videos over 3 hours only get a warning recommending a split); renaming an extension does not fix encoding |
 | Receive/copy failure | Check temporary/project free space; consider full-path reference for large sources |
 | `E-ASR-PROVIDER`, transcription connection failure or timeout | Check the endpoint under **Settings → AI connections** and run the connection test. Check the Internet, proxy and firewall, then create the candidates again after service is restored. For 401, also check `az login` to the resource's tenant |
 | Speech/OpenAI 403 | Ask administrator about user roles/network restrictions; management-plane access is not data-processing access |
@@ -47,11 +47,12 @@
 | P7/P10 fails | Check simultaneous sources, audio, roles, sync; distinguish screen/presenter for P10 |
 | Series fails | First confirm an AI connection (Microsoft Foundry or GitHub Copilot) in Settings; in LLM-free mode chapter headings cannot be written and generation stops with `E-TELOP-SUMMARY`. Then check speech source, supported pattern, count/duration; review within-topic split warnings |
 | “Preview is outdated” | Plan changes are saved; refresh preview before judging |
-| `E-NOT-APPROVED` | Review/approve unapproved videos. Batch errors list each video's reason (unapproved, modified, plan-QA failure, exporting); any failure starts nothing. Code is first applicable reason, matching single export |
+| `E-NOT-APPROVED` | Review/approve unapproved videos. Batch errors list each video's reason (no edit plan, unapproved, modified, Viva Engage image settings problem, plan-QA failure, exporting); any failure starts nothing. Code is first applicable reason, matching single export |
 | `E-EXPORT-BUSY` | Wait for that plan's export (individual/batch) |
 | `E-QA-HARDFAIL` | See QA table. Fix plan failures; inspect measurements/rendering for final-file failures. Batch lists failing checks by video |
 | `E-RND-FFMPEG` | Check free space, FFmpeg/filters, source existence, output permissions |
-| `E-PROJECT-BUSY`, cannot delete | Wait for generation/export; generation and queued exports can be canceled |
+| `E-PROJECT-BUSY`, cannot delete | Wait for generation/export; generation and exports can be canceled from **Running jobs** at the top of the page (paused work still counts as busy) |
+| `E-PROJECTS-MOVING` | Wait for the project-folder move to finish, then retry. During the move, API requests that change data are temporarily rejected |
 | `E-FILE-IN-USE` | Close apps holding project files and retry |
 | Storage move fails | Check running jobs, name collisions, space, nested destinations; read failed/remaining items |
 
@@ -70,7 +71,7 @@ Setup `--check` also makes connectivity requests. Obtain data-use authorization 
 | ID | Check | Action / limitations |
 |---|---|---|
 | H-01 | Duration | Short main content must fit pattern; total including inserts has separate rules. Adjust ranges/inserts. Series uses series duration |
-| H-02 | Resolution/aspect | Final 1080×1920; low-resolution preview is not final pass |
+| H-02 | Resolution/aspect | Final file matches the plan resolution (vertical 1080×1920 / horizontal 1920×1080); low-resolution preview is not final pass |
 | H-03 | Loudness | Final target −14 LUFS ±1 LU; silent sources may not satisfy it |
 | H-04 | True Peak | Final ≤−1 dBTP; adjust and remeasure |
 | H-05 | Caption safe area | Check placement/length/font; final measures actual rendering, not guide lines alone |
@@ -79,6 +80,7 @@ Setup `--check` also makes connectivity requests. Obtain data-use authorization 
 | H-08 | Unapproved captions/cards | Read and approve AI text or disable it |
 | H-09 | Asset rights | Confirm used footage/images/inserts; checkboxes are not legal proof |
 | H-10 | Masking (when configured) | Ensure manual edits did not restore masked terms. Applies to outputs, not anonymization of sources/cache/cloud inputs |
+| H-11 | Overlay / source speech alignment | Quote overlays must match consecutive words, numbers/units/targets and speaker in the speech; summary text is checked against the speech in its source span. A person still checks the meaning |
 | S-01 / S-02 / S-08 | Subtitle speed/line width/line-break rules | Shorten without changing meaning; check reading speed/natural breaks |
 | Other S checks | Hooks/decorations/black frames etc. | Compare messages/measurements/criteria with footage. Definitions: [QaEngine](../../src/VideoCreator.Core/Qa/QaEngine.cs) |
 
@@ -88,7 +90,7 @@ Failed final MP4s may move to project `rejected`; do not treat them as successfu
 
 ## Repairing distorted or dropped audio automatically
 
-When you add a video, a sound check runs in the background (about a minute even for a long recording; the file is never modified). What it finds appears under the video as a warning that starts with RPre-check: ...R.
+When you add a video, a sound check runs in the background (about a minute even for a long recording; the file is never modified). What it finds appears under the video as a warning such as “Pre-check: left channel has audio distortion — …” or “Pre-check: N dropout(s) (stretches of digital silence), …”.
 
 | Found | What it means | What happens when you generate |
 |---|---|---|
@@ -109,7 +111,7 @@ Nothing else is needed from you. **Just press Generate**: repair, then captions 
 | Location | Contents |
 |---|---|
 | DataDir (default `%LOCALAPPDATA%\VideoCreator`) | SQLite DB, transcript/signal cache, QA workspace, audio assets |
-| ProjectsDir (default VideoCreator in Windows Videos) | Per-project asset copies, previews, exports, card images |
+| ProjectsDir (default VideoCreator in Windows Videos) | Per-project asset copies, previews, exports, card images, and each project's `.videocreator\state.json` (a project snapshot; **Scan projects folder** in **Settings** restores projects that are not on this PC) |
 | External full-path references | Source/registered videos; separately back up files outside managed folders |
 
 Recommended: finish processing, stop the app, then back up DataDir, every actual project folder, and external references together. SQLite uses WAL: avoid copying only one live DB file. Backups contain audio, transcripts, personal paths; handle appropriately.
@@ -118,6 +120,6 @@ Change storage through Settings. Do not move leaves old projects in place. Move 
 
 If interrupted, record failed/remaining items and close locked files. Next startup recovers using `projects-move.json`. Do not manually delete the journal or change only DB absolute paths.
 
-Startup requeues unfinished generation and reuses available stage caches. **Unstarted final-export queues are in memory**, so interrupted batch exports are not guaranteed to resume. Check completed files and re-export remaining candidates.
+Startup requeues unfinished generation and reuses available stage caches. Final-export requests are also saved and are requeued in request order at the next startup as “Waiting to resume” (an interrupted export is rendered again from the start). Requests whose edit plan or project was deleted are dropped, so check completed files and re-export any missing candidates.
 ---
 

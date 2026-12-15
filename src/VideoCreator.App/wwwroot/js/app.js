@@ -6,7 +6,7 @@ import { layoutSvg, layoutPanel, assetChip, assetLetter } from './layout-preview
 import { initTips, helpSettingsHtml, wireHelpSettings, startTour, shouldAutoStartTour } from './help.js';
 import { wireSpeakerIntroduction } from './speaker-introduction.js';
 import { buildTimeline, timelineHtml, transportHtml, wireTimeline } from './review-timeline.js';
-import { startActivity, refreshActivity, backgroundSettingsHtml, wireBackgroundSettings } from './activity.js';
+import { startActivity, refreshActivity, backgroundSettingsHtml, wireBackgroundSettings, jobControlsHtml, wireJobControls } from './activity.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1161,11 +1161,6 @@ async function project(id, showSettings = false) {
         <h2 id="h-pat"><button type="button" class="step-toggle" aria-expanded="true" aria-controls="pattern-panel"><span>${trUi('m288')}</span><span class="step-toggle-icon" aria-hidden="true"></span></button></h2>
         <div class="step-content" id="pattern-panel">
         <div class="col-body stack">
-        <section class="stack" aria-labelledby="engage-image-title">
-          <h3 id="engage-image-title">${trUi('engageImage.title')}</h3>
-          ${field(trUi('engageImage.choice'), `<fluent-switch slot="input" id="engageImageChoice" ${opts.make_engage_image ? 'checked' : ''}></fluent-switch>`)}
-          <p class="caption" id="engage-image-help">${trUi('engageImage.help')}</p>
-        </section>
         <p class="caption">${trUi('patterns.multiHelp')}</p>
         <div class="grid" id="presets" role="group" aria-label="${trUi('m289')}">
           ${mainPresets.map(p => `
@@ -1244,6 +1239,12 @@ async function project(id, showSettings = false) {
           </div>
           <p class="caption" id="scopeDesc" aria-hidden="true">${scopeLabel[opts.scope]?.[1] ?? ''}</p>
           <p class="caption">${estimate ? (long ? trUi('m194') : trUi('m195')) : trUi('m196')}</p>`, { id: 'scopeBox' })}
+        ${group('proper-nouns', `${trUi('m295')} <span class="caption">（<span id="properNounCount"></span>${trUi('m293')}</span>`, `
+          <p class="caption">${trUi('m296')}</p>
+          <div id="properNounRows" class="stack"></div>
+          <div class="row"><fluent-button id="addProperNoun" type="button" size="small">${trUi('m297')}</fluent-button><fluent-button id="saveProperNouns" type="button" appearance="primary" size="small">${trUi('m277')}</fluent-button></div>
+          <div id="properNounsMsg" role="status" aria-live="polite"></div>`,
+          { open: false, id: 'properNounsDetails', titleId: 'proper-nouns-heading' })}
         ${group('sound', trUi('m178'), `
           <label class="caption">BGM <select class="native" id="bgm">
             <option value="auto" ${opts.bgm === 'auto' ? 'selected' : ''}>${trUi('m215')}</option><option value="none" ${opts.bgm === 'none' ? 'selected' : ''}>${trUi('m041')}</option>
@@ -1284,6 +1285,9 @@ async function project(id, showSettings = false) {
             </form></details>`)}
         ${group('speaker', trUi('speaker.sectionTitle'), `
           <div id="speakerIntroduction" class="stack"></div>`, { open: false })}
+        ${group('engage', trUi('engageImage.title'), `
+          ${field(trUi('engageImage.choice'), `<fluent-switch slot="input" id="engageImageChoice" aria-describedby="engage-image-help" ${opts.make_engage_image ? 'checked' : ''}></fluent-switch>`)}
+          <p class="caption" id="engage-image-help">${trUi('engageImage.help')}</p>`, { titleId: 'engage-image-title' })}
         ${group('pack', trUi('m225'), `
           ${(() => {
             const sign = (v, d) => v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(d)}`;
@@ -1397,15 +1401,6 @@ async function project(id, showSettings = false) {
       <p class="caption">${trUi('m294')}</p>
       <div id="patternList"></div>
       <div id="patternMsg" role="status" aria-live="polite"></div>
-    </section>
-    <section class="card" aria-labelledby="proper-nouns-heading" style="margin-top:16px">
-      <details id="properNounsDetails">
-        <summary id="proper-nouns-heading"><b>${trUi('m295')}</b> <span class="caption">（<span id="properNounCount">${d.project.proper_nouns?.length ?? 0}</span>${trUi('m293')}</span></summary>
-        <p class="caption" style="margin-top:8px">${trUi('m296')}</p>
-        <div id="properNounRows" class="stack"></div>
-        <div class="row" style="margin-top:8px"><fluent-button id="addProperNoun" type="button" size="small">${trUi('m297')}</fluent-button><fluent-button id="saveProperNouns" type="button" appearance="primary" size="small">${trUi('m277')}</fluent-button></div>
-        <div id="properNounsMsg" role="status" aria-live="polite"></div>
-      </details>
     </section>`;
   document.body.classList.add('fit');
   const panels = $$('.cols-steps > .step-col');
@@ -1577,6 +1572,7 @@ async function project(id, showSettings = false) {
         opts.tsukkomi ? trUi('m326', [shortOnly ? trUi('m177') : { telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327'),
     ].join(trUi('m329')));
     set('speaker', isShortOnly() ? trUi('short.notUsed') : opts.speaker_introduction.enabled ? trUi('speaker.summary', [opts.speaker_introduction.people.length]) : trUi('m323'));
+    set('engage', opts.make_engage_image ? trUi('engageImage.on') : trUi('engageImage.off'));
     set('analysis', reuseAnalysis ? trUi('m334') : trUi('m335'));
   };
   $$('.setgroup').forEach(g => g.addEventListener('toggle', () => {
@@ -2277,7 +2273,7 @@ async function job(jobId) {
           ${failed ? '' : `<p id="jobMsg" aria-live="polite"></p>
             <div id="stepBox" class="progress-row" hidden><span id="stepLabel" class="caption"></span><fluent-progress-bar id="stepBar" max="100" aria-label="${trUi('m406')}"></fluent-progress-bar><span id="stepPct" class="caption pct"></span></div>`}
           <ol id="stages" class="job-stages" role="list">${stages.map(({ key, label }) => `<li class="stage" data-stage="${key}"><span class="dot" aria-hidden="true"></span><span>${label}</span><span class="caption stage-status"></span></li>`).join('')}</ol>
-          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `<fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
+          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `<fluent-button id="pause">${trUi('act.pause')}</fluent-button><fluent-button id="resume" appearance="primary" hidden>${trUi('act.resume')}</fluent-button><fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
           ${failed ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
         </section>
         <section class="card"><h2>${trUi('m413')}</h2>
@@ -2303,6 +2299,31 @@ async function job(jobId) {
         if (!gone() && cancel.isConnected) { notice.innerHTML = errorBar(e); cancel.disabled = false; }
       }
     });
+    for (const act of ['pause', 'resume']) {
+      const btn = $(`#${act}`);
+      btn?.addEventListener('click', async () => {
+        btn.disabled = true;
+        const notice = $('#cancelMsg');
+        notice.innerHTML = '';
+        try {
+          await api(`/api/jobs/${jobId}/${act}`, { method: 'POST' });
+          if (!gone() && btn.isConnected && act === 'pause' && !paused) notice.innerHTML = info(trUi('job.pausing'));
+        } catch (e) {
+          if (!gone() && btn.isConnected) notice.innerHTML = errorBar(e);
+        } finally { if (btn.isConnected) btn.disabled = false; }
+      });
+    }
+  };
+  // A paused job shows where it stopped: the stage its progress had reached, marked as paused.
+  let paused = false;
+  const stageAt = progress => stages.findLast(({ start }) => (progress ?? 0) * 100 >= start)?.key ?? stages[0]?.key;
+  const setPaused = (p, u) => {
+    paused = p;
+    const pause = $('#pause'), resume = $('#resume'), notice = $('#cancelMsg');
+    if (pause) pause.hidden = p;
+    if (resume) resume.hidden = !p;
+    if (notice) notice.innerHTML = p ? info(trUi('act.pausedHere')) : '';
+    if (p) update({ ...u, stage: last.stage && stages.some(s => s.key === last.stage) ? last.stage : stageAt(u.progress) }, trUi('act.s.paused'));
   };
   // Keep the progress elements mounted between SSE updates.
   let stepKey = null, stepT0 = 0;
@@ -2355,7 +2376,7 @@ async function job(jobId) {
   };
   let last = { stage: j.status, progress: j.progress, message: j.message };
   skeleton(null);
-  update(last);
+  if (j.status === 'paused') setPaused(true, last); else update(last);
   const timer = setInterval(updateElapsed, 1000);
   const es = new EventSource(`/api/jobs/${jobId}/events`);
   es.onmessage = async (ev) => {
@@ -2372,6 +2393,8 @@ async function job(jobId) {
       setSteps(1, 1, stepLinks);
       return;
     }
+    if (u.stage === 'paused') { setPaused(true, u); return; }
+    if (paused) setPaused(false);
     last = u;
     update(u);
   };
@@ -2463,12 +2486,13 @@ function videoName(x) { return x.candidate.series?.label ?? trUi('m435', [x.cand
 function videoStatus(x) {
   const e = x.export;
   if (e && (e.state === 'queued' || e.state === 'rendering')) return { key: 'exporting', label: trUi('m462'), color: 'informative' };
+  if (e?.state === 'paused') return { key: 'exportPaused', label: trUi('act.s.paused'), color: 'warning' };
   if (x.approval?.stale) return { key: 'stale', label: trUi('m463'), color: 'warning' };
   if (x.approval && x.final_render_id) return { key: 'exported', label: trUi('m464'), color: 'success' };
   if (x.approval) return { key: 'approved', label: trUi('m465'), color: 'brand' };
   return { key: 'todo', label: trUi('m466'), color: 'informative' };
 }
-const isReviewed = (x) => ['approved', 'exported', 'exporting'].includes(videoStatus(x).key);
+const isReviewed = (x) => ['approved', 'exported', 'exporting', 'exportPaused'].includes(videoStatus(x).key);
 // the review queue: the next unapproved video after the current one (wrapping), never the current one itself; null = back to the list to export
 function nextToReview(list, epId) {
   const i = list.findIndex(x => x.candidate.edit_plan_id === epId);
@@ -2509,6 +2533,7 @@ function approvalBlock(x, name, readOnly = false) {
     <div class="appr-msg" aria-live="polite"></div>
     <div class="progress-row exp-row" hidden><span class="caption exp-label"></span><fluent-progress-bar max="100" aria-label="${trUi('m477', [esc(name)])}"></fluent-progress-bar><span class="caption pct exp-pct"></span></div>
     <p class="caption exp-text" aria-live="polite"></p>
+    <div class="act-ctl exp-ctl"></div>
   </div>`;
 }
 function batchBox() {
@@ -2529,7 +2554,8 @@ function wireApprovals(j, list, deliverables = false) {
   let timer = null;
   const block = (cid) => main.querySelector(`.approval[data-cand="${CSS.escape(cid)}"]`);
   const approved = (x) => x.approval && !x.approval.stale;
-  const active = (x) => x.export && (x.export.state === 'queued' || x.export.state === 'rendering');
+  // a paused export still holds its request: the video cannot be re-approved or exported again until it is resumed or cancelled
+  const active = (x) => x.export && ['queued', 'rendering', 'paused'].includes(x.export.state);
   const setHtml = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
   const progressSig = (all) => all.map(x => `${x.candidate.id}:${videoStatus(x).key}`).join(',');
   let progressKey = progressSig(list);
@@ -2562,8 +2588,8 @@ function wireApprovals(j, list, deliverables = false) {
       if (pick.disabled && pick.checked) pick.checked = false;
     }
     const e = x.export, row = el.querySelector('.exp-row'), bar = row.querySelector('fluent-progress-bar');
-    row.hidden = !active(x);
-    if (active(x)) {
+    row.hidden = !active(x) || e.state === 'paused';
+    if (active(x) && e.state !== 'paused') {
       const pct = e.state === 'rendering' && typeof e.progress === 'number' ? Math.round(e.progress * 100) : 0;
       bar.setAttribute('value', String(pct));
       el.querySelector('.exp-label').textContent = e.state === 'queued' ? trUi('m487') : trUi('m462');
@@ -2571,13 +2597,27 @@ function wireApprovals(j, list, deliverables = false) {
     }
     const last = x.final_render_id ? `<a href="#/render/${esc(x.final_render_id)}">${trUi('m488')}</a>` : '';
     setHtml(el.querySelector('.exp-text'),
-      e?.state === 'queued' ? `${trUi('m489')}<fluent-button size="small" class="exp-cancel" data-render="${esc(e.render_id)}">${trUi('m490')}</fluent-button>`
+      e?.state === 'queued' ? trUi('m489')
+      : e?.state === 'paused' ? esc(trUi('act.exportPausedHere'))
       : e?.state === 'rendering' ? esc(e.step ? trUi('m491', [serverText(e.step)]) : jobMessage(e))
       : e?.state === 'failed' ? `<span class="fail">${trUi('m493')}</span> <a href="#/render/${esc(e.render_id)}">${trUi('m494')}</a>${last ? trUi('m492', [last]) : ''}`
       : e?.state === 'cancelled' ? trUi('m496', [last ? trUi('m495', [last]) : ''])
       : x.final_render_stale ? `<span class="warnc">${trUi('m497')}</span>`
       : last ? trUi('m498', [last])
       : deliverables ? trUi('deliverables.notYet', [`<a href="#/ep/${esc(x.candidate.edit_plan_id)}">${trUi('m008')}</a>`]) : '');
+    const ctl = el.querySelector('.exp-ctl');
+    if (ctl) {
+      const acts = e?.state === 'paused' ? ['resume', 'cancel'] : active(x) ? ['pause', 'cancel'] : [];
+      const sig = `${e?.render_id ?? ''}:${acts.join(',')}`;
+      if (ctl.dataset.sig !== sig && !(ctl.dataset.confirm === '1' && acts.includes('cancel'))) {
+        const hadFocus = ctl.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+        ctl.dataset.sig = sig;
+        delete ctl.dataset.confirm;
+        ctl.innerHTML = jobControlsHtml(acts, `${trUi('act.k.export')} ${el.dataset.name}`);
+        if (hadFocus) (ctl.querySelector(`[data-act="${hadFocus}"]`) ?? ctl.querySelector('button'))?.focus();
+      }
+      ctl.dataset.render = e?.render_id ?? '';
+    }
     const result = el.closest('.export-item')?.querySelector('.export-result');
     if (result) {
       const id = x.final_render_stale ? '' : x.final_render_id ?? '';
@@ -2593,7 +2633,7 @@ function wireApprovals(j, list, deliverables = false) {
     const row = $('#batchRow');
     if (!row) return;
     if (!xs.length) { row.hidden = true; return; }
-    const val = (x) => x.export.state === 'rendering' ? (x.export.progress ?? 0) : x.export.state === 'queued' ? 0 : 1;
+    const val = (x) => x.export.state === 'rendering' ? (x.export.progress ?? 0) : ['queued', 'paused'].includes(x.export.state) ? 0 : 1;
     // withdrawn items are not part of the work any more; failed ones are finished (shown separately)
     const work = xs.filter(x => x.export.state !== 'cancelled');
     const pct = work.length ? Math.round(100 * work.reduce((a, x) => a + val(x), 0) / work.length) : 0;
@@ -2628,12 +2668,11 @@ function wireApprovals(j, list, deliverables = false) {
       updateButton();
     });
     el.querySelector('.exp-pick')?.addEventListener('change', updateButton);
-    el.querySelector('.exp-text').addEventListener('click', async (ev) => {
-      const cancel = ev.target.closest?.('.exp-cancel'); if (!cancel) return;
-      cancel.disabled = true;
-      try { await api(`/api/renders/${encodeURIComponent(cancel.dataset.render)}/cancel`, { method: 'POST' }); }
-      catch (err) { el.querySelector('.appr-msg').innerHTML = errorBar(err); }
-      await refresh().catch(() => { });
+    const ctl = el.querySelector('.exp-ctl');
+    if (ctl) wireJobControls(ctl, {
+      kind: 'export', target: () => ctl.dataset.render, confirmText: () => trUi('act.confirmExport'),
+      onDone: () => { el.querySelector('.appr-msg').innerHTML = ''; refresh().catch(() => { }); },
+      onError: err => { el.querySelector('.appr-msg').innerHTML = errorBar(err); refresh().catch(() => { }); },
     });
   }
   $('#pickAll')?.addEventListener('click', () => {
@@ -3762,15 +3801,30 @@ async function exportView(renderId) {
     } else {
       if (!$('#expBar')) {
         main.innerHTML = `<h1>${trUi('m722')}</h1><section class="card"><p id="expMsg" aria-live="polite"></p>
-          <div class="progress-row"><span class="caption">${trUi('m404')}</span><fluent-progress-bar id="expBar" max="100" aria-label="${trUi('m723')}"></fluent-progress-bar><span id="expPct" class="caption pct"></span></div>
+          <div class="progress-row" id="expRow"><span class="caption">${trUi('m404')}</span><fluent-progress-bar id="expBar" max="100" aria-label="${trUi('m723')}"></fluent-progress-bar><span id="expPct" class="caption pct"></span></div>
           <p class="caption" id="expStep"></p>
+          <div class="act-ctl" id="expCtl"></div><div id="expCtlMsg" class="caption act-msg" role="status"></div>
           <p class="caption">${trUi('m724')}</p></section>`;
+        wireJobControls($('#expCtl'), {
+          kind: 'export', target: renderId, confirmText: () => trUi('act.confirmExport'),
+          onDone: () => { $('#expCtlMsg').textContent = ''; poll().catch(() => { }); },
+          onError: e => { $('#expCtlMsg').textContent = errorMessage(e); },
+        });
       }
-      $('#expMsg').textContent = jobMessage(s);
+      const paused = s.state === 'paused';
+      $('#expMsg').textContent = paused ? trUi('act.exportPausedHere') : jobMessage(s);
+      $('#expRow').hidden = paused;
       const bar = $('#expBar');
       if (typeof s.progress === 'number') { bar.setAttribute('value', String(Math.round(s.progress * 100))); $('#expPct').textContent = `${Math.round(s.progress * 100)}%`; }
       else { bar.removeAttribute('value'); $('#expPct').textContent = ''; }
       $('#expStep').textContent = s.step ? trUi('m491', [serverText(s.step)]) : '';
+      const ctl = $('#expCtl'), acts = paused ? ['resume', 'cancel'] : ['pause', 'cancel'], sig = acts.join(',');
+      if (ctl.dataset.sig !== sig && ctl.dataset.confirm !== '1') {
+        const hadFocus = ctl.contains(document.activeElement);
+        ctl.dataset.sig = sig;
+        ctl.innerHTML = jobControlsHtml(acts, trUi('act.k.export'));
+        if (hadFocus) ctl.querySelector('button')?.focus();
+      }
     }
   };
   await poll();

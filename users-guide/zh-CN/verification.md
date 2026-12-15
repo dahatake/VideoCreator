@@ -16,7 +16,7 @@
 node scripts\verify-localized-docs.mjs
 ```
 
-2026-11-17 的验证记录覆盖 **14 个原文×4 种语言＝56 个 Markdown、35 个 SVG**。[verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) 会验证包括未跟踪新文档在内的文件清单、译文结构与需求 ID、本地链接与锚点，以及同一文档的四语言切换，并输出实际数量。界面 SVG 的语法、内嵌 PNG、标题和说明是否存在，由随附的 [validate.mjs](../tools/validate.mjs) 验证（同时执行译文检查）。
+2026-11-17 的验证记录覆盖 **14 个原文×4 种语言＝56 个 Markdown、35 个 SVG**。[verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) 会验证包括未跟踪新文档在内的文件清单、译文结构与需求 ID、本地链接与锚点，以及同一文档的四语言切换，并输出实际数量。所有 SVG（界面与示意图）的语法、内嵌 PNG、标题和说明是否存在以及文字是否溢出，由随附的 [validate.mjs](../tools/validate.mjs) 验证（同时执行译文检查）。
 
 ```powershell
 node users-guide\tools\validate.mjs
@@ -74,7 +74,7 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 |---|---|
 | [seed.cs](../tools/seed.cs) | 在空目录中创建 260 秒合成视频（测试图案＋正弦波）、项目“guide-demo”和转写缓存 |
 | [capture.mjs](../tools/capture.mjs) | 操作专用实例截取各界面，输出叠加红框和编号的 SVG。同时验证生成、最终 QA、8 个输出键以及无 AI 时系列会停止，最后显示 `PASS` |
-| [validate.mjs](../tools/validate.mjs) | 检查 SVG 语法、内嵌 PNG、标题和说明、禁止外部引用，以及译文文档结构 |
+| [validate.mjs](../tools/validate.mjs) | 检查 SVG 语法、内嵌 PNG、标题和说明、禁止外部引用和脚本、文字溢出、Edge 渲染，以及译文文档结构 |
 
 ### 1. 前提
 
@@ -102,7 +102,7 @@ dotnet run --file users-guide\tools\seed.cs -- C:\Temp\VideoCreatorGuideCapture
 dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
 ```
 
-然后在新的 PowerShell 中执行以下命令。不要指定正在运行的应用或真实项目的 DataDir。请使用没有残留额外 Dictionary 环境变量等实际使用覆盖设置的终端。由于直接从构建输出启动，还需指定 `ASPNETCORE_ENVIRONMENT=Development` 以解析静态文件（wwwroot）。
+然后在新的 PowerShell 中执行以下命令。不要指定正在运行的应用或真实项目的 DataDir。请使用没有残留额外 Dictionary 环境变量等实际使用覆盖设置的终端。由于直接从构建输出启动，还需指定 `ASPNETCORE_ENVIRONMENT=Development` 以解析静态文件（wwwroot）。为使设置界面的截图读取 `appsettings.json` 中的连接设置，请先进入 `src\VideoCreator.App` 再启动（从仓库根目录启动时不会读取，设置界面的截图会失败）。
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
@@ -115,7 +115,8 @@ $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
 $env:VideoCreator__Asr__Model = 'standard'
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
+Set-Location src\VideoCreator.App
+..\..\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
 端口被占用时请指定其他端口，并同步修改之后的 URL。LLM 已禁用，ASR 读取 fixture 缓存。即使缓存不一致，也只会在 loopback 的未使用端口上失败，而不会连接外部服务。
@@ -131,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs 会拒绝非 loopback 的 URL，并以灰色遮盖用户配置文件路径。最后显示 `PASS (zh-CN): …` 即为成功。切换语言时，请停止应用，并使用新的空目录从 seed 重新开始。截图完成后，在启动终端按 Ctrl+C，并删除专用目录和构建输出。
+capture.mjs 会拒绝非 loopback 的 URL，并以灰色遮盖仓库和用户配置文件路径。最后显示 `PASS (zh-CN): …` 即为成功。切换语言时，请停止应用，并使用新的空目录从 seed 重新开始。截图完成后，在启动终端按 Ctrl+C（Windows 版常驻通知区域；如果未停止，请右键单击通知区域中的 VideoCreator 图标并选择“退出”），并删除专用目录和构建输出。
 
 ## 更新检查清单
 

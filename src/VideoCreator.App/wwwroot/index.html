@@ -21,7 +21,27 @@
     </a>
     <span class="appbar-sub" data-i18n="shell.subtitle">長尺動画からショートを自動編集</span>
     <span class="spacer"></span>
-    <details id="activity" class="activity" hidden><summary aria-live="polite"></summary><div class="activity-pop"><ul></ul><p class="caption" data-i18n="act.note">ブラウザーを閉じても、これらの処理は PC 上で続きます。</p></div></details>
+    <div id="activity" class="activity" data-state="idle">
+      <button id="activity-btn" class="activity-btn" type="button" aria-expanded="false" aria-controls="activity-panel" aria-label="実行中のジョブ">
+        <svg class="activity-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true" focusable="false">
+          <path d="M3 5h7M3 10h5M3 15h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <circle class="activity-ring" cx="14.5" cy="10" r="3.6" stroke="currentColor" stroke-width="1.6" opacity=".35"/>
+          <path class="activity-arc" d="M14.5 6.4a3.6 3.6 0 0 1 3.6 3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span class="activity-label" data-i18n="act.title">実行中のジョブ</span>
+        <span class="activity-count" hidden></span>
+      </button>
+      <span id="activity-live" class="sr-only" aria-live="polite"></span>
+      <section id="activity-panel" class="activity-pop" role="dialog" aria-modal="false" aria-labelledby="activity-title" hidden>
+        <div class="act-head"><h2 id="activity-title" data-i18n="act.title">実行中のジョブ</h2><span class="act-summary caption"></span></div>
+        <p class="act-empty caption" data-i18n="act.empty">実行中のジョブはありません。Step 2 の分析や書き出しを始めると、ここに表示されます。</p>
+        <ul class="act-jobs"></ul>
+        <h3 class="act-other-head" data-i18n="act.otherHead" hidden>そのほかの処理</h3>
+        <ul class="act-other"></ul>
+        <p class="act-pause-note caption" data-i18n="act.pauseNote" hidden>一時停止すると処理を止めて PC を空けます。再開すると、分析は終わった工程から続け、書き出しは最初からやり直します。</p>
+        <p class="caption" data-i18n="act.note">ブラウザーを閉じても、これらの処理は PC 上で続きます。</p>
+      </section>
+    </div>
     <span id="provider" class="provider" aria-live="polite"></span>
     <fluent-button id="settings-btn" appearance="subtle" aria-label="設定" data-i18n="shell.settings" data-i18n-aria="shell.settings">設定</fluent-button>
     <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-checked="false" aria-labelledby="theme-toggle-label">

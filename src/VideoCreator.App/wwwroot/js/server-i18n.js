@@ -81,7 +81,7 @@ export function jobMessage(job) {
   const labels = {
     queued: 'server.queued', ingesting: 'm010', transcribing: 'm011', analyzing: 'm012',
     selecting: 'm013', planning: 'm014', previewing: 'm015',
-    ready: 'm378', done: 'm378', failed: 'm379', cancelled: 'm380', rendering: 'm462',
+    ready: 'm378', done: 'm378', failed: 'm379', cancelled: 'm380', rendering: 'm462', paused: 'act.s.paused',
   };
   return serverText(job.message, labels[state] ? trUi(labels[state]) : undefined);
 }

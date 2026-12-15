@@ -6,7 +6,7 @@
 
 [Start](start.md) / [Guide index](README.md) / [Detailed overview](overview.md) / [For engineers](technical-reference.md)
 
-A local web app that automatically finds highlights and produces **vertical shorts (1080×1920)** with subtitles and emphasis captions: choose a long video, then **choose an editing pattern**.
+A local web app that automatically finds highlights and produces **vertical shorts (1080×1920)** with subtitles and emphasis captions: choose a long video, then **choose an editing pattern**. (“Output orientation” matches the input by default, so landscape sources produce landscape 1920×1080; you can also force Portrait 9:16.)
 
 ## Documentation
 
@@ -28,13 +28,13 @@ Choose a language to open its complete document map. The map groups the user gui
 | Windows 10/11 (x64 / ARM64), Internet, storage | Install prerequisites and launch with `run.cmd` | A local web app in your PC's browser |
 | An authorized MP4 / MOV / MKV / WebM (10 seconds–3 hours); speech if you need subtitles | Create a project, add assets, confirm rights | Source analysis and timestamped transcription |
 | **Your own** Azure Speech-compatible resource, endpoint, and permissions; a Microsoft Foundry deployment or signed-in Copilot CLI for AI selection | Choose a pattern, check costs and destinations, generate | Up to three short candidates and low-resolution previews (sometimes fewer than three) |
-| Time to review | Check subtitles, sound, framing; revise and export | Vertical MP4 (1080×1920, H.264/AAC), SRT, ASS, edit-plan JSON, three thumbnails, proposed posting metadata |
+| Time to review | Check subtitles, sound, framing; revise and export | MP4 (portrait 1080×1920 / landscape 1920×1080, H.264/AAC), SRT, ASS, edit-plan JSON, three thumbnails, proposed posting metadata |
 
 ![From preparation to deliverables](images/overview.svg)
 
 Start with **one video + P4 “Clip (long video → 30 seconds)” + Standard narrowing**. Series mode divides the whole source into installments rather than selecting highlights (it requires an AI connection—Microsoft Foundry or GitHub Copilot—because AI writes chapter headings). Try BGM, multiple cameras, opening clips, and transitions after successfully exporting your first video.
 
-> **Important:** Although this is a local web app, it normally sends audio to Azure Speech for subtitles. “Do not use LLM” / “No-LLM mode” does not mean completely offline. Rights checkboxes and automatic QA do not guarantee actual authorization, faithful content, or compliance with posting-platform rules. Example endpoints belong to the distributor: replace them with your own. Setup does not create Azure resources or rewrite endpoints.
+> **Important:** Although this is a local web app, it normally sends audio to Azure Speech for subtitles. “Do not use LLM” / “No-LLM mode” does not mean completely offline. Rights checkboxes and automatic QA do not guarantee actual authorization, faithful content, or compliance with posting-platform rules. Example endpoints belong to the distributor: replace them with your own. Setup does not create Azure resources or rewrite endpoints by default (only `run.cmd --provision-azure` creates resources with azd and supplies their endpoints through environment variables; `appsettings.json` is never rewritten).
 
 ### Display language and video language
 
@@ -71,7 +71,7 @@ Screenshots embed actual app captures in SVG. Their subtitles are test data, not
 | | |
 |---|---|
 | Assets | Drag/drop or full path; ffprobe validation (VFR, rotation, missing audio); mandatory rights confirmation |
-| Transcription | Azure AI Speech **Fast Transcription** (word timestamps, diarization, phrase lists, keyless authentication) |
+| Transcription | Azure AI Speech **Fast Transcription** (word timestamps, diarization, phrase lists; keyless authentication by default, API key optional) |
 | Selection | Microsoft Foundry (**Structured Outputs**) or **GitHub Copilot (SDK invokes the CLI installed on the OS)**. Long sources are signal-filtered, split, and reranked. Falls back to audio excitement when selection fails |
 | Editing | Sentence-boundary snapping, duration adjustment, cold opens (highlight teasers), silence jump cuts + punch-ins, 9:16 blurred backgrounds |
 | Captions | Japanese line-breaking rules (no initial particles/small kana, balanced two-way splits), emphasis, hooks, headings, automatic shrinking to prevent overflow |
@@ -79,11 +79,11 @@ Screenshots embed actual app captures in SVG. Their subtitles are test data, not
 | Output | MP4 (H.264/AAC), SRT, edit-plan JSON, ASS, three thumbnails, proposed posting metadata |
 | Series | **Requires an AI connection** (AI writes chapter headings; without it generation stops with `E-TELOP-SUMMARY`). Specify **2–20 parts or a duration per part (e.g. 15 minutes)**; immediately see an estimated part length (after estimated silence removal when a transcript exists). The whole source receives the same subtitles, emphasis, jump cuts, vertical framing, and QA, divided into **first/last parts (a middle part for three; episode n for four or more)**. Boundaries follow **topics**, not the clock: AI chapters, lexical/semantic embedding changes, and topic-transition expressions. **Topic boundaries are the primary candidates; modest duration imbalance is preferable to breaking a topic.** Only insufficient boundaries trigger a warning and length-first fallback. Dynamic programming combines topic and **discourse boundaries** (complete preceding sentences, whether the next sentence depends on the previous one—“so,” “because,” etc.—laughter endings, fades/cuts), to produce the requested count and balanced lengths. Avoids unfinished speech (“…but,” “this is a little…”); pauses recover sentence endings missing punctuation. Warns about within-topic splits and incomplete endings; see [implementation §§14–15](docs/IMPLEMENTATION.md). Each part contains “highlight teaser → recap → main content with chapter headings → continuation notice and next-part teaser.” Metadata includes YouTube-eligible chapters and series-link placeholders (no #Shorts for videos longer than three minutes) |
 | Opening / closing | Register a folder of channel **opening/closing videos** under “3. Edit settings.” Filenames containing Opening / Closing identify roles; matching 9:16 or 16:9 variants are selected automatically. Rights confirmation is mandatory. The opening follows the highlight teaser; the closing comes last. Volume is matched to the main video, then the whole output is normalized to −14 LUFS. **Clips smaller than the output (1080×1920) are enhanced once during registration**: lanczos enlargement plus only contour details from Real-ESRGAN AI super-resolution. VMAF/XPSNR measured on that same clip must show better source fidelity than lanczos before enhancement is used. Runs in the background; approximately 1–2 minutes per clip on GPU |
-| Reaction freeze cards | After a P3 AI reaction or at a topic transition, insert a **2–3 second (default 2.5 s) card that pauses footage and source audio**. A registered image (or original background panel) fills the screen; text pops in, card-specific BGM plays, then the video resumes. AI derives **the audience's reaction** (“Come on!”, “Awesome!”, sympathy/praise/reactions) from adjacent scenes; fixed phrases are used without AI. Choose Auto (default), overlay reaction captions (no freeze), or Cards. Auto freezes only after completed utterances with a pause; ongoing exchanges, proximity to another card, or total freeze time above 10% use overlays instead. Notes explain the choice. AI text blocks export until approved. Review lets you edit, approve, or individually disable text. Subtitles, sound effects, and chapters shift automatically by inserted durations; normal subtitles do not appear over cards. **P3** follows measurements of reference variety videos: its cards are a silent pause (off-white with dark static text, no BGM or effect, at most one scene-change card per video), the text is the editor's calm comment without 「！」 (ending in 「。」), and overlays appear in a red box at the lower right 0.6 s after the line (or on the cut right after it) for 2.4 s ([implementation and verification](docs/IMPLEMENTATION.md)) |
+| Reaction freeze cards | After a P3 AI reaction or at a topic transition, insert a **2–3 second (default 2.5 s) card that pauses footage and source audio**. A registered image (or original background panel) fills the screen; text pops in, card-specific BGM plays, then the video resumes. AI derives **the audience's reaction** (“Come on!”, “Awesome!”, sympathy/praise/reactions) from adjacent scenes; fixed phrases are used without AI. Choose Automatic (recommended; default), overlay reaction captions (no freeze), or Cards. Auto freezes only after completed utterances with a pause; ongoing exchanges, proximity to another card, or total freeze time above 10% use overlays instead. Notes explain the choice. AI text blocks export until approved. Review lets you edit, approve, or individually disable text. Subtitles, sound effects, and chapters shift automatically by inserted durations; normal subtitles do not appear over cards. **P3** follows measurements of reference variety videos: its cards are a silent pause (off-white with dark static text, no BGM or effect, at most one scene-change card per video), the text is the editor's calm comment without 「！」 (ending in 「。」), and overlays appear in a red box at the lower right 0.6 s after the line (or on the cut right after it) for 2.4 s ([implementation and verification](docs/IMPLEMENTATION.md)) |
 | Automatic multi-asset synchronization | Synchronize cameras/screen recordings of the same scene from **audio with subframe precision**. Searches the entire recording despite start times minutes apart, handles audio tracks starting later than video, and measures/corrects **clock drift (ppm)** in long recordings. Accepts only agreement across multiple windows; shows offset (ms), drift, matching-window count. Assets without audio use capture timestamps and show warnings |
 | Screen explanation (P10) | Automatically distinguishes **PC screen recording + presenter camera** using low motion and face presence, with reasoning displayed. During screen activity or screen-referencing speech (“here,” “click”), uses **screen + circular presenter inset** (two people on the presenter camera get one inset each, top-left and top-right, as on a TV show; three people seated apart get one each, top-left, top-centre and top-right); during idle screens, switches to **full-screen presenter**. Vertical output **automatically zooms/pans to the active area** for readable text, positions the inset away from active/text-dense areas, and keeps captions off the screen ([implementation and verification](docs/IMPLEMENTATION.md)) |
 
-All **P1–P11 editing patterns** are available, including BGM/SFX, reaction/onomatopoeia captions, face-following vertical framing, multicamera switching, screen + inset, presenter + slide PiP, beat synchronization, and fast-forward ([presets](../../presets)). Long-source narrowing (Economy / Standard / Full text) is selectable in the UI. See [P11 details](docs/IMPLEMENTATION.md) for scene approval, original-slide replacement and layout limits.
+All **P1–P14 editing patterns** are available, including BGM/SFX, reaction/onomatopoeia captions, face-following vertical framing, multicamera switching, screen + inset, presenter + slide PiP, beat synchronization, and fast-forward; besides P12 “ショート動画（縦 9:16）” (short video, vertical), P13 “ニュース（キャスター＋資料）” (news: anchor + materials) and P14 “デモ動画（ライブデモの解説）” (demo video: live-demo walkthrough) target landscape 16:9 ([presets](../../presets)). Long-source narrowing (Economy / Standard / Full text) is selectable in the UI. See [P11 details](docs/IMPLEMENTATION.md) for scene approval, original-slide replacement and layout limits.
 
 In “2. Choose a pattern”, select multiple patterns to create candidates for each in one action. They run sequentially, with separate progress and results. The displayed cost is an estimate for one pattern, not the total for multiple selections.
 
@@ -93,7 +93,7 @@ Without a card image, choose **Create / Do not create** under **“Create transi
 
 During “Generate,” export, and “Update preview,” bars show **overall progress** and **the running subtask's progress**. Proxy creation, shot detection, preview composition, and export measure FFmpeg `-progress` (output time / output duration); overall progress never moves backward. Transcription/AI selection use an indeterminate animated bar rather than invented percentages. Measured subtasks also estimate remaining time from elapsed time. Preview-refresh progress is available at `GET /api/editplans/{id}/preview/progress` ([progress.http](../../src/VideoCreator.App/progress.http)).
 
-In the candidate list of step “Review & edit” (also series), click **“Approve this content”** per candidate, then batch-export **one or several** approved selections with “Export approved videos”. Approval records an edit-plan SHA-256 fingerprint, approver, and time. Changes in Review produce “Modified after approval (reapproval required)” and block export. Hard-QA failures cannot be approved. Batch export validates every selection first: if any is unapproved, modified, exporting, or failing, **none starts**, and reasons appear. Export proceeds sequentially by rank (part order for series), using the approved snapshot even if edited while queued. Each candidate shows progress, completed-video links, or failure reasons. Queued exports can be canceled; active exports finish to avoid partial files. Individual exports from the per-video review screen remain available ([exports.http](../../src/VideoCreator.App/exports.http)). Exported videos, subtitles, thumbnails, and posting text are checked in the last step, “Deliverables” (view-only; it never starts an export).
+In the candidate list of step “Review & edit” (also series), click **“Approve this content”** per candidate, then batch-export **one or several** approved selections with “Export approved videos”. Approval records an edit-plan SHA-256 fingerprint, approver, and time. Changes in Review produce “Modified after approval (reapproval required)” and block export. Hard-QA failures cannot be approved. Batch export validates every selection first: if any is unapproved, modified, exporting, or failing, **none starts**, and reasons appear. Export proceeds sequentially by rank (part order for series), using the approved snapshot even if edited while queued. Each candidate shows progress, completed-video links, or failure reasons. Exports can be paused, resumed, or canceled whether queued or rendering (partial files are never published; a resumed export renders again from the start). Running and paused analyses and exports from every project are listed together under **Running jobs** at the top of the page. Individual exports from the per-video review screen remain available ([exports.http](../../src/VideoCreator.App/exports.http)). Exported videos, subtitles, thumbnails, and posting text are checked in the last step, “Deliverables” (view-only; it never starts an export).
 
 In **Settings → Project storage**, type a folder or select it with the OS “Choose folder…” dialog, then explicitly choose **Move everything / Do not move** (no default). “Review details” lists projects, other files, total size, same-drive status, free space, and problems before applying. Same-drive moves rename directories; cross-drive moves copy, verify file counts/sizes, then remove originals. Stored absolute paths to moved assets are rewritten in one transaction; historical FFmpeg command records stay unchanged. Name collisions, insufficient space, nested/self/project-folder destinations, or generation/export in progress prevent any move. A locked item stops the process and lists moved and retained items. After interruption, startup automatically recovers from data-folder `projects-move.json`. With Do not move, deleting a project still recycles its original folder ([projects-dir.http](../../src/VideoCreator.App/projects-dir.http)). Each project folder also keeps its state as `.videocreator\state.json` and small analysis results such as transcripts under `.videocreator\cache`, written automatically a few seconds after a change (paths inside the folder are stored relative). Copy the projects folder to another computer and set it there under Settings → Project storage; projects not yet registered on that device are restored at startup. Use **Scan projects folder** to review snapshots and add a missing project. If the project already exists on this device, choose **Merge** or **Overwrite** explicitly: merge keeps this device's value for matching record IDs and adds folder-only records; overwrite asks for confirmation and atomically replaces only that project's registered data. Neither option deletes media files or unrelated projects. When a shared snapshot has changed, automatic saving waits for your choice instead of overwriting it. Running jobs, app-wide BGM, opening/closing videos, and settings or connections are not included. Source videos outside the folder are listed as not found after loading—copy them to the same place or add them again.
 
@@ -106,7 +106,7 @@ File selection/drag-and-drop in “1. Choose assets” supports large MOVs above
 ## Requirements
 
 - Windows 10/11 (x64 / ARM64) and Internet. **`run.cmd` installs the other software automatically** (below).
-- Azure (required for transcription/subtitles; AI selection optional): one Microsoft Foundry (Azure AI Services) resource and the `Cognitive Services Speech User` role for the user. AI selection additionally needs a compatible model deployment and the `Cognitive Services OpenAI User` role. Keyless authentication uses an Azure CLI or equivalent sign-in. See the [quickstart](quickstart.md#2-install-3-steps) and [Azure access](azure-access.md).
+- Azure (required for transcription/subtitles; AI selection optional): one Microsoft Foundry (Azure AI Services) resource and the `Cognitive Services Speech User` role for the user. AI selection additionally needs a compatible model deployment and the `Cognitive Services OpenAI User` role. Keyless authentication (the default) uses an Azure CLI or equivalent sign-in; Settings also offers API key authentication (keys are encrypted with DPAPI on Windows and cannot be stored on other OSes). See the [quickstart](quickstart.md#2-install-3-steps) and [Azure access](azure-access.md).
 - For GitHub Copilot: signed-in GitHub Copilot CLI (install with `run.cmd --setup --with-copilot`).
 
 ## Setup and launch
@@ -114,7 +114,7 @@ File selection/drag-and-drop in “1. Choose assets” supports large MOVs above
 **Easy launch (Windows):** double-click root `run.cmd` (or run `.\run.cmd` in a terminal).
 
 1. First run installs/configures missing prerequisites; later runs perform quick checks.
-2. Every launch builds current sources, starts the app, then opens <http://127.0.0.1:8765/> in the **installed/configured Windows default browser** (or the configured-port URL). `run.cmd` explicitly enables browser launch; it installs no browser and creates no profiles. Failure to open shows a warning/URL. Build failure, `--check`, and `--no-start` launch neither app nor browser.
+2. Every launch builds current sources, starts the app, then opens <http://127.0.0.1:8765/> in the **installed/configured Windows default browser** (or the configured-port URL; if 8765 is in use, another free port is used and opened). If the app from the same location is already running, its page opens without rebuilding. `run.cmd` explicitly enables browser launch; it installs no browser and creates no profiles. Failure to open shows a warning/URL. Build failure, `--check`, and `--no-start` launch neither app nor browser.
 3. The app stays in the notification area (right end of the taskbar) and keeps working after you close the browser or the `run.cmd` window. To stop it, right-click the VideoCreator icon in the notification area and choose [Quit].
 
 **Install (Windows):** run `.\install.ps1` in the repository root to install the required tools, build Release, and create a Start Menu shortcut to the current checkout. It is safe to re-run. Use `.\install.ps1 -SkipAzure` to skip the Azure checks, `.\install.ps1 -NonInteractive` to suppress prompts, and `.\install.ps1 -WithAudioRepair` to also prepare the audio-repair environment. This sets up the source edition; it does not copy the repository elsewhere or change the default data/project folders.
@@ -124,13 +124,14 @@ First-run [scripts/setup.ps1](../../scripts/setup.ps1) runs under built-in Windo
 | Component | Method |
 |---|---|
 | .NET SDK 10 satisfying `global.json` | winget; without winget, official `dotnet-install.ps1` installs per user without administrator access |
-| FFmpeg, Japanese font, face detector, enhancement model | [scripts/get-tools.ps1](../../scripts/get-tools.ps1) downloads to `tools/`; model hashes verified |
+| FFmpeg, fonts (M PLUS 1p for Japanese, Noto Sans CJK SC/KR for Chinese/Korean), face detector, enhancement model | [scripts/get-tools.ps1](../../scripts/get-tools.ps1) downloads to `tools/`; model hashes verified |
 | Azure CLI | winget, or official MSI with administrator prompt |
 | Azure sign-in | Opens `az login` if not signed in |
 | Azure connectivity | **Minimal requests with real tokens** to configured Speech/OpenAI (one-second silent transcription, short response); checks HTTP responses. For 403 (missing roles), displays assignment command and assigns to the user on consent |
 | GitHub Copilot CLI | Optional; installed only with `--with-copilot` |
+| Azure resource creation | Optional; only with `--provision-azure`. Installs the Azure Developer CLI (azd) with winget and runs `azd provision` to create resource group `rg-<env>`, an AI Services account, chat/embedding deployments and your Speech/OpenAI roles. Endpoints are written as `VideoCreator__…` environment variables in `tools\setup-env.cmd`; `appsettings.json` is not modified |
 
-Results show `OK` / `INSTALLED` / `WARN` / `FAIL`. Any `FAIL` prevents launch. Azure issues are `WARN`: the app starts, but subtitles will not work.
+Results show `OK` / `INSTALLED` / `SKIP` / `WARN` / `FAIL`. Any `FAIL` prevents launch. Azure connectivity/sign-in issues are `WARN`: the app starts, but subtitles will not work (failing to install the Azure CLI is `FAIL`).
 
 | Command | Behavior |
 |---|---|
@@ -138,6 +139,7 @@ Results show `OK` / `INSTALLED` / `WARN` / `FAIL`. Any `FAIL` prevents launch. A
 | `run.cmd --check` | Inspect without changing anything (includes Azure connectivity) |
 | `run.cmd --setup` | Repeat setup then launch (after role assignments or PC changes) |
 | `--with-copilot` / `--with-audio-repair` / `--assign-roles` / `--skip-azure` / `--non-interactive` / `--no-start` | Install Copilot CLI / prepare audio repair in advance / assign missing roles without confirmation / skip Azure / no prompts or sign-in windows / setup only |
+| `--provision-azure` [`--azure-location <region>`] [`--azure-env <name>`] | Create Azure resources with azd before launch (default region `southeastasia`, environment name `videocreator`) |
 
 The app uses `DefaultAzureCredential`. A different Visual Studio account may take precedence; set `AZURE_TOKEN_CREDENTIALS=AzureCliCredential` to force Azure CLI credentials.
 
@@ -150,6 +152,14 @@ dotnet run --project src/VideoCreator.App -c Release
 ```
 
 Started with `dotnet run`, the log shows in that terminal, and pressing Ctrl+C or closing the terminal stops the app. Starting the exe with `--console` opens a console that shows the log (close it or press Ctrl+C to stop). However the app is started, the log is also saved in `logs` in the data folder (7 days).
+
+### App launch options
+
+| Option | Behavior |
+|---|---|
+| `--background` | Starts in the notification area without opening a browser; used for sign-in startup and restart after updates |
+| `--console` | Opens a console for logs. Closing it or pressing Ctrl+C also stops the app |
+| `--prepare-audio` | Prepares the audio-repair runtime and exits. Stop any app instance using the same data folder first |
 
 Configure the `VideoCreator` section of `src/VideoCreator.App/appsettings.json`.
 
@@ -178,11 +188,11 @@ The packaged edition runs without an installer or a separate .NET SDK, FFmpeg or
 1. Install Azure CLI and sign in (Windows: `winget install -e --id Microsoft.AzureCLI`, then reopen the terminal and run `az login`; macOS: `brew install azure-cli` → `az login`).
    The required roles are the same as in [Requirements](#requirements). Azure CLI is not needed if you use API key authentication. Copilot selection additionally needs a signed-in Copilot CLI.
 2. Download the one file for your OS / CPU from [Releases](https://github.com/dahatake/VideoCreator/releases/latest).
-3. On Windows, double-click the exe (if SmartScreen appears, choose [More info] → [Run anyway]). The default browser opens <http://127.0.0.1:8765/>. The app stays in the notification area and keeps generating and exporting after you close the browser. To stop it, right-click the notification-area icon and choose [Quit] (you are asked first while work is running). Starting at sign-in can be chosen in **Settings** → RRunning in the backgroundR (off by default).
+3. On Windows, double-click the exe (if SmartScreen appears, choose [More info] → [Run anyway]). The default browser opens <http://127.0.0.1:8765/> (another free port is used if 8765 is busy). The app stays in the notification area and keeps generating and exporting after you close the browser. To stop it, right-click the notification-area icon and choose [Quit] (you are asked first while work is running). Starting at sign-in can be chosen in **Settings** → “Background running and start at sign-in” (off by default).
 4. In the app, open **Settings → AI connections**, select your Microsoft Foundry resource (**Choose from Azure**) and choose **Test and save**. The connection is saved to `%LOCALAPPDATA%\VideoCreator\ai-settings.json` and takes priority over `appsettings.json`.
    To distribute a settings file instead, place `appsettings.json` in the same folder as the executable and set `VideoCreator:Llm:Endpoint` / `Llm:Deployment` (or set `Llm:Provider` to `copilot` / `none`). Captions use Speech on the same resource.
 
-The packaged edition needs no setup script ([scripts/setup.ps1](../../scripts/setup.ps1) installs the .NET SDK, FFmpeg and other tools and builds the source edition; the packaged edition bundles them). Before you connect, Settings shows “Microsoft Foundry is not connected yet” (1.2.2 and earlier: “Run scripts/setup.ps1.”); step 4 resolves either message. Starting the app again while it is running does not start a second copy; it opens the running app's page instead (so that two apps never use the same `DataDir`).
+The packaged edition needs no setup script ([scripts/setup.ps1](../../scripts/setup.ps1) installs the .NET SDK, FFmpeg and other tools and builds the source edition; the packaged edition bundles them). Before you connect, Settings shows “Microsoft Foundry is not connected yet” (older releases, tag v1.2.2 and earlier: “Run scripts/setup.ps1.”); step 4 resolves either message. Starting the app again while it is running does not start a second copy; it opens the running app's page instead (so that two apps never use the same `DataDir`).
 
 On macOS, launch from Terminal so `az` is found on PATH:
 
@@ -237,7 +247,7 @@ Release steps:
 dotnet test --project tests\VideoCreator.Tests --filter-class R*VersionTestsR
 dotnet build src\VideoCreator.App -c Release
 # Verify a running app's API and Settings in Edge (requires ui dependencies)
-node ui\verify-version.mjs http://127.0.0.1:8765 1.0.0
+node ui\verify-version.mjs http://127.0.0.1:8765 0.9.0
 # Produce distribution artifacts only if needed
 dotnet publish src\VideoCreator.App -c Release
 # Prerelease example (omit VersionSuffix for stable releases)
@@ -260,7 +270,7 @@ cd ui; npm ci; node e2e.mjs ..\path\to\video.mp4 # Running-app E2E; headless OS 
 ```
 src/VideoCreator.Core   Ingest, signals, ASR, selection, constraint solver, captions, ASS, renderer, QA, SQLite storage
 src/VideoCreator.App    ASP.NET Core (127.0.0.1 only) + Fluent 2 Web Components UI
-presets/                P1–P11 editing patterns (JSON; adjustable without app updates)
+presets/                P1–P14 editing patterns (JSON; adjustable without app updates)
 tests/                  xUnit v3
 ui/                     Fluent UI bundle (esbuild), icon generation, E2E
 spikes/                 Small verification programs
@@ -271,10 +281,10 @@ Design principle (PRD §6.1): **AI decides; the renderer builds deterministicall
 ## Security
 
 - Listens only on 127.0.0.1, without authentication (single-user local use). Host validation prevents DNS rebinding; mutating APIs require `X-VideoCreator: 1` (cross-site requests cannot send it). CSP enabled.
-- Keyless Azure (`DefaultAzureCredential`); local authentication disabled on resources.
-- Only audio and transcript text go to cloud services, not video frames.
+- Keyless Azure by default (`DefaultAzureCredential`); if you choose API key authentication, keys are encrypted with Windows DPAPI (never stored on other OSes). Resources created by `--provision-azure` (`infra/main.bicep`) have local authentication disabled.
+- Data sent to cloud services depends on the feature and settings. For captions, extracted source audio is sent to Microsoft Foundry Speech; its connection test sends one second of synthetic silence. Depending on the feature, highlight selection and text generation send all or part of the transcript, user instructions, edit-plan details or audio-signal summaries to the selected Microsoft Foundry or GitHub Copilot service. If embeddings are enabled, transcript sentences are sent to the Foundry embedding model. Proper-noun checking and the news ticker use web search based on transcript text; search terms or relevant text are sent to the search service used by that AI connection. Viva Engage image generation sends a text prompt containing the post and topic to Foundry text/image models. These features do not upload the source video or its frames. Speech transcription still sends audio when LLM use is disabled. Web search may be processed outside the organization’s compliance boundary.
 - FFmpeg starts with an argument array, without a shell. ASS control characters are escaped. Writes are confined to project directories.
 
 ## License
 
-MIT ([LICENSE](../../LICENSE)). Intended font M PLUS 1p uses SIL Open Font License; FFmpeg (BtbN GPL build) uses GPL; Real-ESRGAN realesr-animevideov3 enhancement model (Xintao Wang) uses BSD 3-Clause. These are downloaded by `scripts/get-tools.ps1`, not included in the repository.
+MIT ([LICENSE](../../LICENSE)). Intended fonts M PLUS 1p and Noto Sans CJK SC/KR use SIL Open Font License; FFmpeg (BtbN GPL build on Windows, martin-riedl.de GPL build on macOS) uses GPL; the UltraFace face detector uses MIT; Real-ESRGAN realesr-animevideov3 enhancement model (Xintao Wang) uses BSD 3-Clause. These are downloaded by `scripts/get-tools.ps1`, not included in the repository.

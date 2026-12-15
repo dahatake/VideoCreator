@@ -17,7 +17,7 @@
 
 ### 用于 Viva Engage 的 AI 图像
 
-在“[设置]”界面的 Microsoft Foundry 中，选择或输入图像模型（GPT Image / FLUX-1.1-pro 等 OpenAI 兼容 Images API）的部署名称，也可以从 Azure Resource Manager 找到的部署中选择。Foundry 连接同时支持 Entra ID 和 API 密钥。在“1 编辑设置”的模式列中只需用开关选择生成／不生成。默认为“不生成”，设置保存在项目中。图像是导出产物，因此不是按生成编辑计划的任务的值，而是按**导出时的项目设置**（`PipelineRunner.EngageImageSettings`）判定（生成后再启用也无需重新生成）。即使聊天连接的是 Copilot，图像也使用 Foundry 连接。不使用 LLM 的模式下无法生成。
+在“[设置]”界面的 Microsoft Foundry 中，选择或输入图像模型（GPT Image / FLUX-1.1-pro 等 OpenAI 兼容 Images API）的部署名称，也可以从 Azure Resource Manager 找到的部署中选择。Foundry 连接同时支持 Entra ID 和 API 密钥。在“1 编辑设置”界面“3. 编辑设置”的“Viva Engage AI 图片”组中，只需用开关选择生成／不生成。默认为“不生成”，设置保存在项目中。图像是导出产物，因此不是按生成编辑计划的任务的值，而是按**导出时的项目设置**（`PipelineRunner.EngageImageSettings`）判定（生成后再启用也无需重新生成）。即使聊天连接的是 Copilot，图像也使用 Foundry 连接。不使用 LLM 的模式下无法生成。
 
 直接使用导出时生成的 Viva Engage 帖子，并追加“主持人和员工正兴奋地谈论这个话题”的动漫风格、居中构图的指示（这就是指定提示词）。由于 FLUX 等模型只理解英语，会先用已配置的 LLM 把指定提示词改写为英语场景描述（不含品牌名和文字）再发送（没有 LLM 或失败时按指定提示词原样发送）。尺寸先请求 5:1 的 1440×288，若只支持固定尺寸的模型（GPT Image）以 400/422 拒绝，则改为请求 1536×1024。无论哪种，都通过保持纵横比的缩放和居中裁剪生成 **1000×200 px 的 PNG**，并把指定提示词和实际发送的提示词记录到 `.engage-image.json`。不更改视频剪辑的缩略图。
 

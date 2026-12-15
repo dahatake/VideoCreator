@@ -20,7 +20,7 @@ public sealed class TrayIcon(ActivityHub hub, AutoStart autoStart, IHostApplicat
     SessionWindow? _window;
     SynchronizationContext? _ui;
     string _url = "";
-    ActivitySnapshot _last = new(0, 0, []);
+    string? _balloonTarget;
 
     public void Start(string url)
     {
@@ -52,6 +52,9 @@ public sealed class TrayIcon(ActivityHub hub, AutoStart autoStart, IHostApplicat
             Show(hub.Current);
             _icon.Visible = true;
             hub.BusyChanged += OnBusy;
+            hub.Completed += OnCompleted;
+            _icon.BalloonTipClicked += (_, _) => { if (_balloonTarget is { } t) Shell(_url.TrimEnd('/') + "/" + t); };
+            _icon.BalloonTipClosed += (_, _) => _balloonTarget = null;
             life.ApplicationStopping.Register(() => _ui.Post(_ => { if (_icon != null) _icon.Visible = false; WinForms.Application.ExitThread(); }, null));
             FirstRunTip();
             WinForms.Application.Run();
@@ -60,6 +63,7 @@ public sealed class TrayIcon(ActivityHub hub, AutoStart autoStart, IHostApplicat
         finally
         {
             hub.BusyChanged -= OnBusy;
+            hub.Completed -= OnCompleted;
             _icon?.Dispose();
             _window?.DestroyHandle();
         }
@@ -67,15 +71,29 @@ public sealed class TrayIcon(ActivityHub hub, AutoStart autoStart, IHostApplicat
 
     void OnBusy(ActivitySnapshot s) => _ui?.Post(_ => Show(s), null);
 
+    void OnCompleted(ActivityCompletion c) => _ui?.Post(_ => Notify(c), null);
+
     void Show(ActivitySnapshot s)
     {
         if (_icon == null) return;
         _icon.Text = s.Busy > 0 ? Trim($"VideoCreator — {string.Format(Text.Running, s.Busy)}") : "VideoCreator";
         _window?.SetBusy(s.Busy);
-        // tell the user when the long work they left running (generation or export) is done
-        if (s.Busy == 0 && _last.Items.Any(i => i.Kind is "job" or "export" or "export-queued"))
-            _icon.ShowBalloonTip(5000, "VideoCreator", Text.AllDone, WinForms.ToolTipIcon.Info);
-        _last = s;
+    }
+
+    /// <summary>One balloon per finished step of one video (not per internal stage, and not whenever everything happens to go idle); a click opens its page.</summary>
+    void Notify(ActivityCompletion c)
+    {
+        if (_icon == null) return;
+        var text = Text.Completed(c.Step, Shorten(c.ProjectName), c.Ok);
+        log.LogInformation("Notified: {Text}", text);
+        _balloonTarget = c.Target;
+        _icon.ShowBalloonTip(8000, "VideoCreator", text, c.Ok ? WinForms.ToolTipIcon.Info : WinForms.ToolTipIcon.Warning);
+    }
+
+    static string Shorten(string name)
+    {
+        name = name.Trim();
+        return name.Length <= 60 ? name : name[..59] + "…";
     }
 
     void RefreshMenu()
@@ -223,7 +241,20 @@ public sealed class TrayIcon(ActivityHub hub, AutoStart autoStart, IHostApplicat
             "{0} task(s) are running. Quitting interrupts them (exports start again the next time VideoCreator starts). Quit anyway?",
             "有 {0} 项处理正在运行。退出会中断它们（导出会在下次启动时重新开始）。仍要退出吗？",
             "작업 {0}개가 실행 중입니다. 종료하면 중단됩니다(내보내기는 다음 시작 시 다시 실행). 종료할까요?");
-        public static string AllDone => T("実行中の処理がすべて終わりました。", "Everything that was running has finished.", "所有正在运行的处理均已完成。", "실행 중이던 작업이 모두 끝났습니다.");
+        /// <summary>「…」動画の分析／書き出しが終わりました (or could not be completed). An empty name falls back to just the step.</summary>
+        public static string Completed(string step, string name, bool ok)
+        {
+            bool analysis = step == "analysis";
+            string ja = name.Length > 0 ? $"「{name}」動画の" : "動画の", en = name.Length > 0 ? $" of “{name}”" : "",
+                zh = name.Length > 0 ? $"“{name}”视频的" : "视频的", ko = name.Length > 0 ? $"「{name}」 동영상의 " : "동영상의 ";
+            return (analysis, ok) switch
+            {
+                (true, true) => T($"{ja}分析が終わりました。", $"The analysis{en} has finished.", $"{zh}分析已完成。", $"{ko}분석이 끝났습니다."),
+                (true, false) => T($"{ja}分析を完了できませんでした。", $"The analysis{en} could not be completed.", $"{zh}分析未能完成。", $"{ko}분석을 완료하지 못했습니다."),
+                (false, true) => T($"{ja}書き出しが終わりました。", $"The export{en} has finished.", $"{zh}导出已完成。", $"{ko}내보내기가 끝났습니다."),
+                _ => T($"{ja}書き出しを完了できませんでした。", $"The export{en} could not be completed.", $"{zh}导出未能完成。", $"{ko}내보내기를 완료하지 못했습니다."),
+            };
+        }
         public static string FirstRun => T("VideoCreator は通知領域で動いています。ブラウザーを閉じても生成・書き出しは続きます。終了はこのアイコンの右クリック メニューから。",
             "VideoCreator keeps running in the notification area: generation and exports go on after you close the browser. Quit from this icon's menu.",
             "VideoCreator 在通知区域中运行：关闭浏览器后生成和导出仍会继续。可通过此图标的右键菜单退出。",

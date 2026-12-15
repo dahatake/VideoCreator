@@ -29,9 +29,11 @@ Use the `VideoCreator` section of [appsettings.json](../../src/VideoCreator.App/
 | Llm.TenantId | Azure Identity default if unset; tenant for Entra ID. The UI-saved connection takes precedence |
 | Llm.Provider | `azure-openai`: `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | Empty / `gpt-chat-latest`; use your deployment name |
+| Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / empty. The first is the embedding used to find where the subject changes when splitting a series (empty = vocabulary only); the second is the optional image deployment that creates the Viva Engage banner |
 | Llm.CopilotCliPath / CopilotModel | CLI autodetection / default model if unset |
 | Llm.SingleCallCharBudget | `12000`; character budget for Standard splitting, not a token limit |
 | Dictionary | `[]`; proper nouns for ASR phrase lists and unsupported-token checks |
+| AudioRepair | Automatic sound repair (`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`). See "Sound pre-check and automatic repair" in the [technical reference](technical-reference.md) |
 
 Example: another port, no AI selection (Speech still needs configuration).
 
@@ -73,6 +75,7 @@ Variables apply to that PowerShell process and its children; reset in a new term
 | Diagnostics | GET `/health` | FFmpeg/missing filters/ASR/LLM/models; configuration/detection, not guaranteed cloud connectivity |
 | Settings | GET / PUT `/settings` | Read / switch LLM, e.g. `{"llm_provider":"none"}` |
 | Foundry connection | POST `/settings/ai/foundry/test`, PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`; auth is `entra` or `key` (`api_key`). Tests chat, embeddings if given, and caption transcription (one second of synthetic silence); a failing caption step fails the test. Captions have no connection of their own and use this resource. Blocked when LLM-disabled mode is forced |
+| Copilot connection | POST `/settings/ai/copilot/models`, POST `/settings/ai/copilot/test`, PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}` (`auth` is `user` / `token`; token auth uses `github_token`). models lists selectable models, test checks the connection without saving, PUT saves only when the test passes. Not available when LLM use is fixed off |
 | Azure resource list | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}` (optional). Reads ARM with the signed-in Entra ID identity and returns `subscriptions`, `accounts` (`endpoint`, `speech`, `foundry`, `key_auth_disabled`, `custom_domain`, `can_transcribe`/`can_chat`/`can_embed`; `null` when permissions cannot be read) and `issues` (subscriptions that could not be listed). Never reads keys. Failures return 422 (`arm_unauthorized`/`arm_forbidden`/`entra_signin`, etc.) |
 | Settings drafts | GET `/settings/drafts`; PUT/DELETE `/settings/drafts/{foundry\|copilot\|projects_dir}` | Unapplied Settings input. GET returns only sections with a draft. PUT trims text, stores empty as null, returns 422 above 2048 characters, drops out-of-range enum values, and returns the draft with `updated_at`. No key/token fields. DELETE returns 204 (404 for an unknown section). Drafts are never used for connections and are removed when save, forget or location change succeeds |
 | Azure deployment list | POST `/settings/ai/azure/deployments` | `{"tenant_id":"…","account_id":"/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/<name>"}`. Returns `deployments` (`name`, `model`, `chat`, `embeddings`, `provisioning_state`). Non-Cognitive Services IDs get 422 (`invalid_input`) before any request |
@@ -80,48 +83,61 @@ Variables apply to that PowerShell process and its children; reset in a new term
 | Storage | POST `/settings/projects-dir/plan` | Preflight `{"path":"D:\\Videos\\VideoCreator","move":true}` |
 | Storage | PUT `/settings/projects-dir` | Same body; change/move |
 | Storage | POST `/projects/restore` | Restore projects this computer lacks from `.videocreator\state.json` in the projects folder; returns `scanned`, `restored`, `already_present`, `failed`, `missing_sources` (never overwrites existing projects) |
+| Storage | POST `/projects/scan`, POST `/projects/import` | scan lists the project snapshots in the projects folder without importing them. import reads one with `{"folder":"…","mode":"add"}` (`mode` is `add` / `merge` / `overwrite`). 409 `E-PROJECTS-BUSY` while generation, export or card creation is running |
+| Background | GET / PUT `/settings/background` | `{autostart:{supported,enabled,blocked},log_dir}`. PUT `{"autostart":true}` toggles starting at Windows sign-in (422 `E-UNSUPPORTED` outside Windows) |
+| Activity | GET `/activity`, GET `/activity/events` | What the app is doing or has paused (generation, exports, previews, analysis). Each item has `state` (running / queued / paused), `target` (job ID / export ID), `actions` (pause / resume / cancel available now), `project_name` and `progress`. The latter is SSE |
 | Patterns | GET `/presets` | Presets loaded at startup |
 | Project | GET / POST `/projects` | List / create `{"name":"Project name"}` (409 when a folder with that name exists). With an empty `name`, `default_name` is used, numbered like "Name (2)" when taken |
-| Project | GET / PATCH / DELETE `/projects/{id}` | Details (`resume_state` includes stage/IDs) / `{"name":"New name"}` / delete |
+| Project | GET / PATCH / DELETE `/projects/{id}` | Details (`resume_state` includes stage/IDs) / `{"name":"New name"}` (and/or `language`) / delete |
+| Project | PUT `/projects/{id}/proper-nouns` | `{"proper_nouns":[{"display_text":"…","reading":"…","variants":["…"],"type":"…"}]}`; at most 100 |
+| Project | GET `/projects/{id}/patterns` | Candidates and exports for each pattern (job) made in the project |
 | Project | PUT `/projects/{id}/generation-settings` | Save pattern/options |
 | Project | PUT `/projects/{id}/workflow-state` | Save `project` / `settings` / `job` / `candidates` / `exports` / `review` / `render`; `exports` requires `job_id` and Job `ready` / `done` |
-| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`; no copy |
-| Asset | POST `/projects/{id}/assets/upload` | Copy video from multipart `file`. Another video with the same file name is saved as "Name (2)"; an existing source is never overwritten |
+| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}` (optional `meeting_recording`); no copy |
+| Asset | POST `/projects/{id}/assets/upload` | Copy video from multipart `file` (the first file is used). Another video with the same file name is saved as "Name (2)"; an existing source is never overwritten |
 | Rights | POST `/projects/{id}/rights` | `{"asset_id":"...","confirmed":true}` |
 | Estimate | GET `/projects/{id}/estimate?preset=P4` | Scope-specific transmission/unit-price estimates |
-| Asset | PATCH `/assets/{id}` | role, speaker, sync_offset, clear_speaker |
+| Asset | PATCH `/assets/{id}` | role, speaker, sync_offset, clear_speaker, pip_scenes, audio_ref, meeting_recording, keep_participants |
+| Asset | GET `/assets/{id}/audio-health` | Sound check made at import (after repair, the repaired result) |
+| Speaker introductions | POST `/assets/{id}/speaker-scene`, POST `/assets/{id}/speaker-people`, GET `/assets/{id}/speaker-regions?t=sec` | Local face detection: find a scene where each speaker's region shows a face (`{"duration":…,"regions":[{x,y,width,height}]}`) / detect the speakers (`{"duration":…,"time":…}`) / return the person boxes at a time. Changes no settings. 503 `E-FACE-MODEL` without the face model, 422 `E-SPEAKER-INTRO` for invalid input |
+| Body range | POST `/projects/{id}/body-trim/analyze`, PUT `/projects/{id}/body-trim`, GET `/assets/{id}/source-preview` | Analyze the main video and propose body edit points; save `{"mode":"off\|manual\|auto","asset_id":"…","start":…,"end":…}` (all errors use `E-TRIM-RANGE`); play the source to check edit points |
 | Transcript | GET / PATCH `/assets/{id}/transcript` | Read / `{"edits":[{"word_id":"...","text":"Correction"}]}` |
 | Audio | GET `/bgm?project_id=...` | Library/project tracks; `analysis` (lufs, lra, start, end, bpm, onset_rate, brightness, energy, short_term) |
 | Audio | POST `/projects/{id}/bgm` | Multipart file(s), max 20; `rights_confirmed`. Analyze on registration. 201 `{tracks, skipped}`; unreadable / <5-second tracks skipped with reasons |
 | Audio | DELETE `/projects/{id}/bgm/{bgmId}` | Unregister and delete file; 409 `E-BGM-IN-USE` when referenced |
 | OS | POST `/dialogs/folder` | `{"initial_path":"...","title":"..."}` (`title` optional, dialog heading). The dialog opens in front; cancel `{"path":null}` |
-| Cards | POST `/projects/{id}/scene-cards` | asset_id **or** brand_path (exclusive), count 2–6, default 4 |
+| Cards | POST `/projects/{id}/scene-cards` | asset_id **or** brand_path (exclusive), count 2–6, default 4, optional `replace`; 201 |
 | Cards | PUT `/projects/{id}/scene-cards/settings` | `{"make":true}` enables images for future generation |
 | Cards | GET `/projects/{id}/scene-cards/{index}` | Extracted image, zero-based |
 | BrandKit | GET / PUT / DELETE `/brandkit` | Shared registration; PUT paths, rights_confirmed, card_sec, upscale |
-| BrandKit | POST `/brandkit/enhance` | Start enhancement of registered clips |
-| Generation | POST `/projects/{id}/jobs` | preset_ids, instruction, options |
+| BrandKit | POST `/brandkit/enhance` | Start enhancement of registered clips (202) |
+| Generation | POST `/projects/{id}/jobs` | preset_ids, instruction, options, optional derived_from_job_id; 202 `{job_id, cost, companion_job_id, job_ids}` |
 | Job | GET `/jobs/{id}` | State, candidate IDs, warnings |
-| Job | POST `/jobs/{id}/cancel` | 202 means accepted. Queued jobs cancel immediately; running jobs become `cancelled` after stopping (check GET/SSE). |
+| Job | DELETE `/jobs/{id}` | Delete a pattern (job) with its candidates, edit plans and exports; 409 `E-JOB-BUSY` while generating or exporting |
+| Job | POST `/jobs/{id}/cancel` | 202 means accepted. Queued and paused jobs cancel immediately; running jobs become `cancelled` after stopping (check GET/SSE). |
+| Job | POST `/jobs/{id}/pause`, POST `/jobs/{id}/resume` | Pause (a queued job leaves the line; a running one stops at its next safe point and becomes `paused`; kept across restarts) / put back in line (finished steps are reused). 202; otherwise 409 `E-NOT-RUNNING` / `E-NOT-PAUSED` |
 | Job | GET `/jobs/{id}/events` | SSE/EventSource stage/progress |
-| Candidates | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, approval, export, final_render_id |
+| Candidates | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, preview_stale, approval, export, final_render_id, final_render_stale |
 | Approval | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`; false revokes |
-| Batch | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}` (`pattern_names` is optional: names the destination pattern folder with the on-screen display name; omitted or invalid names fall back to the preset name); 202 after all validated. Any invalid candidate starts nothing; returns first applicable single-export code (`E-NOT-APPROVED`, `E-PLAN-STALE`, 422 `E-QA-HARDFAIL`, `E-EXPORT-BUSY`) plus per-candidate `code` / `reason` |
+| Batch | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}` (`pattern_names` is optional: names the destination pattern folder with the on-screen display name; omitted or invalid names fall back to the preset name); 202 after all validated. Any invalid candidate starts nothing; returns first applicable single-export code (`E-NOT-APPROVED`, `E-PLAN-STALE`, 422 `E-IMAGE-CONFIG`, 422 `E-QA-HARDFAIL`, `E-EXPORT-BUSY`) plus per-candidate `code` / `reason` |
 | Regeneration | POST `/jobs/{id}/regenerate` | instruction, exclude_candidate_ids; reselect excluding prior candidates |
 | Edit | GET / PATCH `/editplans/{id}` | Plan/plan QA; edit with ops |
 | QA review | PUT `/editplans/{id}/qa/approval` | `plan_hash`, `checks:[{check_id,result_hash}]`, `approved`, optional `approve_all`; individual review/revocation or bulk content approval |
+| Auto repair | POST `/editplans/{id}/qa/repair`, POST `/editplans/{id}/qa/repair/{repairId}/undo` | Repairs the QA findings in `{"check_ids":[…]}` (optional), rules first and then the configured LLM, and re-checks with plan QA. undo restores only when the plan has not been edited since (otherwise 409 `E-PLAN-STALE`) |
+| Optimize | POST `/editplans/{id}/optimize` | `{"section":"all"}` (`telops` / `scenes` / `chapters` / `names` / `sfx` / `demo`) optimizes the AI analysis results; 422 `E-LLM-NOT-CONFIGURED` without an LLM |
 | Preview | POST `/editplans/{id}/preview` | Rebuild plan preview |
 | Preview | GET `/editplans/{id}/preview/progress` | running, progress, step |
-| Direct output | POST `/editplans/{id}/render` | Body optional; `{"pattern_name":"..."}` sets the destination pattern folder name (on-screen display name). Validate candidate approval → approval PlanHash match → hard plan QA → export busy; accept individual export |
-| Render | GET `/renders/{id}` | queued / rendering / done / failed / cancelled etc. |
-| Render | POST `/renders/{id}/cancel` | Cancel queued only |
+| Direct output | POST `/editplans/{id}/render` | Body optional; `{"pattern_name":"..."}` sets the destination pattern folder name (on-screen display name). Validate candidate approval → approval PlanHash match → image deployment configuration → hard plan QA → export busy → free disk space; accept individual export (202 `{render_id}`) |
+| Render | GET `/renders/{id}` | queued / rendering / paused / done / stale (invalidated by a plan change) / failed / cancelled etc. |
+| Render | POST `/renders/{id}/cancel` | Cancel a queued, paused or rendering export (rendering stops and nothing is published; 409 `E-NOT-QUEUED` once finished) |
+| Render | POST `/renders/{id}/pause`, POST `/renders/{id}/resume` | Pause a queued or rendering export (partial files are discarded; kept across restarts) / put it back in line (renders from the start). 200; otherwise 409 `E-NOT-QUEUED` / `E-NOT-PAUSED` |
 | Artifacts | GET `/renders/{id}/artifacts` | Completed export `path` (absolute), `available`, `files:[{key,path,available,preview_type}]`; types `video` / `image` / `text`, unsupported omitted. Recorded outputs only; does not generate posting text |
 | Files | GET `/renders/{id}/files/{key}` | Output-key file; video supports Range |
 | Preview | GET `/renders/{id}/files/{key}/preview` | Text `{text,truncated}`, first 65,536 characters; unsupported 422, missing 404, stale 409 |
 | Post | GET / POST `/renders/{id}/post` | GET only returns the saved copy (read-only; 404 `E-POST-NOT-MADE` if none); POST creates and saves it, replacing an existing one with an alternative. UI checks saved-file existence and explicitly calls POST when absent |
-| OS | POST `/renders/{id}/open-folder` | Select completed file in Explorer; missing 404, launch failure 500 `E-OPEN-FOLDER`, non-Windows 501 `E-PLATFORM` |
+| OS | POST `/renders/{id}/open-folder` | Select completed file in Explorer (Finder on macOS); 202. Missing 404, launch failure 500 `E-OPEN-FOLDER`, other than Windows and macOS 501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | Primarily preview video; Range supported |
-| Layout | GET `/projects/{id}/layouts` | Array per preset: `preset_id, planner, width, height, captions, beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}], issues, face_basis`. Geometry uses the generation calculations/current roles/scenes/cached faces; sec is illustrative, null asset_id is an example asset. Issues include `need_screen`, `no_scenes`, `many_screens`, `only_main`, `auto_screen`, `auto_speaker`, `one_camera`, `implicit_main`, `no_place` |
+| Layout | GET `/projects/{id}/layouts` | Optional `?orientation=auto\|portrait\|landscape` (default: the saved generation setting). Array per preset: `preset_id, planner, width, height, captions, beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}], issues, face_basis`. Geometry uses the generation calculations/current roles/scenes/cached faces; sec is illustrative, null asset_id is an example asset. Issues include `need_screen`, `no_scenes`, `many_screens`, `only_main`, `auto_screen`, `auto_speaker`, `one_camera`, `implicit_main`, `no_place` |
 | Audio | GET `/bgm/shared` | Shared tracks (`source: "shared"`). Included in project `/bgm` when generation setting `use_shared_bgm` is true (default); same-name project tracks win |
 | Audio | POST `/bgm/shared` | Same multipart format as project BGM; saves under app data `bgm` |
 | Audio | DELETE `/bgm/shared/{bgmId}` | Removes file; 409 `E-BGM-IN-USE` if any project's plan references it |
@@ -153,9 +169,16 @@ QA review uses the plan GET `plan_hash` and each check's `review_hash`. Individu
 | tsukkomi_style | `auto` (default) / `telop` / `card`. telop overlays without pausing; card freezes 2–3 seconds after an utterance, using image/panel, text, dedicated BGM. Auto cards require completed speech, no dependent reply next, ≥8 seconds from main-content edges/other cards/opening, and total cards ≤10% of main duration; otherwise overlays. Other values: 422 |
 | parts / part_minutes | 2–20 parts **or** 1–60 minutes per part; mutually exclusive; both null means shorts |
 | opening / closing / scene_cards | bool; checks usable shared registrations |
-| mask_words | Array of words to mask |
+| mask_words | Array of words to mask (up to 20 words, 30 characters each) |
+| short_count | Maximum candidates a Shorts pattern proposes (1–30, default 3). Other patterns always present 3 |
+| orientation | `auto` (default: 1920×1080 when the main video is landscape, otherwise 1080×1920) / `portrait` / `landscape` |
+| scene_descriptions / program_name / today_agenda | Always-visible topic strip, program name at its right end (up to 40 characters), agenda shown right after the opening |
+| people_focus | bool. Center people in landscape conversation videos (default false) |
+| audio_gap_cut / audio_gap_ids | Handling of recording dropouts: `keep` (default) / `all` / `selected` (only those in `audio_gap_ids`) |
+| reuse_analysis | bool (default true). false redoes the analysis of the same source from scratch |
+| make_engage_image / engage_image_deployment | Whether to create the Viva Engage image, and the image deployment name (up to 200 characters) |
 
-The UI selects one pattern. Even though API preset_ids is an array, the pipeline uses its first item; do not treat it as multipreset comparison in one generation.
+Both the UI and the API accept several patterns in `preset_ids`. Each non-Shorts pattern is generated as a separate job in order (only one Shorts pattern), and the response lists every job ID in `job_ids`. It is not an API that compares several presets within one job.
 
 ## Editing operations
 
@@ -165,7 +188,7 @@ PATCH `/editplans/{id}` with `{"ops":[...]}`. Follow [PlanEditor](../../src/Vide
 |---|---|
 | replace_text | target (telop ID), text |
 | set_enabled | target, enabled |
-| set_type_enabled | type (caption/emphasis/headline/sfx/tsukkomi/opening/card/closing), enabled. tsukkomi affects reaction overlays/cards; card affects non-reaction transitions |
+| set_type_enabled | type (caption/emphasis/headline/hook/counter/sfx/tsukkomi/opening/speaker/card/closing), enabled. tsukkomi affects reaction overlays/cards; card affects non-reaction transitions |
 | approve / approve_all_tsukkomi | First requires target |
 | set_bgm / set_sfx | First target (track ID = whole-video track / none / scene = reselect automatically); second enabled |
 | set_bgm_cue | target = scene ID (`bgm1`…), text = track ID / none / auto |
@@ -174,10 +197,18 @@ PATCH `/editplans/{id}` with `{"ops":[...]}`. Follow [PlanEditor](../../src/Vide
 | set_insert_enabled | target (insert ID), enabled |
 | replace_card_text | target, text (≤20 characters) |
 | approve_card / approve_all_cards | First requires target |
+| approve_all_review_items | Approve every unapproved telop, card and ticker item |
+| set_telop_time | target (telop ID), value = start sec, value2 = end sec (within the body, at least 0.3 s) |
+| set_clip_transition | target (clip ID), value = cross-fade sec (0–1; 0 = cut) |
+| set_chapter_title / set_program_name | The former takes target (`agenda:N` / `scene:N` / `series:N`) and text; the latter text (up to 30 characters) |
+| set_proper_nouns | text (one word per line; up to 100 items, 30 characters each) |
+| set_sfx_event / delete_sfx_event | target = sound effect index (from 0). The former takes value = gain (dB, −30 to +6) |
+| approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | News ticker items: target, enabled, text |
+| set_demo_title / set_demo_step | Demo video title / step title with the step number as target (up to 30 characters) |
 | adjust | edge=start/end, delta; UI start+1 = previous sentence, end+1 = next |
 | replan | Replan current candidate range |
 
-API rejects series `adjust` / `replan`, and P5 `set_bgm`. Transcript PATCH corrects cached words, not all existing EditPlans. UI subsequently requests replan: observe series restrictions.
+API rejects series `adjust` / `replan`, and P5 (beat sync) `set_bgm` other than `none`. Transcript PATCH corrects cached words, not all existing EditPlans. UI subsequently requests replan: observe series restrictions.
 
 ## Local API example
 

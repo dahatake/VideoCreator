@@ -53,7 +53,7 @@ The `seed.cs`, `capture.mjs`, and `validate.mjs` helpers below are bundled in [u
 
 | Method | Tools | Application |
 |---|---|---|
-| Task analysis/shortest path | Source reading/real UI | [Quickstart](quickstart.md): prepare → readiness → assets → generate → review → export |
+| Task analysis/shortest path | Source reading/real UI | [Quickstart](quickstart.md): prepare → install → AI connection → assets and P4 → review → export |
 | Extract UI contract | grep/source reading | [Screens](screens.md): meaning/default/use cases |
 | Isolated execution | `VideoCreator__DataDir`, `__ProjectsDir`, `__Port`, synthetic `seed.cs` | Reproduce screens/outputs without user data/cloud |
 | Automatic screenshots | Playwright + Edge `capture.mjs` | Embed real PNGs in SVG, overlay numbered red frames on the explained areas, mask paths |

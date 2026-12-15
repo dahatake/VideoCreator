@@ -244,6 +244,113 @@ public sealed class ProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task Paused_jobs_stay_paused_across_a_restart_until_resumed_or_cancelled()
+    {
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var job = new Job { Id = "job_paused", ProjectId = "missing", PresetIds = ["P4"] };
+        var other = new Job { Id = "job_paused2", ProjectId = "missing", PresetIds = ["P4"] };
+        var first = new JobQueue(store, () => throw new InvalidOperationException("unexpected execution"), new JobEvents(), NullLogger<JobQueue>.Instance);
+        first.EnqueueJob(job);
+        first.EnqueueJob(other);
+        Assert.False(first.Resume(job.Id));
+        Assert.True(first.Pause(job.Id));
+        Assert.False(first.Pause(job.Id));
+        Assert.True(first.Pause(other.Id));
+        Assert.Equal(JobStatus.Paused, store.Get<Job>(Kinds.Job, job.Id)!.Status);
+        Assert.False(first.IsJobBusy(job.Id, []));
+        Assert.Contains(job.Id, first.PausedJobIds);
+
+        // after a restart the paused jobs wait: other work runs, they do not
+        var events = new JobEvents();
+        var resumed = new JobQueue(store, () => throw new InvalidOperationException("fixture"), events, NullLogger<JobQueue>.Instance);
+        var (sub, updates) = events.Subscribe(job.Id);
+        var next = new Job { Id = "job_after_pause", ProjectId = "missing", PresetIds = ["P4"] };
+        var (nextSub, nextUpdates) = events.Subscribe(next.Id);
+        await resumed.StartAsync(Ct);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            resumed.EnqueueJob(next);
+            JobUpdate update;
+            do { update = await nextUpdates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Failed);
+            Assert.Equal(JobStatus.Paused, store.Get<Job>(Kinds.Job, job.Id)!.Status);
+            Assert.Equal(JobStatus.Paused, store.Get<Job>(Kinds.Job, other.Id)!.Status);
+            Assert.Equal([job.Id, other.Id], resumed.PausedJobIds.Order(StringComparer.Ordinal));
+
+            // a paused job can be withdrawn without being run
+            Assert.True(resumed.Cancel(other.Id));
+            Assert.Equal(JobStatus.Cancelled, store.Get<Job>(Kinds.Job, other.Id)!.Status);
+            Assert.False(resumed.Resume(other.Id));
+
+            // resuming queues it again: it runs (and here fails, the runner being a fixture)
+            Assert.True(resumed.Resume(job.Id));
+            Assert.False(resumed.Resume(job.Id));
+            Assert.DoesNotContain(job.Id, resumed.PausedJobIds);
+            var stages = new List<JobStatus>();
+            do { update = await updates.ReadAsync(timeout.Token); stages.Add(update.Stage); } while (update.Stage != JobStatus.Failed);
+            Assert.Equal(JobStatus.Queued, stages[0]);
+        }
+        finally
+        {
+            events.Unsubscribe(job.Id, sub);
+            events.Unsubscribe(next.Id, nextSub);
+            await resumed.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task A_running_job_pauses_at_its_next_cancellation_point_and_stays_paused()
+    {
+        Directory.CreateDirectory(_dir);
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var project = new Project { Id = "p_pause", Name = "pause", Directory = Path.Combine(_dir, "project") };
+        var asset = new SourceAsset { Id = "a_pause", ProjectId = project.Id, Path = Path.Combine(_dir, "source.mp4"), Sha256 = new string('d', 64), Media = Fixtures.Landscape(30) };
+        store.Put(Kinds.Project, project.Id, null, project);
+        store.Put(Kinds.Asset, asset.Id, project.Id, asset);
+        store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
+        var cache = Path.Combine(Data, "cache", asset.Sha256[..16]);
+        Directory.CreateDirectory(cache);
+        await File.WriteAllBytesAsync(Path.Combine(cache, "proxy.mp4"), [0], Ct);
+        await File.WriteAllBytesAsync(Path.Combine(cache, "audio16k.flac"), [0], Ct);
+
+        var asr = new BlockingAsr { DelayCancellation = true };
+        var events = new JobEvents();
+        var q = new JobQueue(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data, Asr = asr }), events, NullLogger<JobQueue>.Instance);
+        var job = new Job { Id = "job_running_pause", ProjectId = project.Id, PresetIds = ["P4"] };
+        var (sub, updates) = events.Subscribe(job.Id);
+        await q.StartAsync(Ct);
+        try
+        {
+            q.EnqueueJob(job);
+            await asr.Started.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+            Assert.False(q.Resume(job.Id));
+            Assert.True(q.Pause(job.Id));
+            await asr.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            // still busy until the interrupted step has unwound
+            Assert.True(q.IsJobBusy(job.Id, []));
+            asr.Release.TrySetResult();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            JobUpdate update;
+            do { update = await updates.ReadAsync(timeout.Token); } while (update.Stage != JobStatus.Paused);
+            var paused = store.Get<Job>(Kinds.Job, job.Id)!;
+            Assert.Equal(JobStatus.Paused, paused.Status);
+            Assert.Null(paused.ErrorCode);
+            Assert.False(q.IsJobBusy(job.Id, []));
+            Assert.Contains(job.Id, q.PausedJobIds);
+            Assert.True(q.Cancel(job.Id));
+            Assert.Equal(JobStatus.Cancelled, store.Get<Job>(Kinds.Job, job.Id)!.Status);
+        }
+        finally
+        {
+            asr.Release.TrySetResult();
+            events.Unsubscribe(job.Id, sub);
+            await q.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task Jobs_resumed_after_restart_run_in_the_order_they_were_requested()
     {
         // two requests, each a main pattern and its short (FR-SHORT-01: the short reuses the analysis its main job made just before)
@@ -510,5 +617,73 @@ public sealed class ProgressTests : IDisposable
         Assert.Contains(seen, x => x.Progress is > 0.05 and < 0.85);
         Assert.Contains(seen, x => x.Step?.Contains("2 パス") == true);
         Assert.True(seen.Select(x => x.Progress).Distinct().Count() >= 3, string.Join(", ", seen.Select(x => x.Progress).Distinct()));
+    }
+
+    [Fact]
+    public async Task Exports_pause_across_a_restart_and_cancel_while_rendering_without_publishing_anything()
+    {
+        var (store, project, asset) = await SetupAsync();
+        using var _s = store;
+        var p = Fixtures.Presets["P4"]; var tr = Fixtures.Talk;
+        var res = Solver.Plan([new Interval(74, 103)], tr, Fixtures.Signals(tr), p, asset.Media, asset.Id, ["300円の商品"]);
+        var plan = new EditPlan
+        {
+            EditplanId = "ep_pz", ProjectId = project.Id, Preset = p.Ref, Timeline = res.Clips,
+            Audio = new AudioSpec { Master = asset.Id },
+        };
+        store.Put(Kinds.EditPlan, plan.EditplanId, project.Id, plan);
+        const string rid = "r_pz00000001";
+        JobQueue NewQueue() => new(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data }), new JobEvents(), NullLogger<JobQueue>.Instance);
+        async Task<string> WaitAsync(JobQueue q, Func<ExportStatus, bool> until)
+        {
+            var end = DateTime.UtcNow.AddMinutes(2);
+            while (DateTime.UtcNow < end)
+            {
+                if (q.Exports.TryGetValue(rid, out var st) && until(st)) return st.State;
+                await Task.Delay(25, Ct);
+            }
+            return q.Exports.TryGetValue(rid, out var last) ? $"timeout in {last.State}" : "timeout";
+        }
+        void NothingPublished()
+        {
+            Assert.Null(store.GetJson(Kinds.Render, rid));
+            var files = Directory.Exists(project.Directory) ? Directory.GetFiles(project.Directory, "*", SearchOption.AllDirectories) : [];
+            Assert.DoesNotContain(files, f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // pause while rendering: the unfinished files are discarded and the request is kept, paused
+        var q1 = NewQueue();
+        await q1.StartAsync(Ct);
+        try
+        {
+            q1.EnqueueExport(rid, plan, 1);
+            Assert.Equal("rendering", await WaitAsync(q1, s => s is { State: "rendering", Progress: > 0.05 }));
+            Assert.False(q1.ResumeExport(rid));
+            Assert.True(q1.PauseExport(rid));
+            Assert.Equal("paused", await WaitAsync(q1, s => s.State != "rendering"));
+            Assert.Equal(plan.EditplanId, q1.ActiveExport(plan.EditplanId)?.EditplanId);
+            Assert.True(store.Get<QueuedExport>(Kinds.ExportQueue, rid)!.Paused);
+        }
+        finally { await q1.StopAsync(CancellationToken.None); }
+        NothingPublished();
+
+        // after a restart it is still paused (not rendered again on its own); resuming renders from the start; cancelling mid-render publishes nothing
+        var q2 = NewQueue();
+        await q2.StartAsync(Ct);
+        try
+        {
+            Assert.Equal("paused", await WaitAsync(q2, _ => true));
+            await Task.Delay(300, Ct);
+            Assert.Equal("paused", q2.Exports[rid].State);
+            Assert.True(q2.ResumeExport(rid));
+            Assert.Equal("rendering", await WaitAsync(q2, s => s is { State: "rendering", Progress: > 0.05 }));
+            Assert.True(q2.CancelExport(rid));
+            Assert.Equal("cancelled", await WaitAsync(q2, s => s.State != "rendering"));
+            Assert.False(q2.CancelExport(rid));
+            Assert.Null(q2.ActiveExport(plan.EditplanId));
+            Assert.Null(store.Get<QueuedExport>(Kinds.ExportQueue, rid));
+        }
+        finally { await q2.StopAsync(CancellationToken.None); }
+        NothingPublished();
     }
 }

@@ -41,9 +41,9 @@ AppとTestsは `net10.0-windows`、Coreは `net10.0`。[Appのcsproj](../src/Vid
 3. **信号解析**：ショット、100ms音量、無音、イベント。LLMがない場合の選定根拠にもなる。
 4. **候補選定**：IHighlightSelectorの結果をコードで検証・補正・重複除去。長尺は分割と信号による絞り込み、必要に応じて再ランキング。結果が得られなければ信号ベースへ。
 5. **計画**：Solverからクリップを作り、プリセットに応じたspeech / switch / speed / beat / screen、シリーズ、顔追従、テロップ、音、挿入物、伏せ字を適用。
-6. **プレビュー**：編集計画に基づき描画し、段階に応じたQAを保存。最大3件の候補を表示。
+6. **プレビュー**：編集計画に基づき描画し、段階に応じたQAを保存。最大3件の候補を表示（ショート動画は指定した本数まで）。
 7. **編集**：PlanEditor等で計画を更新、履歴保存、計画QA再実行。プレビューは明示更新。計画変更で候補承認の指紋が不一致になる。
-8. **最終出力**：計画のハードQAを先に確認。1080×1920で合成、音量調整、最終QA。すべてのハード結果がpassの場合だけ公開用出力を確定し、SRT・ASS・計画・サムネイル・メタデータを作る。
+8. **最終出力**：計画のハードQAを先に確認。Canvas（縦1080×1920／横1920×1080）で合成、音量調整、最終QA。すべてのハード結果がpassの場合だけ公開用出力を確定し、SRT・ASS・計画・サムネイル・メタデータを作る。
 
 横動画の「人物を中心に寄せる」は既定オフです。[SpeakerFaceAnalysis](../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)は安定した2人の位置と複数の長い発話の口元の動きをローカルで比較し、十分に一致するときだけ話者と左右を対応付けます。視線や身元は検出せず、動きには誤判定の可能性があります。[PeopleReframe](../src/VideoCreator.Core/Planning/PeopleReframe.cs)は1〜3人の画角と、2人のときの長い発話中の寄りを計画し、3人は寄らずに全員を収めます。根拠不足・4人以上・画面素材・PiPなどでは全員または元の画角を維持します。0.8秒の滑らかな遷移と画質に基づく拡大上限を用い、[TelopLayout](../src/VideoCreator.Core/Rendering/TelopLayout.cs)は変更後の画角に顔を投影します。設定は新しい生成にのみ反映され、映り方と話者の対応はプレビューで確認してください。
 
@@ -62,8 +62,9 @@ AppとTestsは `net10.0-windows`、Coreは `net10.0`。[Appのcsproj](../src/Vid
 | EditPlan | Projectの子。Canvas、Timeline、Telops、Audio、Inserts、Series、Provenance |
 | Render | EditPlanの子。preview / final、実ファイル、Outputs、段階別QA、再現記録 |
 | BrandKit / BgmTrack / setting | 共通登録またはプロジェクト用の音、保存先設定 |
+| QaRepair / ExportQueue | 自動修復を元に戻すための修復前の計画、再起動後も続ける書き出し待ち |
 
-StoreはSQLiteの `docs(kind,id,parent,json,updated)` を使うJSON document storeです。JSONは共有の `Json.Options` によるsnake_caseと文字列enumです。`updated` は数MBになるJSONの後ろに保存されるため、版や親だけを読む処理は索引 `ix_docs_version(kind,id,updated,parent)` で本文を読まずに済ませ、編集計画の指紋など本文から求める値は `Store.Derived` で版（`updated` と `Generation`）ごとに1回だけ計算します。フォルダーのファイルとDBは別であり、出力JSONだけでプロジェクト全体をインポートするAPIはありません。
+StoreはSQLiteの `docs(kind,id,parent,json,updated)` を使うJSON document storeです。JSONは共有の `Json.Options` によるsnake_caseと文字列enumです。`updated` は数MBになるJSONの後ろに保存されるため、版や親だけを読む処理は索引 `ix_docs_version(kind,id,updated,parent)` で本文を読まずに済ませ、編集計画の指紋など本文から求める値は `Store.Derived` で版（`updated` と `Generation`）ごとに1回だけ計算します。フォルダーのファイルとDBは別であり、出力JSONだけでプロジェクト全体をインポートするAPIはありません（保存先フォルダーの `.videocreator` に保存した状態からの復元・読み込みは `POST /api/projects/restore`・`/api/projects/import`）。
 
 キャッシュはDataDirの `cache\<素材SHA-256の先頭16文字>`。[PipelineRunner.TranscriptFile](../src/VideoCreator.Core/Pipeline/PipelineRunner.cs)はASRのName・プロジェクトの動画言語・辞書をキーへ含め、言語別に書き起こしを分離します（`ja-JP` は既存キーとの互換のため言語接頭辞なし）。AzureFastTranscriber.Nameは一定であり、言語を含むNameではありません。[Runtime.AsrForLanguage](../src/VideoCreator.App/Runtime.cs)が実際の認識言語をプロバイダーへ渡します。**エンドポイントだけの変更ではキャッシュが無効になるとは限りません。** 信号は `signals.v2.json`（ショット境界・暗転・音量など）で、ほかに顔・画面解析等があります。新プロバイダーや解析アルゴリズムでは、キーの衝突・互換性・無効化方針をテストしてください。
 
@@ -83,7 +84,7 @@ StoreはSQLiteの `docs(kind,id,parent,json,updated)` を使うJSON document sto
 
 - `CandidateApproval` は承認者・日時・ `EditPlanFingerprint.Of(plan)` のSHA-256を記録。署名や利用者認証ではありません。
 - 一括受付は全候補の所属・承認・指紋・処理中・計画QAを先に検証。どれか不可なら開始しません。受付後のキューでは承認済みスナップショットを使います。
-- 確認画面の直接render APIも候補承認が必須です。[Api.cs](../src/VideoCreator.App/Api.cs)は未承認（409 `E-NOT-APPROVED`）、承認時のPlanHash不一致（`E-PLAN-STALE`）、計画ハードQA不合格（422 `E-QA-HARDFAIL`）、処理中（409 `E-EXPORT-BUSY`）の順で検証します。一括も同じ順です。QA結果の確認記録は候補やAIテロップの承認の代わりにはなりません。
+- 確認画面の直接render APIも候補承認が必須です。[Api.cs](../src/VideoCreator.App/Api.cs)は未承認（409 `E-NOT-APPROVED`）、承認時のPlanHash不一致（`E-PLAN-STALE`）、画像デプロイの設定不備（422 `E-IMAGE-CONFIG`）、計画ハードQA不合格（422 `E-QA-HARDFAIL`）、処理中（409 `E-EXPORT-BUSY`）の順で検証します。一括も同じ順です。QA結果の確認記録は候補やAIテロップの承認の代わりにはなりません。
 - 一括の「事前受付が全件かゼロ」と、実行開始後に「全ファイルが一括成功・失敗する」は別です。実行中の個別失敗は各候補に表示します。
 - QAの `Stage`、`PlanHash`、`not_run` を保持し、古い結果やプレビューを最終合格として再利用しません。
 - `Render.Reproducibility` は計画・FFmpeg・buildconf・フォント・プリセット・素材のハッシュ、テキストライブラリ情報、encoder threads等。比較対象は**デコード済みフレーム**で、コンテナーのバイト一致だけではありません。
@@ -115,7 +116,7 @@ StoreはSQLiteの `docs(kind,id,parent,json,updated)` を使うJSON document sto
 
 プリセットを増やす場合は既存JSONをコピーし、ID・version・nameと必要項目を変更します。同時に [server-resources.js](../src/VideoCreator.App/wwwroot/js/server-resources.js)の `presetDisplays` に4言語の表示メタデータを追加し、追加するボタン・説明の翻訳資源もそろえます。[verify-localization.mjs](../ui/verify-localization.mjs)と[ブラウザー検証](../ui/verify-localization-browser.mjs)で4言語・キーボード操作を確認してから再起動・再生成します。日本語だけの名前・説明で配布しないでください。新plannerを追加する場合はPlanBuilderやPresetStoreの許可リストまで変更します。JSONに名前を足すだけでは処理は増えません。
 
-現在のCanvasと書き出しUI、QAには縦型1080×1920の前提があります。横型化はその一貫した変更と検証が必要です。公開ネットワーク化も、単にListenを変えるのではなく認証、権限、CSRF、ファイルアクセス、ジョブ分離の設計を別途行ってください。
+Canvasは縦1080×1920と横1920×1080の2種類で、生成オプション `orientation`（`auto` / `portrait` / `landscape`）で選びます。ほかの解像度・縦横比を追加する場合は、描画・書き出しUI・QAの一貫した変更と検証が必要です。公開ネットワーク化も、単にListenを変えるのではなく認証、権限、CSRF、ファイルアクセス、ジョブ分離の設計を別途行ってください。
 
 FFmpeg呼び出しは引数配列で行います。生フレームをpipeで渡す子プロセスでは `-nostdin` を維持してください。コマンド文字列をシェル経由で連結する拡張は避けます。ASS制御文字やユーザー／LLM文字列のエスケープも維持します。
 
@@ -141,7 +142,7 @@ dotnet test --project tests\VideoCreator.Tests
 |---|---|---|
 | 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 音声を1回デコードして判定します。周期的な歪みは「32サンプルの各位置の2階差分の大きさ」の偏り、頭打ちは満幅の連続、音切れは完全な0の連続で見つけます。結果は `audio-health.v1.json` にキャッシュします |
 | 修復 | `audio-repair/vcrepair`（Python） | 音切れの範囲の測定（完全な0の前後で、周りの音より10 dB以上小さい部分まで含めます）、壊れた位置と短い音切れの補間、長い音切れの穴埋め（もう片方のマイクの同じ声、または前後の声の続きと周りの音）、Sidon（東京大学、MIT）、時間ずれの補正、修復後の確認（落ち込みが残れば埋め直します）の順に処理します。時間ずれの補正には python-soxr を使います。PyPI に Windows ARM64 版がないため、ソースからビルドした ARM64 版（`audio-repair/wheels`、`scripts/build-soxr-arm64.ps1` で再作成）を同梱し、導入前に SHA-256 を確認します。周期的な歪みでは同じ話者の健全な音声で小さな補正網を追加学習し、改善が確認できたときだけ使います |
-| 統合 | `PipelineRunner.AudioRepairAsync` | 生成の最初（解析の前）に呼びます。映像はそのまま複製し、修復した音声（FLAC）を載せた作業用コピーを `cache/<sha>/audio-repair-v1/` に作って素材の `Path` を差し替えます。元の `OriginalPath` は残ります。書き起こし・音量・笑いは修復後の音声でやり直します |
+| 統合 | `PipelineRunner.AudioRepairAsync` | 生成の最初（解析の前）に呼びます。映像はそのまま複製し、修復した音声（FLAC）を載せた作業用コピーを `cache/<sha>/audio-repair-v2/` に作って素材の `Path` を差し替えます。元の `OriginalPath` は残ります。書き起こし・音量・笑いは修復後の音声でやり直します |
 | 準備 | `PythonAudioRepairer` | 初回に uv で専用の Python 3.12 と PyTorch を用意します。Windows では CUDA ドライバーと GPU の対応を確認し、x64 は対応する CUDA 12.8 / 12.4 / 11.8 版、ARM64 は対応時にネイティブ CUDA 13.4 版を選びます。ARM64 でネイティブ版に対応しない場合は、対応する x64 GPU 版を互換実行します。利用できる CUDA GPU がなければ CPU 版を使います。GPU・CPU とバージョンごとに環境を分け、配布物の SHA-256 とモデルの実行デバイスを確認します |
 
 - 設定は `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）です。`Enabled=false` では警告だけを出します。`Device=cpu` は CPU を指定し、`Device=cuda` は CUDA が使えなければエラーにします。`PythonExe` を指定した場合は、その Python の環境を使います。

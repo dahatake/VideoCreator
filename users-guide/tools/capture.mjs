@@ -25,7 +25,7 @@ const L = (ja, en, ko, zh) => ({ ja, en, ko, 'zh-CN': zh })[lang];
 const titles = {
   'screen-home': L('プロジェクト一覧', 'Project list', '프로젝트 목록', '项目列表'),
   'screen-settings': L('設定：ハイライトを選ぶ AI と AI の接続', 'Settings: highlight AI and AI connection', '설정: 하이라이트 AI와 AI 연결', '设置：选择精彩片段的 AI 与 AI 连接'),
-  'screen-settings-storage': L('設定：保存先・ヘルプ表示・環境情報（個人パスは灰色で非表示）', 'Settings: project folder, help and environment (personal paths greyed out)', '설정: 저장 위치·도움말·환경 정보(개인 경로는 회색으로 숨김)', '设置：保存位置、帮助显示与环境信息（个人路径以灰色隐藏）'),
+  'screen-settings-storage': L('設定：保存先・常駐・ヘルプ表示・環境情報（個人パスは灰色で非表示）', 'Settings: storage, background startup, help and environment (personal paths greyed out)', '설정: 저장 위치·백그라운드 시작·도움말·환경 정보(개인 경로는 회색으로 숨김)', '设置：保存位置、后台启动、帮助显示与环境信息（个人路径以灰色隐藏）'),
   'screen-project': L('手順 1 編集設定：3 列の画面', 'Step 1 Edit settings: the three columns', '1단계 편집 설정: 3열 화면', '步骤 1 编辑设置：三栏界面'),
   'screen-assets': L('1. 素材を選ぶ', '1. Choose videos', '1. 소재 선택', '1. 选择素材'),
   'screen-patterns': L('2. パターンを選ぶ（上部）', '2. Choose patterns (top)', '2. 패턴 선택(위쪽)', '2. 选择模板（上部）'),
@@ -172,7 +172,7 @@ try {
     dialog.scrollTop = dialog.scrollHeight;
   });
   await shot('screen-settings-storage', ['#pdirNow', '#pdirRestore', '#pdirPath', '#pdirBrowse', '#pdirMove', '#pdirCheck',
-    '#helpTips', '#helpTour', '#replay-tour', '#settings-body > dl.facts'], { viewport: true });
+    '#helpTips', '#helpTour', '#replay-tour', '#settings-body > dl.facts', '#bg-settings'], { viewport: true });
   await page.locator('#settings-close').click();
 
   await page.goto(base + '/#/p/guide-demo/settings');
@@ -188,16 +188,17 @@ try {
   await expand();
   await shot('screen-assets', ['#drop', '#pick', '#meetingNew', 'section:has(#h-src) details', '.asset', '.rights'],
     { clip: await span('section:has(#h-src)', 'section:has(#h-src) .rights', 16, 16, 420) });
-  await shot('screen-patterns', ['#engageImageChoice', '#presets', '.preset-radio[data-id="P4"]', '.preset-radio[data-id="P4"] .badges',
+  await shot('screen-patterns', ['#presets', '.preset-radio[data-id="P4"]', '.preset-radio[data-id="P4"] .badges',
     '.preset-radio[data-id="P4"] dl.facts', '.preset:has(.preset-radio[data-id="P4"]) > .caption'],
     { clip: await span('section:has(#h-pat)', '.preset:has(.preset-radio[data-id="P4"])', 16, 400, 520) });
   await shot('screen-patterns-short', ['.preset-radio[data-id="P14"]', '#shortMode', '#shortMode fluent-radio[value="with"]', '#short-help'],
     { clip: await span('.preset:has(.preset-radio[data-id="P14"])', 'section:has(#short-title)', 16, 400, 520) });
   const gen = await docBox('section:has(#h-gen)');
   await shot('screen-generation', ['[data-group="trim"]',
-    '#orientation', '#peopleFocus', '[data-group="series"]', '[data-group="scope"]', '[data-group="sound"]', '[data-group="speaker"]',
+    '#orientation', '#peopleFocus', '[data-group="series"]', '[data-group="scope"]',     '[data-group="sound"]', '[data-group="speaker"]', '[data-group="engage"]',
     '[data-group="pack"]', '[data-group="analysis"]', '#transmission', '#costInfo', '#gen'],
     { clip: { x: gen.x - 16, y: gen.y - 16, width: gen.width + 32, height: gen.height + 32 } });
+      await page.locator('[data-group="engage"]').evaluate(d => { d.open = false; });
   for (const g of ['sound', 'speaker', 'pack']) {
     const toggle = page.locator(`[data-group="${g}"] > :first-child`).first();
     if (!(await page.locator(`[data-group="${g}"]`).evaluate(e => e.open ?? e.querySelector('[aria-expanded]')?.getAttribute('aria-expanded') === 'true')))
@@ -243,7 +244,7 @@ try {
     { clip: { x: 0, y: left.y - 16, width: 1440, height: Math.max(left.bottom, qa.bottom) - left.y + 32 } });
   const telop = await docBox('section.telop-panel'), opt = await docBox('section.opt-panel');
   await shot('screen-telops', ['section.telop-panel .telop-bulk', 'section.telop-panel table.list thead', 'section.telop-panel table.list tbody tr fluent-switch',
-    'section.telop-panel table.list tbody tr input[type="number"]', 'input.telop', '.evidence-select'],
+    'section.telop-panel table.list tbody tr input[type="number"]', 'input.telop', '.evidence-select', 'section.telop-panel .telop-search'],
     { clip: { x: telop.x - 16, y: telop.y - 16, width: telop.width + 32, height: Math.min(opt.y - telop.y + 8, 1100) } });
   await shot('screen-review-ai', ['#opt-title', 'section.opt-panel > * fluent-button, section.opt-panel fluent-button', '#opt-scenes', '.clip-tr', '#opt-names', '#properNouns', '#opt-sfx'],
     { clip: { x: opt.x - 16, y: opt.y - 16, width: opt.width + 32, height: opt.height + 32 } });

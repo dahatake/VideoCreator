@@ -949,7 +949,8 @@ public sealed record BrandKit
 }
 
 // ---- Jobs / renders / QA ----
-public enum JobStatus { Queued, Ingesting, Transcribing, Analyzing, Selecting, Planning, Previewing, Ready, Rendering, Done, Failed, Cancelled }
+/// <remarks><see cref="Paused"/> is not finished: the job keeps its progress and waits (also across restarts) until it is resumed or cancelled.</remarks>
+public enum JobStatus { Queued, Ingesting, Transcribing, Analyzing, Selecting, Planning, Previewing, Ready, Rendering, Done, Failed, Cancelled, Paused }
 
 public sealed record CostEstimate(double AsrMinutes, int LlmInputTokens, int LlmOutputTokens, double EstimatedJpy, string Basis);
 

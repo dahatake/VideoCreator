@@ -29,9 +29,11 @@
 | Llm.TenantId | 未指定则使用 Azure Identity 默认值。Entra ID 租户；界面保存的连接优先 |
 | Llm.Provider | `azure-openai`。可选 `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 空 / `gpt-chat-latest`。填写自己的部署名称 |
+| Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / 空。前者是系列分割时查找话题转换处的嵌入（为空则只按词汇判断），后者是生成 Viva Engage 横幅图像的图像部署（可选） |
 | Llm.CopilotCliPath / CopilotModel | 未指定时检测 CLI／使用默认模型 |
 | Llm.SingleCallCharBudget | `12000`。标准分块判断的字符量，不是令牌上限本身 |
 | Dictionary | `[]`。用于 ASR 短语列表和未出现词检查的专有名词 |
+| AudioRepair | 音频自动修复（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）。详见[技术参考](technical-reference.md)的“音频预检查与自动修复” |
 
 示例：使用其他端口启动，不使用 AI 筛选（Speech 需另行配置）。
 
@@ -73,6 +75,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | 诊断 | GET `/health` | FFmpeg、缺少的滤镜、ASR、LLM、模型等。仅配置与检测，不保证云端连通 |
 | 配置 | GET / PUT `/settings` | 读取／使用 `{"llm_provider":"none"}` 等切换 LLM |
 | Foundry 连接 | POST `/settings/ai/foundry/test`、PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`。auth 为 `entra` / `key`（密钥放在 `api_key`）。测试聊天、指定时的嵌入和字幕转写（一秒合成静音）；字幕失败则测试不通过。字幕没有自己的连接，使用此资源。强制禁用 LLM 时不可测试或保存 |
+| Copilot 连接 | POST `/settings/ai/copilot/models`、POST `/settings/ai/copilot/test`、PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}`（`auth` 为 `user` / `token`，令牌方式用 `github_token`）。models 返回可选模型列表，test 不保存只检查连接，PUT 仅在测试通过时保存。固定不使用 LLM 时无法测试或保存 |
 | Azure 资源列表 | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}`（可省略）。用当前登录的 Entra ID 读取 ARM，返回 `subscriptions`、`accounts`（`endpoint`、`speech`、`foundry`、`key_auth_disabled`、`custom_domain`、`can_transcribe`/`can_chat`/`can_embed`；无法读取权限时为 `null`）和 `issues`（无法列出的订阅）。不读取密钥。失败返回 422（`arm_unauthorized`/`arm_forbidden`/`entra_signin` 等） |
 | 设置草稿 | GET `/settings/drafts`；PUT/DELETE `/settings/drafts/{foundry\|copilot\|projects_dir}` | 设置界面中未应用的输入。GET 只返回有草稿的部分。PUT 去除字符串首尾空白，空值存为 null，超过 2048 字符返回 422，丢弃范围外的枚举值，并返回带 `updated_at` 的草稿。不含密钥/令牌字段。DELETE 返回 204（未知部分返回 404）。草稿不会用于连接，保存、删除或更改保存位置成功后删除 |
 | Azure 部署列表 | POST `/settings/ai/azure/deployments` | `{"tenant_id":"…","account_id":"/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/<name>"}`。返回 `deployments`（`name`、`model`、`chat`、`embeddings`、`provisioning_state`）。非 Cognitive Services 的 ID 在发送请求前返回 422（`invalid_input`） |
@@ -80,48 +83,61 @@ dotnet run --project src\VideoCreator.App -c Release
 | 保存位置 | POST `/settings/projects-dir/plan` | 预检查 `{"path":"D:\\Videos\\VideoCreator","move":true}` |
 | 保存位置 | PUT `/settings/projects-dir` | 以相同格式实际修改／迁移 |
 | 保存位置 | POST `/projects/restore` | 从保存文件夹中的 `.videocreator\state.json` 恢复此电脑没有的项目；返回 `scanned`、`restored`、`already_present`、`failed`、`missing_sources`（不覆盖已有项目） |
+| 保存位置 | POST `/projects/scan`、POST `/projects/import` | scan 列出保存文件夹中的项目保存信息但不导入。import 用 `{"folder":"…","mode":"add"}`（`mode` 为 `add` / `merge` / `overwrite`）读入一个项目。生成、导出或卡片制作期间返回 409 `E-PROJECTS-BUSY` |
+| 常驻 | GET / PUT `/settings/background` | `{autostart:{supported,enabled,blocked},log_dir}`。PUT `{"autostart":true}` 切换 Windows 登录时启动（非 Windows 返回 422 `E-UNSUPPORTED`） |
+| 运行状况 | GET `/activity`、GET `/activity/events` | 应用正在执行或已暂停的处理（生成、导出、预览、分析等）。每项含 `state`（running / queued / paused）、`target`（任务 ID／导出 ID）、`actions`（当前可用的 pause / resume / cancel）、`project_name` 和 `progress`。后者为 SSE |
 | 模式 | GET `/presets` | 启动时已加载的预设 |
 | Project | GET / POST `/projects` | 列表／以 `{"name":"工作名称","language":"zh-CN"}` 创建。language 支持 ja-JP、en-US、zh-CN、ko-KR，默认 ja-JP。已有同名文件夹时返回 409；`name` 为空时使用 `default_name`，已被占用则编号为“名称 (2)” |
+| Project | PUT `/projects/{id}/proper-nouns` | `{"proper_nouns":[{"display_text":"…","reading":"…","variants":["…"],"type":"…"}]}`，最多 100 条 |
+| Project | GET `/projects/{id}/patterns` | 项目中各模式（作业）的候选和导出列表 |
 | Project | GET / PATCH / DELETE `/projects/{id}` | 详情（`resume_state` 返回恢复阶段和目标 ID）／`{"name":"新名称","language":"zh-CN"}`／删除。修改语言后需重新生成，已有 EditPlan 保留原语言 |
 | Project | PUT `/projects/{id}/generation-settings` | 将模式及生成选项保存到项目 |
 | Project | PUT `/projects/{id}/workflow-state` | 保存当前阶段（`project` / `settings` / `job` / `candidates` / `exports` / `review` / `render`）。`exports` 必须带 `job_id`，且 Job 仅可为 `ready` / `done` |
-| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`，不复制 |
-| Asset | POST `/projects/{id}/assets/upload` | 通过 multipart 的 `file` 字段复制视频。文件名相同的其他视频保存为“名称 (2)”，不会覆盖已有素材 |
+| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`（可选 `meeting_recording`），不复制 |
+| Asset | POST `/projects/{id}/assets/upload` | 通过 multipart 的 `file` 字段（使用第一个文件）复制视频。文件名相同的其他视频保存为“名称 (2)”，不会覆盖已有素材 |
 | Rights | POST `/projects/{id}/rights` | `{"asset_id":"...","confirmed":true}` |
 | 估算 | GET `/projects/{id}/estimate?preset=P4` | 按 scope 估算发送量及基于单价的费用 |
-| Asset | PATCH `/assets/{id}` | role、speaker、sync_offset、clear_speaker |
+| Asset | PATCH `/assets/{id}` | role、speaker、sync_offset、clear_speaker、pip_scenes、audio_ref、meeting_recording、keep_participants |
+| Asset | GET `/assets/{id}/audio-health` | 导入时的音频判定结果（已修复时为修复后的结果） |
+| 讲者介绍 | POST `/assets/{id}/speaker-scene`、POST `/assets/{id}/speaker-people`、GET `/assets/{id}/speaker-regions?t=秒` | 用本地人脸检测查找各讲者范围内出现人脸的场景（`{"duration":…,"regions":[{x,y,width,height}]}`）／检测讲者（`{"duration":…,"time":…}`）／返回指定时刻的人物框。不更改设置。没有人脸检测模型时返回 503 `E-FACE-MODEL`，输入无效返回 422 `E-SPEAKER-INTRO` |
+| 正文范围 | POST `/projects/{id}/body-trim/analyze`、PUT `/projects/{id}/body-trim`、GET `/assets/{id}/source-preview` | 分析主视频并建议正文编辑点；保存 `{"mode":"off\|manual\|auto","asset_id":"…","start":…,"end":…}`（错误均为 `E-TRIM-RANGE`）；播放原视频以确认编辑点 |
 | Transcript | GET / PATCH `/assets/{id}/transcript` | 读取／`{"edits":[{"word_id":"...","text":"修正文"}]}` |
 | 音频 | GET `/bgm?project_id=...` | 曲库和项目曲目，每首有 `analysis`（lufs, lra, start, end, bpm, onset_rate, brightness, energy, short_term） |
 | 音频 | POST `/projects/{id}/bgm` | multipart，file（可多个，最多 20）、权利确认 `rights_confirmed`。注册时测量曲目。201 `{tracks, skipped}`（无法读取或不足 5 秒的曲目在 skipped 中附原因） |
 | 音频 | DELETE `/projects/{id}/bgm/{bgmId}` | 移除注册并删除文件。编辑计划使用中返回 409 `E-BGM-IN-USE` |
 | OS | POST `/dialogs/folder` | `{"initial_path":"...","title":"..."}`（`title` 可省略，对话框标题）。对话框显示在最前面，取消返回 `{"path":null}` |
-| 卡片 | POST `/projects/{id}/scene-cards` | asset_id **或** brand_path，count 2～6（默认 4），不可同时指定二者 |
+| 卡片 | POST `/projects/{id}/scene-cards` | asset_id **或** brand_path，count 2～6（默认 4），可选 `replace`，不可同时指定二者。201 |
 | 卡片 | PUT `/projects/{id}/scene-cards/settings` | `{"make":true}`，后续生成使用图像 |
 | 卡片 | GET `/projects/{id}/scene-cards/{index}` | 提取图像（索引从 0 开始） |
 | BrandKit | GET / PUT / DELETE `/brandkit` | 共享注册。PUT 带 paths、rights_confirmed、card_sec、upscale |
-| BrandKit | POST `/brandkit/enhance` | 开始提升已注册视频的画质 |
-| 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options |
+| BrandKit | POST `/brandkit/enhance` | 开始提升已注册视频的画质（202） |
+| 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options、可选 derived_from_job_id。202 `{job_id, cost, companion_job_id, job_ids}` |
 | Job | GET `/jobs/{id}` | 状态、候选 ID、警告等 |
-| Job | POST `/jobs/{id}/cancel` | 202 表示已受理。等待中的任务立即取消，运行中的任务停止后变为 `cancelled`（通过 GET／SSE 确认）。 |
+| Job | DELETE `/jobs/{id}` | 删除模式（作业）及其候选、编辑计划和导出。生成或导出期间返回 409 `E-JOB-BUSY` |
+| Job | POST `/jobs/{id}/cancel` | 202 表示已受理。等待中和已暂停的任务立即取消，运行中的任务停止后变为 `cancelled`（通过 GET／SSE 确认）。 |
+| Job | POST `/jobs/{id}/pause`、POST `/jobs/{id}/resume` | 暂停（等待中的任务移出队列，运行中的任务在下一个安全点停止并变为 `paused`；重启后仍保持）／重新排队（复用已完成的步骤）。202，不可时返回 409 `E-NOT-RUNNING`／`E-NOT-PAUSED` |
 | Job | GET `/jobs/{id}/events` | SSE（EventSource），stage、progress 等 |
-| 候选 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、approval、export、final_render_id |
+| 候选 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、preview_stale、approval、export、final_render_id、final_render_stale |
 | 批准 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／false 撤销 |
-| 批量 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` 可选。用界面显示名称命名导出目标的模式文件夹；省略或名称无效时使用预设名称）。全部预验证后返回 202。任一项不可导出则不启动任何操作，返回与单独导出相同的代码（`E-NOT-APPROVED`、`E-PLAN-STALE`、422 `E-QA-HARDFAIL`、`E-EXPORT-BUSY` 中最先遇到的），以及每个候选的 `code`、`reason` |
+| 批量 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` 可选。用界面显示名称命名导出目标的模式文件夹；省略或名称无效时使用预设名称）。全部预验证后返回 202。任一项不可导出则不启动任何操作，返回与单独导出相同的代码（`E-NOT-APPROVED`、`E-PLAN-STALE`、422 `E-IMAGE-CONFIG`、422 `E-QA-HARDFAIL`、`E-EXPORT-BUSY` 中最先遇到的），以及每个候选的 `code`、`reason` |
 | 重新生成 | POST `/jobs/{id}/regenerate` | instruction、exclude_candidate_ids，排除前次候选后重新筛选 |
 | 编辑 | GET / PATCH `/editplans/{id}` | 计划及计划 QA／通过 ops 编辑 |
 | QA 批准 | PUT `/editplans/{id}/qa/approval` | `plan_hash`、`checks:[{check_id,result_hash}]`、`approved`、可选 `approve_all`；单项确认／撤销或包含内容的批量批准 |
+| 自动修复 | POST `/editplans/{id}/qa/repair`、POST `/editplans/{id}/qa/repair/{repairId}/undo` | 按规则→已配置 LLM 的顺序修复 `{"check_ids":[…]}`（可省略）中的 QA 问题，并用计划 QA 重新检查。undo 仅在之后未编辑时恢复（已编辑返回 409 `E-PLAN-STALE`） |
+| 优化 | POST `/editplans/{id}/optimize` | `{"section":"all"}`（`telops` / `scenes` / `chapters` / `names` / `sfx` / `demo`）优化 AI 分析结果。未配置 LLM 返回 422 `E-LLM-NOT-CONFIGURED` |
 | Preview | POST `/editplans/{id}/preview` | 重新生成该计划的预览 |
 | Preview | GET `/editplans/{id}/preview/progress` | running、progress、step |
-| 直接输出 | POST `/editplans/{id}/render` | 正文可省略。用 `{"pattern_name":"..."}` 指定导出目标的模式文件夹名称（界面显示名称）。依次检查候选批准→批准 PlanHash 一致→计划硬 QA→导出忙，然后受理单独导出 |
-| Render | GET `/renders/{id}` | queued / rendering / done / failed / cancelled 等 |
-| Render | POST `/renders/{id}/cancel` | 仅取消 queued |
+| 直接输出 | POST `/editplans/{id}/render` | 正文可省略。用 `{"pattern_name":"..."}` 指定导出目标的模式文件夹名称（界面显示名称）。依次检查候选批准→批准 PlanHash 一致→图像部署设置→计划硬 QA→导出忙→磁盘可用空间，然后受理单独导出（202 `{render_id}`） |
+| Render | GET `/renders/{id}` | queued / rendering / paused / done / stale（因计划变更失效）/ failed / cancelled 等 |
+| Render | POST `/renders/{id}/cancel` | 取消等待中、已暂停或导出中的导出（导出中则停止且不发布任何内容；已结束返回 409 `E-NOT-QUEUED`） |
+| Render | POST `/renders/{id}/pause`、POST `/renders/{id}/resume` | 暂停等待中或导出中的导出（丢弃写到一半的文件；重启后仍保持）／重新排队（从头重新渲染）。200，不可时返回 409 `E-NOT-QUEUED`／`E-NOT-PAUSED` |
 | Artifacts | GET `/renders/{id}/artifacts` | 已完成导出的 `path`（绝对路径）、`available`、`files:[{key,path,available,preview_type}]`。类型为 `video` / `image` / `text`（不支持的省略）。仅列已记录产物，不生成投稿文案 |
 | Files | GET `/renders/{id}/files/{key}` | outputs 中对应键的文件，视频支持 Range |
 | Preview | GET `/renders/{id}/files/{key}/preview` | 文本产物的 `{text,truncated}`，最多前 65,536 字符。不支持格式返回 422，文件缺失 404，失效 409 |
 | Post | GET / POST `/renders/{id}/post` | GET 只返回已保存的投稿文案（只读；没有则 404 `E-POST-NOT-MADE`），POST 生成并保存，已有时以其他方案覆盖。界面先检查已保存文件，未生成时通过显式操作调用 POST |
-| OS | POST `/renders/{id}/open-folder` | 在资源管理器中选中完成文件。缺失 404，启动失败 500 `E-OPEN-FOLDER`，非 Windows 为 501 `E-PLATFORM` |
+| OS | POST `/renders/{id}/open-folder` | 在资源管理器（macOS 为 Finder）中选中完成文件，返回 202。缺失 404，启动失败 500 `E-OPEN-FOLDER`，Windows 和 macOS 以外为 501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | 主要用于预览视频，支持 Range |
-| 布局 | GET `/projects/{id}/layouts` | 每预设数组：`preset_id,planner,width,height,captions,beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}],issues,face_basis`。与生成使用相同计算、当前角色和场景及人脸缓存。sec 为示意值，null asset_id 为示例素材。issues 包括 `need_screen,no_scenes,many_screens,only_main,auto_screen,auto_speaker,one_camera,implicit_main,no_place` |
+| 布局 | GET `/projects/{id}/layouts` | 可选 `?orientation=auto\|portrait\|landscape`（省略时为已保存的生成设置）。每预设数组：`preset_id,planner,width,height,captions,beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}],issues,face_basis`。与生成使用相同计算、当前角色和场景及人脸缓存。sec 为示意值，null asset_id 为示例素材。issues 包括 `need_screen,no_scenes,many_screens,only_main,auto_screen,auto_speaker,one_camera,implicit_main,no_place` |
 | 音频 | GET `/bgm/shared` | 共享曲目（`source:"shared"`）。`use_shared_bgm` 为 true（默认）时也包含于项目 `/bgm`，同名优先使用项目曲 |
 | 音频 | POST `/bgm/shared` | 与项目 BGM 相同的 multipart，保存到应用数据 `bgm` |
 | 音频 | DELETE `/bgm/shared/{bgmId}` | 删除文件；任何项目计划使用中返回 409 `E-BGM-IN-USE` |
@@ -153,9 +169,16 @@ QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_ha
 | tsukkomi_style | `auto`（默认）/ `telop` / `card`。AI 吐槽展示方式。`telop` 不暂停视频而叠加文字；`card` 在发言后插入 2～3 秒暂停卡（图像／面板＋文字＋专用 BGM）。`auto` 仅在发言结束、下一发言不是回应、距离正文边缘及其他卡片／片头至少 8 秒、卡片总时长不超过正文 10% 时使用卡片，否则为叠加文字。其他值返回 422 |
 | parts / part_minutes | 数量 2～20 **或**单条分钟数 1～60，互斥。二者均 null 时为短视频 |
 | opening / closing / scene_cards | bool，检查可用的共享注册等 |
-| mask_words | 要屏蔽的词语数组 |
+| mask_words | 要屏蔽的词语数组（最多 20 个，每个最多 30 字） |
+| short_count | 短视频模式提出的候选数上限（1～30，默认 3）。其他模式始终为 3 个 |
+| orientation | `auto`（默认。主视频为横向时 1920×1080，否则 1080×1920）/ `portrait` / `landscape` |
+| scene_descriptions / program_name / today_agenda | 常驻话题条、其右端的节目名称（最多 40 字）、片头后显示议程 |
+| people_focus | bool。横向对话视频中以人物为中心（默认 false） |
+| audio_gap_cut / audio_gap_ids | 录音中断处的处理：`keep`（默认）/ `all` / `selected`（仅 `audio_gap_ids` 中的） |
+| reuse_analysis | bool（默认 true）。false 时从头重新分析同一素材 |
+| make_engage_image / engage_image_deployment | 是否制作 Viva Engage 图像，以及使用的图像部署名称（最多 200 字） |
 
-界面选择一个模式。即使 API 的 preset_ids 是数组，当前流水线也只使用第一项，不应视作一次生成比较多个预设的 API。
+界面和 API 都可以在 `preset_ids` 中指定多个模式。短视频以外的模式按模式分别作为独立作业依次生成（短视频模式只能一个），响应的 `job_ids` 返回全部作业 ID。这不是在一个作业中比较多个预设的 API。
 
 ## 编辑操作
 
@@ -165,7 +188,7 @@ QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_ha
 |---|---|
 | replace_text | target（telop ID）、text |
 | set_enabled | target、enabled |
-| set_type_enabled | type（caption、emphasis、headline、sfx、tsukkomi、opening、card、closing）、enabled。tsukkomi 同时指吐槽文字和卡片，card 为非吐槽转场卡 |
+| set_type_enabled | type（caption、emphasis、headline、hook、counter、sfx、tsukkomi、opening、speaker、card、closing）、enabled。tsukkomi 同时指吐槽文字和卡片，card 为非吐槽转场卡 |
 | approve / approve_all_tsukkomi | 前者需 target |
 | set_bgm / set_sfx | 前者 target（曲目 ID＝全程此曲 / none / scene＝重新自动选曲），后者 enabled |
 | set_bgm_cue | target＝场景 ID（`bgm1`…），text＝曲目 ID / none / auto（恢复自动选曲） |
@@ -174,10 +197,18 @@ QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_ha
 | set_insert_enabled | target（insert ID）、enabled |
 | replace_card_text | target、text（最多 20 字符） |
 | approve_card / approve_all_cards | 前者需 target |
+| approve_all_review_items | 批准所有未批准的字幕、卡片和快讯 |
+| set_telop_time | target（telop ID）、value＝开始秒、value2＝结束秒（正文内，至少 0.3 秒） |
+| set_clip_transition | target（clip ID）、value＝交叉淡化秒数（0～1，0 为直接切换） |
+| set_chapter_title / set_program_name | 前者为 target（`agenda:N` / `scene:N` / `series:N`）和 text，后者为 text（最多 30 字） |
+| set_proper_nouns | text（每行一个词，最多 100 条、每条 30 字） |
+| set_sfx_event / delete_sfx_event | target＝音效编号（从 0 开始）。前者 value＝音量（dB，−30～+6） |
+| approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | 快讯条项目：target、enabled、text |
+| set_demo_title / set_demo_step | 演示视频的标题／以步骤编号为 target 的标题（最多 30 字） |
 | adjust | edge=start/end、delta。界面中开始 +1＝前一句，结束 +1＝后一句 |
 | replan | 从当前候选范围重新规划 |
 
-API 拒绝系列的 `adjust` / `replan` 和 P5 的 `set_bgm`。Transcript PATCH 修改缓存词语，不会自动更新所有现有 EditPlan。UI 随后会请求 replan，因此系列需注意限制。
+API 拒绝系列的 `adjust` / `replan` 和 P5（节拍同步）中 `none` 以外的 `set_bgm`。Transcript PATCH 修改缓存词语，不会自动更新所有现有 EditPlan。UI 随后会请求 replan，因此系列需注意限制。
 
 ## 本地 API 操作示例
 

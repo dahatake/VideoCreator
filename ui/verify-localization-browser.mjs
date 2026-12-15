@@ -69,6 +69,10 @@ const server = createServer(async (request, response) => {
       if (body.language && busyLanguageChange) return json(response, { error: { code: 'E-PROJECT-BUSY', message: '生成または書き出しの終了後に動画の言語を変更してください' } }, 409);
       Object.assign(project, body); return json(response, project);
     }
+    if (url.pathname === '/api/projects/p1/proper-nouns' && request.method === 'PUT') {
+      project.proper_nouns = body.proper_nouns;
+      return json(response, project);
+    }
     if (url.pathname === '/api/projects/p1/generation-settings' && request.method === 'PUT') {
       if (failSettingsSave) {
         failSettingsSave = false;
@@ -360,7 +364,12 @@ try {
   assert.equal(await page.locator('#rename-input').evaluate(el => el.value), 'DRAFT 日本語 rename', 'unsubmitted rename preserved');
   assert.equal(await page.locator('#title-edit').evaluate(el => el.hidden), false);
   await page.locator('#rename-cancel').click();
-  await page.locator('#properNounsDetails').evaluate(el => { el.open = true; });
+  const nounEditor = page.locator('#settings-panel .col-body #properNounsDetails');
+  await page.locator('#properNounsDetails').waitFor();
+  assert.equal(await page.locator('#properNounsDetails').count(), 1, 'one project proper noun editor');
+  assert.equal(await nounEditor.count(), 1, 'proper nouns are inside the edit settings scroll area');
+  assert.equal(await nounEditor.evaluate(el => el.open), false, 'proper nouns start collapsed');
+  await nounEditor.locator('summary').click();
   await page.locator('#addProperNoun').click();
   await page.locator('[data-proper-field="display_text"]').fill('DRAFT 日本語 noun');
   await switchLocale('zh-CN');
@@ -375,6 +384,38 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.language), 'zh-CN', 'failed language change restores focus to selection');
   assert.ok((await page.locator('#settingsSaveMsg').textContent()).includes('E-TEST'), 'failed save is reported');
   assert.equal(await page.locator('[data-proper-field="display_text"]').inputValue(), 'DRAFT 日本語 noun', 'failed change keeps the draft');
+
+  for (const width of [1540, 760]) {
+    await page.setViewportSize({ width, height: 1100 });
+    const fits = await nounEditor.locator('fieldset').evaluate(row => {
+      const column = row.closest('.col-body');
+      return row.scrollWidth <= row.clientWidth &&
+        row.getBoundingClientRect().right <= column.getBoundingClientRect().left + column.clientWidth;
+    });
+    assert.ok(fits, `proper noun fields fit within the settings column at ${width}px`);
+  }
+  const writeStart = writes.length;
+  await page.locator('#addProperNoun').click();
+  await nounEditor.locator('.removeProperNoun').last().click();
+  assert.equal(await nounEditor.locator('fieldset').count(), 1);
+  await nounEditor.locator('[data-proper-field="type"]').selectOption('product');
+  await nounEditor.locator('[data-proper-field="reading"]').fill('テスト');
+  await nounEditor.locator('[data-proper-field="variants"]').fill('Test, テスト製品');
+  const nounsSaved = page.waitForResponse(response => response.request().method() === 'PUT' &&
+    new URL(response.url()).pathname === '/api/projects/p1/proper-nouns' && response.ok());
+  await page.locator('#saveProperNouns').click();
+  await nounsSaved;
+  await page.locator('#properNounsMsg fluent-message-bar[intent="success"]').waitFor();
+  assert.deepEqual(writes.slice(writeStart), [{
+    path: '/api/projects/p1/proper-nouns', method: 'PUT',
+    body: { proper_nouns: [{ display_text: 'DRAFT 日本語 noun', reading: 'テスト', variants: ['Test', 'テスト製品'], type: 'product' }] },
+  }], 'proper nouns use their own save without writing other edit settings');
+  await page.reload();
+  await nounEditor.waitFor();
+  if (!(await nounEditor.evaluate(el => el.open))) await nounEditor.locator('summary').click();
+  assert.equal(await nounEditor.locator('[data-proper-field="display_text"]').inputValue(), 'DRAFT 日本語 noun', 'saved noun survives reload');
+  assert.equal(await nounEditor.locator('[data-proper-field="variants"]').inputValue(), 'Test、テスト製品');
+  await page.setViewportSize({ width: 1540, height: 1100 });
   await route('#/ep/ep1', 'input.telop');
   const searchLocale = await page.locator('html').getAttribute('lang');
   await page.locator('#telopFind').fill('MEDIA 日本語');

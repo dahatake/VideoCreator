@@ -69,7 +69,7 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 
 1. Double-click the downloaded exe. If “Windows protected your PC” appears, choose **More info** → **Run anyway**. The packaged edition is not code-signed, so this prompt may appear.
 2. After startup your default browser opens <http://127.0.0.1:8765/> (if another program is using port 8765, the URL uses a free port number instead). The app opens no window; a VideoCreator icon appears in the notification area at the right end of the taskbar. The first launch takes a little longer while components are extracted. If the browser does not open, double-click the notification-area icon, or right-click it and choose **Open VideoCreator**.
-3. **Closing the browser does not stop the app.** Generation, exports, and previews run to the end on your PC, and running work is shown as "N running" at the top of the page. Reopen the browser to check on it.
+3. **Closing the browser does not stop the app.** Generation, exports, and previews run to the end on your PC, and running or paused work from every project is gathered under the **Running jobs** button (with counts) at the top of the page, where you can check progress and **Pause** / **Resume** / **Cancel**. Reopen the browser to check on it.
 4. Next time, just double-click the same exe. If you double-click it again while it is running, a second copy does not start; instead the running app's page opens in your browser. To start the app automatically when you sign in to Windows, turn on **Start when I sign in to Windows** in **Settings** → "Background running and start at sign-in", or in the notification-area icon's right-click menu (off by default; no administrator rights needed).
 
 ## 3. Set up the AI connection on first launch
@@ -79,7 +79,7 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 3. Open **Settings** at the top right and, under **AI connections** → **Microsoft Foundry**, do the following.
    1. Leave **Authentication** as **Microsoft Entra ID (recommended)**.
    2. Choose **Choose from Azure** and select the resource your administrator told you. The endpoint is filled in, and you can pick the chat, embedding, and image deployment names from the suggestions. If your administrator did not specify them, the suggestions shown are fine. If the resource is not listed, ask your administrator for the endpoint (`https://<resource-name>.cognitiveservices.azure.com/`) and the chat model's deployment name, and type them in.
-   3. Choose **Test and save**. Settings are saved only when the chat, embedding, and subtitle transcription tests all pass.
+   3. Choose **Test and save**. Settings are saved only when the chat, embedding (if an embedding deployment is set), and subtitle transcription tests all pass.
 4. Close Settings. When the top of the screen changes to something like `Transcription: MAI-Transcribe-2.5 · Selection: Microsoft Foundry (<deployment name>)`, you are ready. Depending on the resource's region, transcription may use the standard model.
 
 - Before you connect, Settings shows “Unavailable: Microsoft Foundry is not connected yet. Choose your resource under “AI connections” below, then choose “Test and save”.” It disappears once you save with the steps above. Packaged editions 1.2.2 and earlier show “Run scripts/setup.ps1.” instead; that message is meant for the source edition, and the same steps above resolve it.
@@ -94,9 +94,9 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 1. Enter Project name; click **New project**.
 2. **Choose file** or drag/drop footage.
 3. Check name, duration, resolution, audio; confirm rights for each asset.
-4. Choose **P4 Clip (long video → 30 seconds)**; a blue border indicates selection.
+4. Choose **P4 Highlight clip (long → 30 s)**; a blue border indicates selection.
 5. In the right column, set **Output orientation** to **Portrait 9:16 (1080×1920)**. If you leave the default “Match the input”, a landscape video produces a landscape (1920×1080) result.
-6. Series off (series requires an AI connection); **Standard** narrowing. BGM/openings are unnecessary initially.
+6. Series off (when off, it creates 3 highlight short candidates); **Filter long videos** at **Balanced**. BGM/openings are unnecessary initially.
 7. Read the destinations and cost estimate shown above the button, then **Create 3 candidates**.
 
 ![Assets, patterns, generation in the real app](images/screen-project.svg)
@@ -112,7 +112,7 @@ Generation (step Generate) shows overall/current-task progress. Finished candida
 - Face/screen framing, volume, speech boundaries.
 - QA failures, warnings, not-run checks. **Not run does not mean passed.**
 
-Open **Review/edit**. After text changes, move focus out of the field to apply, then **Update preview** and review again. Correct transcription errors before manual subtitle edits: transcript corrections regenerate subtitles.
+Open the candidate's **Review & edit**. After text changes, move focus out of the field to apply, then **Update preview** and review again. Correct transcription errors before manual subtitle edits: transcript corrections regenerate subtitles.
 
 ![Real review screen](images/screen-review.svg)
 
@@ -123,7 +123,7 @@ Open **Review/edit**. After text changes, move focus out of the field to apply, 
 Choose either:
 
 - **Export one directly:** in Review, **Approve and export this content** (or **Export only this video now** with multiple videos). Approves current content before exporting. Hard QA and required AI-text approvals must also pass.
-- **Review multiple videos individually, export together:** **Approve and next video**, then on the last **Approve and export from the list** → in the candidate list's **Export approved videos**, **Export selected videos** (approved not-yet-exported videos are preselected). **Approve and return to the list** lets you check remaining work in the list's **Review progress**. Editing requires reapproval.
+- **Review multiple videos individually, export together:** **Approve and review next**, then on the last **Approve and export from the list** → in the candidate list's **Export approved videos**, **Export selected videos** (approved not-yet-exported videos are preselected). **Approve and return to the list** lets you check remaining work in the list's **Review progress**. Editing requires reapproval.
 
 Both approval and export happen in step Review & edit. Check exported videos in step Deliverables (**View deliverables** in the candidate list); the Deliverables screen never starts an export.
 
@@ -143,11 +143,11 @@ Finished files are saved in a **folder named after the pattern** (the pattern na
 | `.youtube.txt` | The YouTube description shown on screen, saved as UTF-8 in the video's folder |
 | `.engage.txt` | The Viva Engage post shown on screen, saved as UTF-8 in the video's folder |
 
-**Posting text (copy/paste)** in the deliverables list/completion displays saved YouTube descriptions, Viva Engage posts, and `00:00 Chapter title` chapters, each with **Copy**. If missing, **Create posting text**. Expand **Other artifacts/previews** to inspect subtitles, metadata, edit plans, thumbnails, and open/save individual files.
+**Posting text (copy and paste)** in the deliverables list/completion displays saved YouTube descriptions, Viva Engage posts, and `00:00 Chapter title` chapters, each with **Copy**. If missing, **Create posting text**. Expand **Other exported files (N) and previews** to inspect subtitles, metadata, edit plans, thumbnails, and open/save individual files.
 
 - Chapter times are actual exported-video times, including openings/cards. Omitted unless YouTube rules are satisfied: start 00:00, at least three, each ≥10 seconds. Vertical videos ≤3 minutes may be Shorts, without player-bar chapters.
 - AI uses transcripts; unsupported numbers, katakana/Latin names, URLs, and masked words are automatically removed (kanji proper nouns cannot all be detected). Reasons appear on screen. No-LLM mode uses templates.
-- **Create another proposal** changes the angle and updates the on-screen text and the `.youtube.txt` and `.engage.txt` files. The display is read-only; make revisions after copying into the destination. If Copy fails, select the displayed text and press Ctrl+C.
+- **Create another draft** changes the angle and updates the on-screen text and the `.youtube.txt` and `.engage.txt` files. The display is read-only; make revisions after copying into the destination. If Copy fails, select the displayed text and press Ctrl+C.
 
 Showing SRT alongside burned-in subtitles may double captions; choose the platform's display behavior. The app does not post/publish or automatically populate series URLs.
 

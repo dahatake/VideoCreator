@@ -114,12 +114,11 @@ What each numbered callout does:
 
 | No. | Where | What you can do |
 |---|---|---|
-| 1 | Image creation | Whether to create the AI image for Viva Engage (off by default) |
-| 2 | Pattern list | Choose video styles. With several, each runs in turn and has its own results |
-| 3 | Checkbox | Select or clear the pattern (P4 is recommended first) |
-| 4 | Badges | Category and target length of the main part |
-| 5 | Opening/pace/captions/audio | The editing approach of the pattern |
-| 6 | Examples | Links to reference videos; not a promise of this app's output |
+| 1 | Pattern list | Choose video styles. With several, each runs in turn and has its own results |
+| 2 | Checkbox | Select or clear the pattern (P4 is recommended first) |
+| 3 | Badges | Category and target length of the main part |
+| 4 | Opening/pace/captions/audio | The editing approach of the pattern |
+| 5 | Examples | Links to reference videos; not a promise of this app's output |
 
 Select with each card's checkbox; **multiple selection** is allowed and new projects start with P4. Multiple patterns are generated in turn; switch progress and results per pattern with “Patterns to view in this step” at the top of the candidates screen. The cost shown is for one pattern. **Opening/tempo/captions/audio** describe policy; seconds are short main-content targets. “Example” links external footage, not guaranteed app output. Scroll to P10.
 
@@ -185,11 +184,12 @@ What each numbered callout does:
 | 5 | Narrowing long videos | Economy / Standard / Full text: balance between what is sent to AI and cost |
 | 6 | Audio | BGM, sound effects and masked words (next image) |
 | 7 | Speaker introductions | Introduce speakers' names and titles from left to right |
-| 8 | Opening, closing, scene changes | Inserts, quips, scene descriptions and today's agenda |
-| 9 | Previous analysis | Reuse analysis from other patterns (recommended) or redo it from scratch |
-| 10 | Transmission | Where audio and text are sent, and where authentication happens |
-| 11 | Cost breakdown | Details of the amount sent and estimated cost (not a billing guarantee) |
-| 12 | Create candidates | Start generation |
+| 8 | Viva Engage AI image | Whether to create a post image at export (off by default; extra cost) |
+| 9 | Opening, closing, scene changes | Inserts, quips, scene descriptions and today's agenda |
+| 10 | Previous analysis | Reuse analysis from other patterns (recommended) or redo it from scratch |
+| 11 | Transmission | Where audio and text are sent, and where authentication happens |
+| 12 | Cost breakdown | Details of the amount sent and estimated cost (not a billing guarantee) |
+| 13 | Create candidates | Start generation |
 
 | Component | Meaning/caution |
 |---|---|
@@ -206,7 +206,9 @@ What each numbered callout does:
 | Destinations | Always above button: audio→ASR, text/signal summary→LLM, authentication; ASR independent of LLM. Cost breakdown expands amounts/costs |
 | Create 3 candidates | Requires assets/rights; shows blockers. Up to three results; estimated cost beside button |
 
-Groups: Trim beginning / end, Output orientation, Series, Long-video narrowing, Audio, Speaker introductions, Opening/closing/transitions, Previous analysis. Click headings to expand/collapse; collapsed headings summarize settings (“BGM Auto / SFX On”). Reaction settings and their summary are in Opening/closing/transitions. Expansion persists in this browser. Packaging and Speaker introductions are initially collapsed. Long-video narrowing can always be expanded, collapsed and selected, even with series enabled or a warning displayed. Series generation uses full text regardless of that choice; the saved narrowing setting applies when series is turned off. If the main video changed or the saved range is invalid (`E-TRIM-RANGE`), set the body range again. Scroll to Created patterns.
+Groups: Trim beginning / end, Output orientation, Series, Long-video narrowing, Audio, Speaker introductions, AI image for Viva Engage, Opening/closing/transitions, Previous analysis. Click headings to expand/collapse; collapsed headings summarize settings (“BGM Auto / SFX On”). Reaction settings and their summary are in Opening/closing/transitions. Expansion persists in this browser. Packaging and Speaker introductions are initially collapsed. Long-video narrowing can always be expanded, collapsed and selected, even with series enabled or a warning displayed. Series generation uses full text regardless of that choice; the saved narrowing setting applies when series is turned off. If the main video changed or the saved range is invalid (`E-TRIM-RANGE`), set the body range again. Scroll to Created patterns.
+
+**AI image for Viva Engage** is a post image separate from the thumbnail. Turn it on with the “Image generation” switch in the “AI image for Viva Engage” group of “3. Edit settings” (off by default). It needs the image model deployment name (GPT Image, or `FLUX-1.1-pro` etc.) in the Microsoft Foundry connection in Settings. The setting is saved automatically and the value at export time is used; for an exported video, recreating the post in Deliverables also creates the image. The post is sent to Foundry and image generation incurs extra charges, not included in the estimate.
 
 Series supports speech-based P1–P4/P6/P7/P9/P10, not P5/P8. Series needs a Microsoft Foundry or GitHub Copilot connection in Settings because AI writes each chapter heading summary; in LLM-free mode generation stops with E-TELOP-SUMMARY. Specify one split method. **Each part must retain at least one minute after silence removal.** Teasers/recaps/headings/next previews make total duration differ from main splits.
 
@@ -260,7 +262,7 @@ Local extraction rejects black/white/similar images, not AI semantic highlights.
 
 ### Subtitle/caption proper nouns
 
-At the project bottom register people/places/companies/organizations/products/works. Enter desired spelling, optionally pronunciation and likely ASR variants. Next generation uses phrases as ASR hints and canonical spellings for caption proper-noun matching. Type is organizational only; ASR receives spelling/pronunciation/variants. Registered spellings and variants are never cut by caption splits, line breaks or the two-stage emphasis reveal; they stay whole (shrunk to fit if too long).
+On the project screen, open **Proper nouns in captions/overlays** under **3. Edit settings** to register names of people, places, companies, organizations, products, or works. Enter desired spelling, optionally pronunciation and likely ASR variants. Next generation uses phrases as ASR hints and canonical spellings for caption proper-noun matching. Type is organizational only; ASR receives spelling/pronunciation/variants. Registered spellings and variants are never cut by caption splits, line breaks or the two-stage emphasis reveal; they stay whole (shrunk to fit if too long).
 
 Saved transcripts/word timecodes do not change. A changed dictionary triggers new transcription on next candidate generation. Hints do not guarantee accuracy; review audio/subtitles and correct transcripts as necessary. Word times come from recognition.
 
@@ -288,9 +290,10 @@ What each numbered callout does:
 | Elapsed/remaining | Elapsed since opening screen; remaining estimated for current measurable task |
 | Stages | Proxy → transcription → signals → selection → plan → preview |
 | What is happening | Normal descriptions; cache/no AI/pattern can differ |
-| Cancel | Stops queued jobs immediately; running jobs show cancelled after they stop. Cancelled jobs do not resume after restart. Separate from cancelling an export. |
+| Cancel | Stops queued or paused jobs immediately; running jobs show cancelled after they stop. Cancelled jobs do not resume after restart. Separate from cancelling an export. |
+| Pause / Resume | Pause stops at the next safe point and frees the PC; it stays paused across app restarts. Resume puts the job back in line and continues, reusing finished steps (cached analysis). |
 
-Leaving the screen does not stop server work. On failure/cancel, read reasons and Return to project to fix conditions.
+Leaving the screen does not stop server work. Running and paused jobs from every project can be checked and controlled under **Running jobs** at the top of the page. On failure/cancel, read reasons and Return to project to fix conditions.
 
 ## 4. Review & edit: candidate list and series
 
@@ -360,7 +363,7 @@ Use each candidate’s approval box and the **Export approved videos** box below
 | Select all approved | In the Export approved videos box. Selection aid, not automatic approval |
 | Export selected videos | In the Export approved videos box. All validated first; any invalid starts none; sequential rank/part order |
 | Progress/open exported video | Per-candidate state/completed file |
-| Cancel queued | Unstarted only; active completes |
+| Pause / Resume / Cancel | Pause a queued or rendering export (partial files are discarded; stays paused across restarts). Resume renders it again from the start. Cancel publishes nothing |
 
 ### Review videos individually, export together
 
@@ -411,11 +414,11 @@ Long timelines initially show about 60 seconds (short videos fit entirely). Choo
 | Inspector | The selected block and the edits available for it. Telop: text, start/end (body seconds), approve, show, width and speed, evidence, the check findings for it, “Show in the list”. Card: text, approve, use/do not use. Cut: source and source range, speed, framing, inset, scene change. BGM: track, level, rationale. Sound effect: level, delete |
 | Update preview | Rerender after edits; do not judge old preview |
 | Duration/main/total/cut/caption counts | Plan data; total includes enabled inserts |
-| Captions/transitions | One final-time-ordered table for text/opening/transition/reaction cards/closing. Top switches bulk-enable captions/emphasis/headings/onomatopoeia/reactions/opening/transition cards/closing; reactions include overlays and cards |
+| Captions/transitions | One final-time-ordered table for text/opening/transition/reaction cards/closing. Top switches bulk-enable Caption/Emphasis/Headline/Counter/Onomatopoeia/Reaction/opening/speaker introductions/transition cards/closing (types other than Caption, Emphasis and Headline appear only when the video has them); reactions include overlays and cards |
 | Opening/card rows | Position/duration/text/enabled. Card text ≤20 chars. Freeze full-screen: similar-aspect images fill; others fit over blurred copy |
 | Approve all reactions/cards | Bulk approval is at the top left of the captions and transitions panel; each row's approval and visibility controls are in the leftmost column. Read AI text yourself. Manually rewritten card text is recorded as human-authored |
 | Cuts (video/speed) | List of source/duration/speed/face tracking/screen zoom/inset. Edits that move cut points or lengths (general timeline editing) are not available |
-| BGM/SFX | Audio/BGM chooses none/per-scene/whole track, speech-to-BGM difference 10–30 LU (10 LU approximate intelligibility floor), nonspeech BGM. Per scene: times, energy/measurements, track (auto/none possible), −12–+6 dB, rationale. The timeline's BGM track shows the music flow and ducking (height of the dark areas = reduction). Update preview measures actual speech difference (S-15). P5 track locked to beat cuts; volume editable |
+| BGM/SFX | Audio/BGM chooses none/per-scene/whole track, speech-to-BGM difference chosen from 10–24 LU (10 LU approximate intelligibility floor), nonspeech BGM. Per scene: times, energy/measurements, track (auto/none possible), −12–+6 dB, rationale. The timeline's BGM track shows the music flow and ducking (height of the dark areas = reduction). Update preview measures actual speech difference (S-15). P5 track locked to beat cuts; volume editable |
 | Correct transcript | Words within used range; times unchanged, captions regenerated; manual caption edits may be overwritten |
 | Start/end one sentence earlier/later | Short boundaries; source/duration limits may prevent |
 | Automatic checks | Left of the captions and transitions panel, or above it on narrower screens. Immediate plan QA, not final loudness/resolution. Findings are also marked on the timeline; pressing a marker or a finding's time selects that item on the timeline |
@@ -475,6 +478,7 @@ What each numbered callout does:
 | 4 | Start/end | Adjust display start and end in seconds. The time link above jumps there |
 | 5 | Text | Edit the text. When focus leaves, the change is saved and automatic checks rerun without resetting the scroll position |
 | 6 | Source utterance | Choose the utterance an emphasis or heading is based on |
+| 7 | Find and replace | Search telop, card and ticker text; move between matches or replace them |
 
 | Field/control | Meaning |
 |---|---|
@@ -486,6 +490,7 @@ What each numbered callout does:
 | Row switch | Individual enable/disable, disabled faint |
 | Type switch | Bulk show/hide |
 | Approval | Review unapproved AI text; reactions need explicit approval |
+| Find and replace | Enter text in **Find** to see the match count (case-insensitive by default). **Previous** and **Next** select matches in order; **Replace** changes the selected match and **Replace all** changes all targets. Search is literal text, not a regular expression. Replacements exceeding a field's character limit are skipped and counted |
 
 Restoring masked terms/numbers/names manually may fail QA. Prioritize readable faithful content, not merely clearing warnings.
 
@@ -500,7 +505,7 @@ What each numbered callout does:
 | No. | Where | What you can do |
 |---|---|---|
 | 1 | AI analysis | Everything AI decided that you can change, in one place |
-| 2 | Optimize all with Copilot | AI reviews each item and applies only fixes that do not worsen automatic checks (undo available). Without an LLM, only rule-fixable items |
+| 2 | Optimize everything with Copilot | AI reviews each item and applies only fixes that do not worsen automatic checks (undo available). Without an LLM, only rule-fixable items |
 | 3 | Scenes and transitions | The scenes AI chose; click a time to jump there |
 | 4 | Transition | Cut only / crossfade (up to 1 s) |
 | 5 | Program name and proper nouns | Words that must not be split by caption line breaks |
@@ -564,7 +569,7 @@ What each numbered callout does:
 | 10 | Other deliverables | Open, save or preview captions (SRT/ASS), thumbnails, JSON and more |
 | 11 | Reload deliverables | Recheck after moving or deleting files |
 
-Opened from **Approve and export this content**, **Export only this video now** or **Open exported video** (`#/render/{id}`; step bar shows “4 Deliverables”). On cancel/failure/stale, **Back to review & edit** returns to the review screen. While exporting: composition, loudness, QA, related-file creation. Afterwards:
+Opened from **Approve and export this content**, **Export only this video now** or **Open exported video** (`#/render/{id}`; step bar shows “4 Deliverables”). While exporting or queued, **Pause** / **Resume** / **Cancel** are also available (the same actions are under **Running jobs** at the top of the page). On cancel/failure/stale, **Back to review & edit** returns to the review screen. While exporting: composition, loudness, QA, related-file creation. Afterwards:
 
 | Component | Meaning |
 |---|---|
@@ -587,7 +592,7 @@ What each numbered callout does:
 | 1 | Transmission notice | What is sent where (audio still goes to transcription without an LLM) |
 | 2 | AI selection mode | Microsoft Foundry / GitHub Copilot / no LLM. Applied immediately |
 | 3 | Microsoft Foundry | Authentication, endpoint and deployment names. Save with "Test and save" |
-| 4 | GitHub Copilot | Sign-in, model and reasoning effort |
+| 4 | GitHub Copilot | Sign-in, model, reasoning effort and context size |
 | 5 | Project storage | Scroll down for storage, help display and environment info (next image) |
 | 6 | Close | Close the dialog (not a save button) |
 
@@ -595,8 +600,8 @@ What each numbered callout does:
 |---|---|
 | Foundry/Copilot/no LLM | Highlight selection; immediate server change. Close is not Save |
 | Unavailable | Missing endpoint/CLI, forced no-LLM startup |
-| AI connections | Azure uses **a single Microsoft Foundry connection**, and subtitles (Azure Speech) use the same resource. Choose the authentication method (Microsoft Entra ID / API key) and specify the endpoint and deployment names. GitHub Copilot: sign-in, model, reasoning effort, context. **Test connection** does not save; **Test and save** tests again and persists only on success. As the subtitle test, one second of synthesized silence is sent; if transcription fails, nothing can be saved. Required even in LLM-disabled mode. Keys/tokens use Windows DPAPI and are never returned; unsupported OSes refuse secret storage. **Choose from Azure** lists the resources and deployments available to the signed-in Entra ID identity and fills the boxes (saving still requires a test). Until configured, the top of the screen shows `Transcription: None`. See [Azure access](azure-access.md) |
-| Unapplied input (drafts) | Foundry/Copilot and save-location input is auto-saved as a draft in the local DB about 0.5 s after each change and on Close/page exit, and is restored after reopening the dialog or restarting the app, with "Restored unsaved input (time)" and **Discard draft**. Drafts are never used for connections (only settings saved after a passing test and an applied location change are used), and keys/tokens are never put in drafts (only **Test and save** stores them, DPAPI-encrypted). A successful save, forget or location change removes that draft, as does returning to the saved values |
+| AI connections | Azure uses **a single Microsoft Foundry connection**, and subtitles (Azure Speech) use the same resource. Choose the authentication method (Microsoft Entra ID / API key) and specify the endpoint and deployment names. GitHub Copilot: sign-in, model, reasoning effort, context size (reasoning effort and context size become available after you choose a model). **Test connection** does not save; **Test and save** tests again and persists only on success. As the subtitle test, one second of synthesized silence is sent; if transcription fails, nothing can be saved. Required even in LLM-disabled mode. Keys/tokens use Windows DPAPI and are never returned; unsupported OSes refuse secret storage. **Choose from Azure** lists the resources and deployments available to the signed-in Entra ID identity and fills the boxes (saving still requires a test). Until configured, the top of the screen shows `Transcription: None`. See [Azure access](azure-access.md) |
+| Unapplied input (drafts) | Foundry/Copilot and save-location input is auto-saved as a draft in the local DB about 0.5 s after each change and on Close/page exit, and is restored after reopening the dialog or restarting the app, with "Restored your unsaved input from a draft (time)" (for the save location: "Restored input you had not applied from a draft…") and **Discard draft**. Drafts are never used for connections (only settings saved after a passing test and an applied location change are used), and keys/tokens are never put in drafts (only **Test and save** stores them, DPAPI-encrypted). A successful save, forget or location change removes that draft, as does returning to the saved values |
 | Dialog width, folder picker | Width is 65% of the window, at least 600px and at most 1140px (never wider than the window minus 32px). Basis: Fluent 2's 600px default dialog width, Bootstrap's 1140px XL width, and WCAG 1.4.8 line length (80 characters, about 40 for CJK); explanatory text is capped at 40em. 1280px window → 832px (65%); 1920px → 1140px cap (59%). The **Choose folder** dialog opens in front of other windows with a purpose-specific title |
 | Destinations | Audio/text/authentication; no LLM ≠ no ASR |
 | Current storage/count | New-project location, existing count |
@@ -604,6 +609,7 @@ What each numbered callout does:
 | Move everything/do not move | Includes root files in current storage / only new projects at new location |
 | Review details | Sizes/space/items/problems; no move yet |
 | Apply after review | Actually changes; refuses busy/collisions |
+| Background running and start at sign-in | VideoCreator keeps running in the notification area after you close the browser (to quit, right-click its icon and choose Quit). "Start when I sign in to Windows" (off by default) makes it wait in the notification area without opening the browser and restart interrupted exports. "Log folder:" is also shown |
 | FFmpeg/missing filters/CLI/pattern count | Diagnostics; mask personal CLI paths before sharing |
 | Close | Closes dialog |
 
@@ -625,5 +631,6 @@ What each numbered callout does:
 | 8 | Show the tour on first launch | When off, the tour never appears, even if unseen |
 | 9 | Replay the tour | Show the guided tour of the screens again |
 | 10 | Environment | Version, build, FFmpeg, missing filters, Copilot CLI and pattern count (hide personal paths before sharing) |
+| 11 | Background running and start at sign-in | Configure app startup at Windows sign-in (off by default) and see the log folder |
 ---
 

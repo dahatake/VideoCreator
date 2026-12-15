@@ -43,9 +43,9 @@ App과 Tests는 `net10.0-windows`, Core는 `net10.0`입니다. [App csproj](../.
 3. **신호 분석**: 샷, 100ms 음량, 무음, 이벤트. LLM이 없을 때의 선정 근거이기도 합니다.
 4. **후보 선정**: IHighlightSelector 결과를 코드로 검증·보정·중복 제거합니다. 긴 영상은 분할·신호 필터링과 필요시 재순위화를 수행합니다. 결과가 없으면 신호 기반으로 전환합니다.
 5. **계획**: Solver로 클립을 만들고 프리셋에 따른 speech / switch / speed / beat / screen, 시리즈, 얼굴 추적, 텔롭, 소리, 삽입물, 단어 가림을 적용합니다.
-6. **미리 보기**: 편집 계획에 따라 렌더링하고 단계에 맞는 QA를 저장합니다. 최대 3개 후보를 표시합니다.
+6. **미리 보기**: 편집 계획에 따라 렌더링하고 단계에 맞는 QA를 저장합니다. 최대 3개 후보를 표시합니다(쇼츠는 지정한 개수까지).
 7. **편집**: PlanEditor 등으로 계획 갱신, 이력 저장, 계획 QA 재실행. 미리 보기는 명시적으로 업데이트합니다. 계획이 바뀌면 후보 승인 지문이 일치하지 않습니다.
-8. **최종 출력**: 계획의 하드 QA를 먼저 확인합니다. 1080×1920 합성, 음량 조절, 최종 QA 후 모든 하드 결과가 pass일 때만 게시용 출력을 확정하고 SRT·ASS·계획·썸네일·메타데이터를 만듭니다.
+8. **최종 출력**: 계획의 하드 QA를 먼저 확인합니다. Canvas(세로 1080×1920/가로 1920×1080)로 합성, 음량 조절, 최종 QA 후 모든 하드 결과가 pass일 때만 게시용 출력을 확정하고 SRT·ASS·계획·썸네일·메타데이터를 만듭니다.
 
 가로 영상의 「인물 중심으로 확대」는 기본 꺼짐입니다. [SpeakerFaceAnalysis](../../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)는 안정적인 두 얼굴 위치와 여러 긴 발화의 입 주변 움직임을 로컬에서 비교하여 충분히 일치할 때만 좌우와 화자를 연결합니다. 시선이나 신원은 감지하지 않으며 움직임을 잘못 판별할 수 있습니다. [PeopleReframe](../../src/VideoCreator.Core/Planning/PeopleReframe.cs)는 한 명에서 세 명의 구도와 두 사람일 때 긴 발화 중 확대를 계획하며, 세 명은 확대 없이 모두 담습니다. 근거 부족·네 명 이상·화면 자료·PiP 등은 모두 또는 원래 구도를 유지합니다. 0.8초의 부드러운 전환과 화질 기반 확대 한도를 사용하며 [TelopLayout](../../src/VideoCreator.Core/Rendering/TelopLayout.cs)은 변경된 구도에 얼굴을 투영합니다. 설정은 새 생성에만 적용되므로 미리보기에서 구도와 화자 대응을 확인하세요.
 
@@ -64,8 +64,9 @@ App과 Tests는 `net10.0-windows`, Core는 `net10.0`입니다. [App csproj](../.
 | EditPlan | Project 자식. Canvas, Timeline, Telops, Audio, Inserts, Series, Provenance |
 | Render | EditPlan 자식. preview / final, 실제 파일, Outputs, 단계별 QA, 재현 기록 |
 | BrandKit / BgmTrack / setting | 공통 등록 또는 프로젝트용 소리, 저장 위치 설정 |
+| QaRepair / ExportQueue | 자동 복구를 되돌리기 위한 복구 전 계획, 재시작 후에도 이어 가는 내보내기 대기 |
 
-Store는 SQLite `docs(kind,id,parent,json,updated)`를 사용하는 JSON document store입니다. JSON은 공유 `Json.Options`에 따른 snake_case·문자열 enum입니다. `updated`는 수 MB가 될 수 있는 JSON 뒤에 저장되므로, 버전이나 부모만 읽는 처리는 인덱스 `ix_docs_version(kind,id,updated,parent)`로 본문을 읽지 않고 처리하며, 편집 계획의 지문처럼 본문에서 구하는 값은 `Store.Derived`가 버전(`updated`와 `Generation`)마다 한 번만 계산합니다. 폴더 파일과 DB는 별개이며 출력 JSON만으로 프로젝트 전체를 가져오는 API는 없습니다.
+Store는 SQLite `docs(kind,id,parent,json,updated)`를 사용하는 JSON document store입니다. JSON은 공유 `Json.Options`에 따른 snake_case·문자열 enum입니다. `updated`는 수 MB가 될 수 있는 JSON 뒤에 저장되므로, 버전이나 부모만 읽는 처리는 인덱스 `ix_docs_version(kind,id,updated,parent)`로 본문을 읽지 않고 처리하며, 편집 계획의 지문처럼 본문에서 구하는 값은 `Store.Derived`가 버전(`updated`와 `Generation`)마다 한 번만 계산합니다. 폴더 파일과 DB는 별개이며 출력 JSON만으로 프로젝트 전체를 가져오는 API는 없습니다(저장 폴더의 `.videocreator`에 저장한 상태에서 복원·가져오기는 `POST /api/projects/restore`·`/api/projects/import`).
 
 캐시는 DataDir의 `cache\<원본 SHA-256 앞 16자>`입니다. [PipelineRunner.TranscriptFile](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs)은 ASR Name·프로젝트 영상 언어·사전을 키에 포함하여 언어별 전사를 분리합니다(`ja-JP`는 이전 키 호환을 위해 언어 접두사 생략). AzureFastTranscriber.Name은 상수이며 locale을 포함하지 않습니다. [Runtime.AsrForLanguage](../../src/VideoCreator.App/Runtime.cs)가 실제 인식 언어를 전달합니다. **엔드포인트만 바꾸면 캐시가 무효화되지 않을 수 있습니다.** 신호는 `signals.v2.json`이며 얼굴·화면 캐시도 있습니다. 새 공급자·알고리즘은 키 충돌·호환성·무효화 방침을 시험하세요.
 
@@ -85,7 +86,7 @@ Store는 SQLite `docs(kind,id,parent,json,updated)`를 사용하는 JSON documen
 
 - `CandidateApproval`은 승인자·일시·`EditPlanFingerprint.Of(plan)`의 SHA-256을 기록합니다. 서명이나 사용자 인증은 아닙니다.
 - 일괄 접수는 모든 후보의 소속·승인·지문·처리 중 여부·계획 QA를 먼저 검증합니다. 하나라도 불가하면 시작하지 않습니다. 접수 후 큐에서는 승인된 스냅샷을 사용합니다.
-- 확인 화면의 직접 render API도 후보 승인이 필수입니다. [Api.cs](../../src/VideoCreator.App/Api.cs)는 미승인(409 `E-NOT-APPROVED`), 승인 PlanHash 불일치(`E-PLAN-STALE`), 하드 계획 QA 실패(422 `E-QA-HARDFAIL`), 출력 중(409 `E-EXPORT-BUSY`) 순으로 일괄 출력과 동일하게 검사합니다. QA 결과 확인 기록은 후보·AI 텔롭 승인을 대신하지 않습니다.
+- 확인 화면의 직접 render API도 후보 승인이 필수입니다. [Api.cs](../../src/VideoCreator.App/Api.cs)는 미승인(409 `E-NOT-APPROVED`), 승인 PlanHash 불일치(`E-PLAN-STALE`), 이미지 배포 설정 오류(422 `E-IMAGE-CONFIG`), 하드 계획 QA 실패(422 `E-QA-HARDFAIL`), 출력 중(409 `E-EXPORT-BUSY`) 순으로 일괄 출력과 동일하게 검사합니다. QA 결과 확인 기록은 후보·AI 텔롭 승인을 대신하지 않습니다.
 - 일괄 「사전 접수가 전부 아니면 0건」인 것과 실행 후 「모든 파일이 일괄 성공·실패」하는 것은 다릅니다. 실행 중 개별 실패는 각 후보에 표시합니다.
 - QA의 `Stage`, `PlanHash`, `not_run`을 유지하며 오래된 결과나 미리 보기를 최종 통과로 재사용하지 않습니다.
 - `Render.Reproducibility`는 계획·FFmpeg·buildconf·글꼴·프리셋·원본 해시, 텍스트 라이브러리 정보, encoder threads 등입니다. 비교 대상은 **디코딩된 프레임**이며 컨테이너 바이트 일치만이 아닙니다.
@@ -117,7 +118,7 @@ Store는 SQLite `docs(kind,id,parent,json,updated)`를 사용하는 JSON documen
 
 프리셋은 JSON을 복사해 ID·version·name 등을 바꾸고, [server-resources.js](../../src/VideoCreator.App/wwwroot/js/server-resources.js)의 `presetDisplays`에 4개 언어 메타데이터와 새 조작·설명의 번역 리소스도 추가합니다. [verify-localization](../../ui/verify-localization.mjs)과 [브라우저 검사](../../ui/verify-localization-browser.mjs)로 4개 언어·키보드 조작을 확인한 후 재시작·재생성하세요. 일본어만 있는 이름·설명을 배포하지 마세요. 새 planner는 PlanBuilder/PresetStore 허용 목록도 변경해야 하며 JSON 이름만으로 기능이 늘지는 않습니다.
 
-현재 Canvas·내보내기 UI·QA는 세로 1080×1920을 전제로 합니다. 가로형은 일관된 변경·검증이 필요합니다. 공개 네트워크화도 Listen만 바꾸지 말고 인증, 권한, CSRF, 파일 접근, 작업 격리를 별도로 설계하세요.
+Canvas는 세로 1080×1920과 가로 1920×1080 두 종류이며, 생성 옵션 `orientation`(`auto` / `portrait` / `landscape`)으로 고릅니다. 다른 해상도·화면비를 추가하려면 렌더링·내보내기 UI·QA의 일관된 변경과 검증이 필요합니다. 공개 네트워크화도 Listen만 바꾸지 말고 인증, 권한, CSRF, 파일 접근, 작업 격리를 별도로 설계하세요.
 
 FFmpeg 호출은 인수 배열로 합니다. raw frame을 pipe로 전달하는 자식 프로세스에서는 `-nostdin`을 유지하세요. 명령 문자열을 셸로 연결하는 확장은 피하세요. ASS 제어 문자와 사용자/LLM 문자열 이스케이프도 유지하세요.
 
@@ -143,7 +144,7 @@ dotnet test --project tests\VideoCreator.Tests
 |---|---|---|
 | 판정 | `VideoCreator.Core/Audio/AudioHealth.cs` | 오디오를 한 번 디코딩해 판정합니다. 주기적 왜곡은 “32개 샘플 위치별 2차 차분 크기”의 편차로, 클리핑은 최대 진폭 연속 구간으로, 음 끊김은 완전한 0의 연속으로 찾습니다. 결과는 `audio-health.v1.json`에 캐시합니다 |
 | 복구 | `audio-repair/vcrepair`(Python) | 음 끊김 구간 측정(완전한 0 앞뒤로 주변 소리보다 10 dB 이상 작은 부분까지 포함), 손상된 위치와 짧은 음 끊김 보간, 긴 음 끊김 메우기(다른 마이크의 같은 목소리, 또는 앞뒤 목소리의 연장과 주변 소리), Sidon(도쿄대학, MIT), 시간 어긋남 보정, 복구 후 확인(떨어진 부분이 남으면 다시 메움) 순으로 처리합니다. 시간 어긋남 보정에는 python-soxr를 사용합니다. PyPI에 Windows ARM64 빌드가 없어 소스에서 빌드한 ARM64 빌드(`audio-repair/wheels`, `scripts/build-soxr-arm64.ps1`로 다시 생성)를 포함하며, 설치 전에 SHA-256을 확인합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 작은 보정 망을 추가 학습하고 개선이 확인된 경우에만 사용합니다 |
-| 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v1/`에 만들어 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
+| 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v2/`에 만들어 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
 | 준비 | `PythonAudioRepairer` | 처음 사용할 때 uv로 전용 Python 3.12와 PyTorch를 준비합니다. Windows에서 CUDA 드라이버와 GPU 호환성을 확인하여 x64는 호환되는 CUDA 12.8 / 12.4 / 11.8 버전을, ARM64는 지원 시 네이티브 CUDA 13.4 버전을 선택합니다. ARM64 네이티브 버전이 호환되지 않으면 호환되는 x64 GPU 버전을 에뮬레이션으로 실행합니다. 사용 가능한 CUDA GPU가 없으면 CPU 버전을 사용합니다. 장치·버전별로 환경을 분리하고 SHA-256과 모델 실행 장치를 확인합니다 |
 
 - 설정은 `VideoCreator:AudioRepair`(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`)입니다. `Enabled=false`이면 경고만 표시합니다. `Device=cpu`는 CPU를 지정하고 `Device=cuda`는 CUDA를 사용할 수 없으면 오류를 냅니다. `PythonExe`를 지정하면 해당 Python 환경을 사용합니다.

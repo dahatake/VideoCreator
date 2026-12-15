@@ -16,7 +16,7 @@ The employee entry is simplified; the [detailed overview](overview.md) preserves
 node scripts\verify-localized-docs.mjs
 ```
 
-The 2026-11-17 verification record covered **14 sources × 4 languages = 56 Markdown files, 35 SVG figures**. [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) checks new/untracked inventory, translation structure/requirement IDs, local links/anchors, and same-document four-language switching, reporting actual counts. The bundled [validate.mjs](../tools/validate.mjs) checks screen SVG syntax, embedded PNGs, and the presence of a title and description (it also runs the translation checks).
+The 2026-11-17 verification record covered **14 sources × 4 languages = 56 Markdown files, 35 SVG figures**. [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs) checks new/untracked inventory, translation structure/requirement IDs, local links/anchors, and same-document four-language switching, reporting actual counts. The bundled [validate.mjs](../tools/validate.mjs) checks every SVG (screens and diagrams) for syntax, embedded PNGs, the presence of a title and description, and text overflow (it also runs the translation checks).
 
 ```powershell
 node users-guide\tools\validate.mjs
@@ -74,7 +74,7 @@ The three scripts in [users-guide/tools](../tools) recreate the guide's screen f
 |---|---|
 | [seed.cs](../tools/seed.cs) | Creates a 260-second synthetic video (test pattern + sine tone), the “guide-demo” project, and a transcript cache in an empty directory |
 | [capture.mjs](../tools/capture.mjs) | Operates the dedicated instance, captures each screen, and writes SVGs with red frames and numbers. Also verifies generation, final QA, the eight output keys, and that series stops without AI; prints `PASS` at the end |
-| [validate.mjs](../tools/validate.mjs) | Checks SVG syntax, embedded PNGs, title/description, no external references, and the structure of translated documents |
+| [validate.mjs](../tools/validate.mjs) | Checks SVG syntax, embedded PNGs, title/description, no external references or scripts, text overflow, rendering in Edge, and the structure of translated documents |
 
 ### 1. Prerequisites
 
@@ -102,7 +102,7 @@ First build to an independent output inside the repository so it does not confli
 dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
 ```
 
-Then run the following in a fresh PowerShell without real-use overrides such as extra Dictionary variables; never point at a running app's or real project's DataDir. Because the app starts directly from the build output, also set `ASPNETCORE_ENVIRONMENT=Development` so static files (wwwroot) resolve.
+Then run the following in a fresh PowerShell without real-use overrides such as extra Dictionary variables; never point at a running app's or real project's DataDir. Because the app starts directly from the build output, also set `ASPNETCORE_ENVIRONMENT=Development` so static files (wwwroot) resolve. Start it from `src\VideoCreator.App` so the settings capture reads the connection settings in `appsettings.json` (started from the repository root, they are not loaded and the settings capture fails).
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
@@ -115,7 +115,8 @@ $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
 $env:VideoCreator__Asr__Model = 'standard'
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
+Set-Location src\VideoCreator.App
+..\..\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
 Choose another port if busy and update all URLs. LLM disabled; ASR reads fixtures. Even a cache mismatch fails at unused loopback rather than an external service.
@@ -131,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs rejects non-loopback URLs and greys out user-profile paths. Success ends with `PASS (en): …`. To switch languages, stop the app and start again from seed with a new empty directory. After capturing, press Ctrl+C in the launch terminal and delete the dedicated directory and build output.
+capture.mjs rejects non-loopback URLs and greys out repository and user-profile paths. Success ends with `PASS (en): …`. To switch languages, stop the app and start again from seed with a new empty directory. After capturing, press Ctrl+C in the launch terminal (the Windows build stays in the notification area; if it does not stop, right-click the VideoCreator icon there and choose "Quit") and delete the dedicated directory and build output.
 
 ## Update checklist
 

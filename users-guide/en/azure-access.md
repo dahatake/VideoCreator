@@ -123,6 +123,9 @@ API execution.
    The Azure CLI default tenant must match the target subscription's tenant.
    Use `-SpeechOnly` for transcription-only users and `-Remove` to revoke. Existing RG-level
    assignments are not duplicated; removal only affects assignments directly at the RG scope.
+   The resource group defaults to `rg-videocreator-jpe`; specify any other RG (here `rg-videocreator-speech`)
+   with `-ResourceGroup` and the subscription with `-Subscription`. To grant a group or service principal, add
+   `-PrincipalType Group` / `ServicePrincipal` (a service principal must be given by object ID).
 3. Allow several minutes for propagation, then test from the user's PC.
 
 In the portal: RG > **Access control (IAM)** > **Add role assignment**, and assign the two user roles above.
@@ -162,10 +165,11 @@ Select **Choose from Azure** to list the Microsoft Foundry
 resources visible to the signed-in Entra ID identity (default sign-in when the tenant ID box is empty).
 
 - The app reads Cognitive Services accounts in every accessible subscription through Azure Resource
-  Manager (`https://management.azure.com`) and keeps only Speech (has a speech-to-text API) and
-  Foundry (has the Azure OpenAI API) resources. Computer Vision and others are not shown.
+  Manager (`https://management.azure.com`) and keeps only Foundry
+  resources (those with the Azure OpenAI API). Captions use the same resource, so Speech-only resources,
+  Computer Vision and others are not shown.
 - For Foundry, the deployments of the selected resource are split into **chat** and **embedding**
-  candidates by model capability (`chatCompletion` / `embeddings`). Failed or in-progress deployments are hidden.
+  candidates by model capability (`chatCompletion` / `embeddings`), and **Viva Engage image** candidates by model name. Failed or in-progress deployments are hidden.
 - Selecting fills the endpoint and deployment boxes below. When key authentication is disabled
   (`disableLocalAuth`), Microsoft Entra ID is selected. Nothing is saved: confirm with
   **Test connection**, then **Test and save**.
@@ -176,7 +180,8 @@ resources visible to the signed-in Entra ID identity (default sign-in when the t
 - **Keys are never read** while listing (`listKeys` is not called). For key authentication, get the key
   from your administrator.
 - If some subscriptions cannot be read, the readable ones are still listed and the others are named.
-  Speech resources without a custom domain cannot use Entra ID, and a warning is shown.
+  Selecting a resource without a custom domain shows a warning that Microsoft Entra ID cannot be used
+  with it (connect with an API key instead).
 
 Do not enter your Entra password or a client secret. The backend uses Azure
 Identity's `DefaultAzureCredential` to obtain tokens for the selected tenant
@@ -186,7 +191,7 @@ variables may also participate in that credential chain.
 
 ### API key
 
-Select **API key** for each connection, enter the key for **that resource**
+Select **API key** in the **Microsoft Foundry** connection, enter the key for **that resource**
 received through an approved secure channel, and choose **Test and save**.
 Do not reuse another resource's key. On Windows, DPAPI binds encrypted storage
 to the current Windows user and PC. Copying the settings file to another user or
@@ -201,7 +206,7 @@ controls on your own. The app's radio button does not change Azure. A key is a s
 resource credential, not a per-user permission; Entra ID users need no key.
 
 Saved keys are never returned by Settings or the settings API. A blank key field
-reuses an existing key only for the same destination (HTTPS host and port).
+reuses an existing key only for the same destination (same endpoint host name).
 Saving Entra ID removes that connection's saved key. **Authentication failure
 does not automatically fall back to another authentication method.**
 
@@ -216,10 +221,12 @@ does not automatically fall back to another authentication method.**
   authentication/connectivity, not recognition accuracy on real media. The result shows
   which model will be used (MAI-Transcribe-2.5 or standard).
 - If you see "Transcribing with the standard model", the resource's region does not support
-  MAI-Transcribe-2.5. The **Select from Azure** list also shows whether each region is supported.
+  MAI-Transcribe-2.5. The **Choose from Azure** list also shows whether each region is supported.
 - Foundry testing checks strict JSON Schema chat output and the embedding
   deployment when specified.
-- LLM-disabled mode still needs Speech. Speech tests and saves remain enabled.
+- LLM-disabled mode still needs Speech for captions, but in this mode connection tests and saves are
+  refused ("Local-only mode does not connect to AI") and **Choose from Azure** is disabled. Captions use the
+  Microsoft Foundry connection saved earlier in normal mode, or the one in the startup configuration.
 - `401`: check key validity/local-auth policy, or tenant/token. `403`: check the
   correct user's data-plane roles, scope, propagation and network restrictions.
   `404`: check endpoint/deployment. `429`: check shared quotas/rate limits.

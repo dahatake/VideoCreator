@@ -27,9 +27,11 @@ UIの表示言語はブラウザーの言語切り替えで保存します。動
 | Llm.TenantId | 未指定ならAzure Identityの既定。Entra IDで使うテナント。画面に保存した接続の設定が優先 |
 | Llm.Provider | `azure-openai`。`azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 空 / `gpt-chat-latest`。自分のデプロイ名を設定 |
+| Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / 空。前者はシリーズ分割で話題の変わり目を探す埋め込み（空なら語彙だけで判定）、後者は Viva Engage 用バナー画像を作る画像デプロイ（任意） |
 | Llm.CopilotCliPath / CopilotModel | 未指定ならCLI検出／既定モデル |
 | Llm.SingleCallCharBudget | `12000`。標準の分割判断用文字量。トークン上限そのものではない |
 | Dictionary | `[]`。ASRのフレーズリストと未出現語チェックに使う固有名詞 |
+| AudioRepair | 音声の自動修復（`Enabled`・`PythonExe`・`AutoSetup`・`Adapt`・`Device`）。詳細は[テクニカルリファレンス](technical-reference.md)の「音声の事前チェックと自動修復」 |
 
 例：別ポートで起動し、AI選定を使わない場合（Speechの設定は別途必要）。
 
@@ -71,6 +73,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | 診断 | GET `/health` | FFmpeg・不足フィルタ・ASR・LLM・モデル等。設定・検出でありクラウド疎通を保証しない |
 | 設定 | GET / PUT `/settings` | 読取／`{"llm_provider":"none"}` 等でLLM切替 |
 | Foundry接続 | POST `/settings/ai/foundry/test`、PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`。`auth` は `entra` / `key`（キー方式は `api_key`）。チャット・指定時の埋め込み・字幕の書き起こし（1秒の合成無音）を検証し、字幕が失敗すれば不合格。字幕は別の接続を持たず、この接続（同じリソース）を使う。LLM不使用固定ではテスト・保存不可 |
+| Copilot接続 | POST `/settings/ai/copilot/models`、POST `/settings/ai/copilot/test`、PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}`（`auth` は `user` / `token`、トークン方式は `github_token`）。modelsは選べるモデルの一覧、testは保存せずに接続を確認、PUTはテスト合格時だけ保存。LLM不使用固定ではテスト・保存不可 |
 | Azureリソース一覧 | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}`（省略可）。サインイン中の Entra ID で ARM を読み、`subscriptions`・`accounts`（`endpoint`・`speech`・`foundry`・`key_auth_disabled`・`custom_domain`・`can_transcribe`/`can_chat`/`can_embed`。権限を読めなければ `null`）・`issues`（読めなかったサブスクリプション）を返す。キーは読まない。失敗は422（`arm_unauthorized`/`arm_forbidden`/`entra_signin` 等） |
 | 設定の下書き | GET `/settings/drafts`／PUT・DELETE `/settings/drafts/{foundry\|copilot\|projects_dir}` | 設定画面の未適用の入力。GETは下書きのある節だけを返す。PUTは文字列を前後空白除去・空はnull・2048字超は422、範囲外の列挙値は捨てて保存し `updated_at` を付けて返す。キー・トークンの欄は持たない。DELETEは204（不明な節は404）。下書きは接続に使われず、保存・削除・保存先の変更が成功すると消える |
 | Azureデプロイ一覧 | POST `/settings/ai/azure/deployments` | `{"tenant_id":"…","account_id":"/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/<name>"}`。`deployments`（`name`・`model`・`chat`・`embeddings`・`provisioning_state`）を返す。Cognitive Services 以外のIDは送信前に422（`invalid_input`） |
@@ -78,17 +81,25 @@ dotnet run --project src\VideoCreator.App -c Release
 | 保存先 | POST `/settings/projects-dir/plan` | `{"path":"D:\\Videos\\VideoCreator","move":true}` の事前確認 |
 | 保存先 | PUT `/settings/projects-dir` | 同形式で実際に変更／移動 |
 | 保存先 | POST `/projects/restore` | 保存先フォルダー内の `.videocreator\state.json` から、このPCに無いプロジェクトを復元。`scanned`・`restored`・`already_present`・`failed`・`missing_sources` を返す（既存は上書きしない） |
+| 保存先 | POST `/projects/scan`、POST `/projects/import` | scanは保存先フォルダーのプロジェクトの保存情報を読み込まずに一覧。importは `{"folder":"…","mode":"add"}`（`mode` は `add` / `merge` / `overwrite`）で1件を読み込む。生成・書き出し・カード作成中は409 `E-PROJECTS-BUSY` |
+| 常駐 | GET / PUT `/settings/background` | `{autostart:{supported,enabled,blocked},log_dir}`。PUTは `{"autostart":true}` でWindowsのサインイン時の起動を切り替え（Windows以外は422 `E-UNSUPPORTED`） |
+| 動作状況 | GET `/activity`、GET `/activity/events` | アプリで実行中・一時停止中の処理（生成・書き出し・プレビュー・解析など）。各項目は `state`（running / queued / paused）、`target`（ジョブID／書き出しID）、`actions`（いま可能な pause / resume / cancel）、`project_name`、`progress` を持つ。後者はSSE |
 | パターン | GET `/presets` | 起動時ロード済みプリセット |
 | Project | GET / POST `/projects` | 一覧／`{"name":"作業名"}` で作成（同じ名前のフォルダーがあれば 409）。`name` を空にすると `default_name` を名前にし、使用中なら「名前 (2)」のように番号を付ける |
-| Project | GET / PATCH / DELETE `/projects/{id}` | 詳細（`resume_state` に再開段階と対象IDを返す）／`{"name":"新しい名前"}`／削除 |
+| Project | GET / PATCH / DELETE `/projects/{id}` | 詳細（`resume_state` に再開段階と対象IDを返す）／`{"name":"新しい名前"}`（`language` との片方または両方）／削除 |
+| Project | PUT `/projects/{id}/proper-nouns` | `{"proper_nouns":[{"display_text":"…","reading":"…","variants":["…"],"type":"…"}]}`。最大100件 |
+| Project | GET `/projects/{id}/patterns` | プロジェクトで作ったパターン（ジョブ）ごとの候補・書き出しの一覧 |
 | Project | PUT `/projects/{id}/generation-settings` | パターンと生成オプションをプロジェクトに保存 |
 | Project | PUT `/projects/{id}/workflow-state` | 現在の段階（`project` / `settings` / `job` / `candidates` / `exports` / `review` / `render`）を保存。`exports` は `job_id` 必須で、Job が `ready` / `done` のときだけ |
-| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`。コピーしない |
-| Asset | POST `/projects/{id}/assets/upload` | multipartの `file` フィールドで動画をコピー。同じファイル名の別の動画は「名前 (2)」として保存し、既存の素材を上書きしない |
+| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`（任意で `meeting_recording`）。コピーしない |
+| Asset | POST `/projects/{id}/assets/upload` | multipartの `file` フィールド（先頭のファイルを使用）で動画をコピー。同じファイル名の別の動画は「名前 (2)」として保存し、既存の素材を上書きしない |
 | Rights | POST `/projects/{id}/rights` | `{"asset_id":"...","confirmed":true}` |
 | 見積もり | GET `/projects/{id}/estimate?preset=P4` | scope別の送信量・単価ベースの推定 |
-| 画面構成 | GET `/projects/{id}/layouts` | パターンごとの画面構成の図データの配列 `[{preset_id, planner, width, height, captions, beats:[{kind, sec, speaker, boxes:[{slot, asset_id, shape, x, y, w, h, backdrop}]}], issues, face_basis}]`。位置は生成と同じ計算（現在の役割・選択シーン・解析済みの顔）、`sec` は代表値。`asset_id` が null の枠は未登録の素材の例示。`issues` は生成できない・映らない組み合わせ（`need_screen`・`no_scenes`・`many_screens`・`only_main`・`auto_screen`・`auto_speaker`・`one_camera`・`implicit_main`・`no_place`） |
-| Asset | PATCH `/assets/{id}` | role、speaker、sync_offset、clear_speaker |
+| 画面構成 | GET `/projects/{id}/layouts` | 任意の `?orientation=auto\|portrait\|landscape`（省略時は保存済みの生成設定）。パターンごとの画面構成の図データの配列 `[{preset_id, planner, width, height, captions, beats:[{kind, sec, speaker, boxes:[{slot, asset_id, shape, x, y, w, h, backdrop}]}], issues, face_basis}]`。位置は生成と同じ計算（現在の役割・選択シーン・解析済みの顔）、`sec` は代表値。`asset_id` が null の枠は未登録の素材の例示。`issues` は生成できない・映らない組み合わせ（`need_screen`・`no_scenes`・`many_screens`・`only_main`・`auto_screen`・`auto_speaker`・`one_camera`・`implicit_main`・`no_place`） |
+| Asset | PATCH `/assets/{id}` | role、speaker、sync_offset、clear_speaker、pip_scenes、audio_ref、meeting_recording、keep_participants |
+| Asset | GET `/assets/{id}/audio-health` | 取り込み時の音声の判定結果（修復済みなら修復後の結果） |
+| 登壇者紹介 | POST `/assets/{id}/speaker-scene`、POST `/assets/{id}/speaker-people`、GET `/assets/{id}/speaker-regions?t=秒` | ローカルの顔検出で、各登壇者の範囲に顔が映る場面を探す（`{"duration":…,"regions":[{x,y,width,height}]}`）／登壇者を検出する（`{"duration":…,"time":…}`）／指定時刻の人物枠を返す。設定は変更しない。顔検出モデルがなければ503 `E-FACE-MODEL`、入力不正は422 `E-SPEAKER-INTRO` |
+| 本編範囲 | POST `/projects/{id}/body-trim/analyze`、PUT `/projects/{id}/body-trim`、GET `/assets/{id}/source-preview` | 主動画を解析して本編の編集点を提案、`{"mode":"off\|manual\|auto","asset_id":"…","start":…,"end":…}` の保存（エラーはすべて `E-TRIM-RANGE`）、編集点確認用の元動画の再生 |
 | Transcript | GET / PATCH `/assets/{id}/transcript` | 読取／`{"edits":[{"word_id":"...","text":"修正文"}]}` |
 | 音 | GET `/bgm?project_id=...` | ライブラリ、プロジェクトの曲、使う設定ならアプリ共通の曲（使わない設定でも、編集計画で使っている共通曲は含む）。各曲の `analysis`（lufs, lra, start, end, bpm, onset_rate, brightness, energy, short_term） |
 | 音 | POST `/projects/{id}/bgm` | multipart。file（複数可、最大20）、権利確認 `rights_confirmed`。登録時に曲を測定。201 `{tracks, skipped}`（読めない・5秒未満の曲は skipped に理由） |
@@ -98,31 +109,36 @@ dotnet run --project src\VideoCreator.App -c Release
 | 音 | DELETE `/bgm/shared/{bgmId}` | アプリ共通から外す（ファイルも削除）。どのプロジェクトでも編集計画で使っていると 409 `E-BGM-IN-USE` |
 | 音 | POST `/projects/{id}/bgm/{bgmId}/share` | プロジェクトの曲をアプリ共通にする（同じ id のまま、ファイルをアプリのデータフォルダーへ移動）。同じ名前の共通曲があると 409 `E-BGM-EXISTS` |
 | OS | POST `/dialogs/folder` | `{"initial_path":"...","title":"..."}`（`title` は省略可、ダイアログの見出し）。ダイアログは最前面に表示。取消は `{"path":null}` |
-| カード | POST `/projects/{id}/scene-cards` | asset_id **か** brand_path、count 2〜6（既定4）。両方指定不可 |
+| カード | POST `/projects/{id}/scene-cards` | asset_id **か** brand_path、count 2〜6（既定4）、任意の `replace`。両方指定不可。201 |
 | カード | PUT `/projects/{id}/scene-cards/settings` | `{"make":true}`。以後の生成で画像を使用 |
 | カード | GET `/projects/{id}/scene-cards/{index}` | 抽出画像（0始まり） |
 | BrandKit | GET / PUT / DELETE `/brandkit` | 共通登録。PUTはpaths、rights_confirmed、card_sec、upscale |
-| BrandKit | POST `/brandkit/enhance` | 登録済みの高画質化を開始 |
-| 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options |
+| BrandKit | POST `/brandkit/enhance` | 登録済みの高画質化を開始（202） |
+| 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options、任意の derived_from_job_id。202 `{job_id, cost, companion_job_id, job_ids}` |
 | Job | GET `/jobs/{id}` | 状態、候補ID、警告等 |
-| Job | POST `/jobs/{id}/cancel` | 202 は受付。待機中は即時中止、実行中は停止後に `cancelled`（GET／SSE で確認） |
+| Job | DELETE `/jobs/{id}` | パターン（ジョブ）を候補・編集計画・書き出しごと削除。生成・書き出し中は409 `E-JOB-BUSY` |
+| Job | POST `/jobs/{id}/cancel` | 202 は受付。待機中・一時停止中は即時中止、実行中は停止後に `cancelled`（GET／SSE で確認） |
+| Job | POST `/jobs/{id}/pause`、POST `/jobs/{id}/resume` | 一時停止（待機中は順番から外し、実行中は次の区切りで止めて `paused`。再起動後も保つ）／順番待ちに戻す（終わった工程は使い回す）。202、不可は409 `E-NOT-RUNNING`／`E-NOT-PAUSED` |
 | Job | GET `/jobs/{id}/events` | SSE（EventSource）、stage・progress等 |
-| 候補 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、approval、export、final_render_id |
+| 候補 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、preview_stale、approval、export、final_render_id、final_render_stale |
 | 承認 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／falseで取り消し |
-| 一括 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` は任意。画面の表示名で書き出し先のパターンフォルダーを名付け、省略・不正な名前ならプリセット名）。全件事前検証後202。不可が1件でもあれば何も始めず、単独の書き出しと同じコード（`E-NOT-APPROVED`・`E-PLAN-STALE`・422 `E-QA-HARDFAIL`・`E-EXPORT-BUSY` のうち最も先に当たったもの）と、候補ごとの `code`・`reason` を返す |
+| 一括 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` は任意。画面の表示名で書き出し先のパターンフォルダーを名付け、省略・不正な名前ならプリセット名）。全件事前検証後202。不可が1件でもあれば何も始めず、単独の書き出しと同じコード（`E-NOT-APPROVED`・`E-PLAN-STALE`・422 `E-IMAGE-CONFIG`・422 `E-QA-HARDFAIL`・`E-EXPORT-BUSY` のうち最も先に当たったもの）と、候補ごとの `code`・`reason` を返す |
 | 再生成 | POST `/jobs/{id}/regenerate` | instruction、exclude_candidate_ids。前候補を除外して再選定 |
 | 編集 | GET / PATCH `/editplans/{id}` | 計画と計画QA／opsで編集 |
 | QA承認 | PUT `/editplans/{id}/qa/approval` | `plan_hash`、`checks:[{check_id,result_hash}]`、`approved`、任意の `approve_all`。個別確認の取り消し、または内容を含む一括承認 |
+| 自動修復 | POST `/editplans/{id}/qa/repair`、POST `/editplans/{id}/qa/repair/{repairId}/undo` | `{"check_ids":[…]}`（省略可）のQA指摘をルール→設定済みのLLMの順に修復し、計画QAで再確認。undoはその後に編集していない場合だけ元に戻す（編集済みは409 `E-PLAN-STALE`） |
+| 最適化 | POST `/editplans/{id}/optimize` | `{"section":"all"}`（`telops` / `scenes` / `chapters` / `names` / `sfx` / `demo`）でAI解析結果を最適化。LLM未設定は422 `E-LLM-NOT-CONFIGURED` |
 | Preview | POST `/editplans/{id}/preview` | その計画のプレビュー再作成 |
 | Preview | GET `/editplans/{id}/preview/progress` | running、progress、step |
-| 直接出力 | POST `/editplans/{id}/render` | 本文は省略可。`{"pattern_name":"..."}` で書き出し先のパターンフォルダー名（画面の表示名）を指定。候補承認→承認PlanHash一致→計画ハードQA→処理中の順に検証し、単独書き出し受付 |
-| Render | GET `/renders/{id}` | queued / rendering / done / failed / cancelled等。`notes` は書き出し時の補足（拡大表示する画面録画の高画質化の採否と実測値など） |
-| Render | POST `/renders/{id}/cancel` | queuedのみ取り消し |
+| 直接出力 | POST `/editplans/{id}/render` | 本文は省略可。`{"pattern_name":"..."}` で書き出し先のパターンフォルダー名（画面の表示名）を指定。候補承認→承認PlanHash一致→画像デプロイの設定→計画ハードQA→処理中→空き容量の順に検証し、単独書き出し受付（202 `{render_id}`） |
+| Render | GET `/renders/{id}` | queued / rendering / paused / done / stale（計画の変更で失効）/ failed / cancelled等。`notes` は書き出し時の補足（拡大表示する画面録画の高画質化の採否と実測値など） |
+| Render | POST `/renders/{id}/cancel` | 待機中・一時停止中・書き出し中を取り消し（書き出し中は止めて何も公開しない。終わったものは409 `E-NOT-QUEUED`） |
+| Render | POST `/renders/{id}/pause`、POST `/renders/{id}/resume` | 待機中・書き出し中の一時停止（書きかけは破棄。再起動後も保つ）／順番待ちに戻す（最初から描画し直す）。200、不可は409 `E-NOT-QUEUED`／`E-NOT-PAUSED` |
 | Artifacts | GET `/renders/{id}/artifacts` | 完了した書き出しの `path`（絶対パス）、`available`、`files:[{key,path,available,preview_type}]`。種類は `video` / `image` / `text`（非対応は省略）。記録済み成果物のみで、投稿文を生成しない |
 | Files | GET `/renders/{id}/files/{key}` | outputsのキーに対応するファイル。動画はRange対応 |
 | Preview | GET `/renders/{id}/files/{key}/preview` | テキスト成果物の `{text,truncated}`。先頭65,536文字まで。非対応形式は422、ファイル欠損は404、失効は409 |
 | Post | GET / POST `/renders/{id}/post` | GETは保存済み投稿文を返すだけ（読み取り専用。なければ404 `E-POST-NOT-MADE`）。POSTは作成・保存し、既にあれば別案で上書き。画面は保存済みファイルの有無を確認し、未生成時は明示操作でPOSTを呼び出す |
-| OS | POST `/renders/{id}/open-folder` | 完了ファイルをエクスプローラーで選択。ファイル欠損は404、起動失敗は500 `E-OPEN-FOLDER`、Windows以外は501 `E-PLATFORM` |
+| OS | POST `/renders/{id}/open-folder` | 完了ファイルをエクスプローラー（macOSはFinder）で選択。202。ファイル欠損は404、起動失敗は500 `E-OPEN-FOLDER`、WindowsとmacOS以外は501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | 主にプレビュー動画。Range対応 |
 | PiP | POST `/assets/{id}/pip-scenes` | ローカルで画面変化を検出し、副映像自身の時刻によるシーン候補 `[{t0,t1,kind,suggested,slides,coverage}]` を返す。`kind` は `slide`（スライド原本と一致）／`fullscreen`（タスクバーのない全画面）／`screen`、`suggested` は初期選択の推奨、`slides` は 0.5 秒以上写るスライド番号。使用許可の保存は行わない |
 | PiP | GET `/assets/{id}/frame?t=秒` | 登録素材から候補確認用JPEGを取得 |
@@ -151,9 +167,16 @@ QA承認のハッシュは編集計画GET応答の `plan_hash` と各QA項目の
 | tsukkomi_style | `auto`（既定）/ `telop` / `card`。AIツッコミの見せ方。`telop` は映像を止めずに重ねるテロップ、`card` は発言直後に2〜3秒の停止カード（画像／パネル＋文字＋専用BGM）。`auto` は発言が終わり、次の発言が受け答えでなく、本編の端・ほかのカード／オープニングから離れ（8秒以上）、カードの合計が本編の10%以内に収まる所だけカード、それ以外はテロップ。それ以外の値は 422 |
 | parts / part_minutes | 本数2〜20 **か** 1本の分数1〜60。互いに排他。両方nullならショート |
 | opening / closing / scene_cards | bool。使用可能な共通登録等を確認 |
-| mask_words | 伏せる語の配列 |
+| mask_words | 伏せる語の配列（20語まで、1語30文字まで） |
+| short_count | ショート動画のパターンが提案する候補数の上限（1〜30、既定3）。ほかのパターンは常に3件 |
+| orientation | `auto`（既定。主動画が横長なら1920×1080、それ以外は1080×1920）/ `portrait` / `landscape` |
+| scene_descriptions / program_name / today_agenda | 話題の常時表示帯、その右端の番組名（40文字まで）、オープニング直後のアジェンダ表示 |
+| people_focus | bool。横長の対話動画で人物を中心に寄せる（既定false） |
+| audio_gap_cut / audio_gap_ids | 録音が途切れた箇所の扱い。`keep`（既定）/ `all` / `selected`（`audio_gap_ids` の箇所だけ） |
+| reuse_analysis | bool（既定true）。falseなら同じ素材の解析を最初からやり直す |
+| make_engage_image / engage_image_deployment | Viva Engage 用画像を作るか、使う画像デプロイ名（200文字まで） |
 
-画面はパターン1つを選びます。APIでpreset_idsが配列でも、現パイプラインは先頭を使うため、1回の生成で複数プリセットを比較するAPIとは扱わないでください。
+画面・APIとも `preset_ids` に複数のパターンを指定できます。ショート以外はパターンごとに別のジョブとして順に生成され（ショートのパターンは1つだけ）、応答の `job_ids` に全ジョブのIDを返します。1つのジョブで複数プリセットを比較するAPIではありません。
 
 ## 編集操作
 
@@ -163,7 +186,7 @@ PATCH `/editplans/{id}` に `{"ops":[...]}` を送ります。[PlanEditor](../sr
 |---|---|
 | replace_text | target（telop ID）、text |
 | set_enabled | target、enabled |
-| set_type_enabled | type（caption・emphasis・headline・sfx・tsukkomi・opening・card・closing）、enabled。tsukkomi はツッコミのテロップとカードの両方、card はツッコミ以外の場面転換カード |
+| set_type_enabled | type（caption・emphasis・headline・hook・counter・sfx・tsukkomi・opening・speaker・card・closing）、enabled。tsukkomi はツッコミのテロップとカードの両方、card はツッコミ以外の場面転換カード |
 | approve / approve_all_tsukkomi | 前者はtarget |
 | set_bgm / set_sfx | 前者はtarget（曲ID＝全編この曲 / none / scene＝自動選曲し直し）、後者はenabled |
 | set_bgm_cue | target＝場面ID（`bgm1`…）、text＝曲ID / none / auto（自動の選曲に戻す） |
@@ -172,10 +195,18 @@ PATCH `/editplans/{id}` に `{"ops":[...]}` を送ります。[PlanEditor](../sr
 | set_insert_enabled | target（insert ID）、enabled |
 | replace_card_text | target、text（20文字まで） |
 | approve_card / approve_all_cards | 前者はtarget |
+| approve_all_review_items | テロップ・カード・速報の未承認をすべて承認 |
+| set_telop_time | target（telop ID）、value＝開始秒、value2＝終了秒（本編内、0.3秒以上） |
+| set_clip_transition | target（clip ID）、value＝クロスフェード秒（0〜1、0は切り替えのみ） |
+| set_chapter_title / set_program_name | 前者はtarget（`agenda:N` / `scene:N` / `series:N`）とtext、後者はtext（30文字まで） |
+| set_proper_nouns | text（1行に1語、100件・1件30文字まで） |
+| set_sfx_event / delete_sfx_event | target＝効果音の番号（0始まり）。前者はvalue＝音量（dB、−30〜+6） |
+| approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | 速報帯の項目。target、enabled、text |
+| set_demo_title / set_demo_step | デモ動画のタイトル／ステップ番号をtargetにした題（30文字まで） |
 | adjust | edge=start/end、delta。画面では開始+1＝前の文、終了+1＝後の文 |
 | replan | 現在の候補範囲から再計画 |
 
-APIはシリーズの `adjust` / `replan`、P5の `set_bgm` を拒否します。Transcript PATCHはキャッシュの単語修正で、すべての既存EditPlanを自動更新するわけではありません。UIはその後replanを要求するため、シリーズでは制約に注意します。
+APIはシリーズの `adjust` / `replan`、P5（ビート同期）の `none` 以外の `set_bgm` を拒否します。Transcript PATCHはキャッシュの単語修正で、すべての既存EditPlanを自動更新するわけではありません。UIはその後replanを要求するため、シリーズでは制約に注意します。
 
 ## ローカルAPIの操作例
 

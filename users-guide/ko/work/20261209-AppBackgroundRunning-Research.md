@@ -387,7 +387,7 @@ AT-01 / AT-02 판정에는 외부 관측(OS의 프로세스 목록·파일 유�
 | 내보내기 큐 영속화 | `JobQueue.cs`. 대기열을 파일에 저장하고 다음 시작 시 재개 | 0 |
 | 실행 중인 처리의 가시화 | `ActivityHub.cs`와 `/api/activity`. 기존 SSE에 통합하고, 모든 화면의 헤더에 「실행 중 N개」와 대상 프로젝트로의 링크를 표시(`activity.js`) | 0(결정 4) |
 | 파일 로그 | `FileLog.cs`. DataDir의 `logs`에 일별 파일을 만들고 7일이 지난 것은 삭제 | 1 |
-| 콘솔 없는 상주 | WinExe화와 `TrayIcon.cs`(「VideoCreator 열기」／「Windows 로그인 시 시작」／「로그 폴더 열기」／「종료」). 종료는 처리 중에 확인. 처음 한 번만 풍선 알림으로 상주를 알리고, 모든 처리가 완료되었을 때도 알림 | 1(결정 1) |
+| 콘솔 없는 상주 | WinExe화와 `TrayIcon.cs`(「VideoCreator 열기」／「Windows 로그인 시 시작」／「로그 폴더 열기」／「종료」). 종료는 처리 중에 확인. 처음 한 번만 풍선 알림으로 상주를 알림. 완료 알림은 동영상 하나의 큰 단계마다 한 번만(「「…」 동영상의 분석이 끝났습니다.」／내보내기. 실패도 알리고, 일시 중지·취소·종료에 의한 중단이나 미리 보기 같은 작은 처리에서는 알리지 않음. 클릭하면 해당 화면을 엶) | 1(결정 1) |
 | 로그인 시 시작 | `AutoStart`(`DesktopIntegration.cs`). HKCU의 Run 값에 `--background`를 씀. 기본은 꺼짐이며 관리자 권한은 필요 없음. 작업 관리자의 [시작 앱]에서 비활성화되어 있으면 감지해서 표시 | 1(결정 2) |
 | 업데이트 후 다시 시작 | `RegisterApplicationRestart`에 `--background`와 DataDir을 전달. 대화형 시작 시의 `VideoCreator__*` 환경 변수를 `background-launch.json`에 저장하고(비밀 정보는 제외), 백그라운드 시작 시 복원 | 1(결정 3) |
 | 절전 억제 | `PowerGuard`. 처리 중에만 `ES_SYSTEM_REQUIRED`를 유지. 디스플레이 꺼짐이나 덮개를 닫음·전원 버튼에 의한 절전은 방해하지 않음 | 1 |

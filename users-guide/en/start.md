@@ -30,7 +30,7 @@ Developers launching from source can double-click `run.cmd` in the repository; t
 ## Your first video
 
 1. Create a project in the browser, add one video and confirm usage rights.
-2. Choose **P4 (long video → 30-second clip)** and set **Output orientation** to **Portrait 9:16 (1080×1920)**. Leave series off and filtering at standard, check destinations/costs, then generate.
+2. Choose **P4 Highlight clip (long → 30 s)** and set **Output orientation** to **Portrait 9:16 (1080×1920)**. Leave series off and **Filter long videos** at **Balanced**, check destinations/costs, then generate.
 3. Play a candidate; check subtitles, meaning, framing and sound. Approve and export.
 4. Play the entire finished MP4. **Opening the saved MP4 and subtitles from their output folder (default `Videos\VideoCreator\<pattern name>`) is your first success.** Post manually under company policy.
 ![Preparation, operation and deliverables](images/overview.svg)

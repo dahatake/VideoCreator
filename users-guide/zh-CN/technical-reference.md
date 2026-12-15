@@ -43,9 +43,9 @@ App 和 Tests 为 `net10.0-windows`，Core 为 `net10.0`。[App csproj](../../sr
 3. **信号分析**：镜头、100ms 音量、静音、事件，也作为没有 LLM 时的筛选依据。
 4. **候选筛选**：代码验证、修正 IHighlightSelector 结果并去重。长视频分块并基于信号筛选，必要时重新排名。没有结果则回退到信号筛选。
 5. **规划**：Solver 生成片段，按预设应用 speech / switch / speed / beat / screen、系列、人脸跟随、屏幕文字、音频、插入物及屏蔽词。
-6. **预览**：依据编辑计划渲染，按阶段保存 QA，显示最多 3 个候选。
+6. **预览**：依据编辑计划渲染，按阶段保存 QA，显示最多 3 个候选（短视频最多为指定的数量）。
 7. **编辑**：通过 PlanEditor 等更新计划、保存历史并重跑计划 QA。显式更新预览，修改计划使候选批准指纹不匹配。
-8. **最终输出**：先检查计划硬性 QA。以 1080×1920 合成、调整音量、执行最终 QA。仅全部硬性结果 pass 时确定发布输出，并生成 SRT、ASS、计划、缩略图与元数据。
+8. **最终输出**：先检查计划硬性 QA。以 Canvas（竖屏 1080×1920／横屏 1920×1080）合成、调整音量、执行最终 QA。仅全部硬性结果 pass 时确定发布输出，并生成 SRT、ASS、计划、缩略图与元数据。
 
 横屏“聚焦人物”默认关闭。[SpeakerFaceAnalysis](../../src/VideoCreator.Core/Faces/SpeakerFaceAnalysis.cs)在本地比较两个稳定的人脸位置与多个较长发言期间的嘴部运动，仅在证据充分一致时对应左右人物与说话人。不检测视线或身份，运动也可能误判。[PeopleReframe](../../src/VideoCreator.Core/Planning/PeopleReframe.cs)规划一至三人的画面及两人时较长发言的推近，三人时不推近而完整收入所有人；证据不足、四人以上、屏幕素材或画中画等保留所有人或原画面。使用 0.8 秒平滑过渡及基于画质的放大上限；[TelopLayout](../../src/VideoCreator.Core/Rendering/TelopLayout.cs)将人脸投影到调整后的画面。设置仅用于新生成，请在预览中确认构图及说话人对应关系。
 
@@ -64,8 +64,9 @@ App 和 Tests 为 `net10.0-windows`，Core 为 `net10.0`。[App csproj](../../sr
 | EditPlan | Project 子对象。Canvas、Timeline、Telops、Audio、Inserts、Series、Provenance |
 | Render | EditPlan 子对象。preview / final、实际文件、Outputs、分阶段 QA、复现记录 |
 | BrandKit / BgmTrack / setting | 共享注册或项目音频、保存位置配置 |
+| QaRepair / ExportQueue | 用于撤销自动修复的修复前计划、重启后继续的待导出队列 |
 
-Store 是使用 SQLite `docs(kind,id,parent,json,updated)` 的 JSON 文档存储。JSON 按共享 `Json.Options` 使用 snake_case 和字符串枚举。`updated` 保存在可能达数 MB 的 JSON 之后，因此只读取版本或父项的处理通过索引 `ix_docs_version(kind,id,updated,parent)` 完成而不读取正文；编辑计划指纹等由正文求得的值由 `Store.Derived` 按版本（`updated` 与 `Generation`）只计算一次。文件夹文件与 DB 分离，没有仅凭输出 JSON 导入整个项目的 API。
+Store 是使用 SQLite `docs(kind,id,parent,json,updated)` 的 JSON 文档存储。JSON 按共享 `Json.Options` 使用 snake_case 和字符串枚举。`updated` 保存在可能达数 MB 的 JSON 之后，因此只读取版本或父项的处理通过索引 `ix_docs_version(kind,id,updated,parent)` 完成而不读取正文；编辑计划指纹等由正文求得的值由 `Store.Derived` 按版本（`updated` 与 `Generation`）只计算一次。文件夹文件与 DB 分离，没有仅凭输出 JSON 导入整个项目的 API（从保存文件夹的 `.videocreator` 中保存的状态恢复或导入使用 `POST /api/projects/restore`、`/api/projects/import`）。
 
 缓存位于 DataDir 的 `cache\<素材SHA-256前16字符>`。[PipelineRunner.TranscriptFile](../../src/VideoCreator.Core/Pipeline/PipelineRunner.cs) 将 ASR Name、项目视频语言和词典纳入键，按语言隔离转录（`ja-JP` 为兼容旧键省略语言前缀）。AzureFastTranscriber.Name 是常量，不包含 locale。[Runtime.AsrForLanguage](../../src/VideoCreator.App/Runtime.cs) 负责传递实际识别语言。**仅改变终结点不一定使缓存失效。** 信号使用 `signals.v2.json`，另有人脸、屏幕缓存。新增提供程序／算法须测试键冲突、兼容与失效策略。
 
@@ -85,7 +86,7 @@ Store 是使用 SQLite `docs(kind,id,parent,json,updated)` 的 JSON 文档存储
 
 - `CandidateApproval` 记录批准人、时间及 `EditPlanFingerprint.Of(plan)` SHA-256，不是签名或用户认证。
 - 批量受理先验证所有候选归属、批准、指纹、处理状态和计划 QA；任一不可则不启动。受理后的队列使用已批准快照。
-- 检查界面的直接 render API 同样必须批准候选。[Api.cs](../../src/VideoCreator.App/Api.cs) 与批量导出依相同顺序检查：未批准（409 `E-NOT-APPROVED`）、批准 PlanHash 不符（`E-PLAN-STALE`）、计划硬 QA 失败（422 `E-QA-HARDFAIL`）、导出忙（409 `E-EXPORT-BUSY`）。QA 结果确认记录不能代替候选或 AI 文字批准。
+- 检查界面的直接 render API 同样必须批准候选。[Api.cs](../../src/VideoCreator.App/Api.cs) 与批量导出依相同顺序检查：未批准（409 `E-NOT-APPROVED`）、批准 PlanHash 不符（`E-PLAN-STALE`）、图像部署设置错误（422 `E-IMAGE-CONFIG`）、计划硬 QA 失败（422 `E-QA-HARDFAIL`）、导出忙（409 `E-EXPORT-BUSY`）。QA 结果确认记录不能代替候选或 AI 文字批准。
 - 批量“预受理全有或全无”不等于开始执行后“全部文件一起成功或失败”。运行中个别失败显示在对应候选。
 - 保留 QA `Stage`、`PlanHash`、`not_run`，不将旧结果或预览复用为最终通过。
 - `Render.Reproducibility` 包含计划、FFmpeg、buildconf、字体、预设、素材哈希、文本库信息、encoder threads 等。比较对象为**解码后的帧**，不只是容器字节一致。
@@ -117,7 +118,7 @@ Store 是使用 SQLite `docs(kind,id,parent,json,updated)` 的 JSON 文档存储
 
 新增预设时复制 JSON 并修改 ID、version、name 等，同时在 [server-resources.js](../../src/VideoCreator.App/wwwroot/js/server-resources.js) 的 `presetDisplays` 中添加四语言显示信息，并补齐新控件与说明的翻译资源。使用 [verify-localization](../../ui/verify-localization.mjs) 和[浏览器检查](../../ui/verify-localization-browser.mjs)验证四语言及键盘操作，再重启、重新生成。不要发布只有日语的名称／说明。新增 planner 还要修改 PlanBuilder／PresetStore 允许列表，JSON 名称本身不会增加功能。
 
-当前 Canvas、导出 UI 和 QA 以竖屏 1080×1920 为前提。横屏需一致修改与验证。公开网络服务也不能仅修改 Listen，需另行设计认证、授权、CSRF、文件访问和任务隔离。
+Canvas 有竖屏 1080×1920 和横屏 1920×1080 两种，由生成选项 `orientation`（`auto` / `portrait` / `landscape`）选择。添加其他分辨率或宽高比时，需要对渲染、导出 UI 和 QA 进行一致的修改与验证。公开网络服务也不能仅修改 Listen，需另行设计认证、授权、CSRF、文件访问和任务隔离。
 
 FFmpeg 使用参数数组调用。经管道传输原始帧的子进程需保留 `-nostdin`。避免经 shell 拼接命令字符串，保留 ASS 控制字符及用户／LLM 文本转义。
 
@@ -143,7 +144,7 @@ dotnet test --project tests\VideoCreator.Tests
 |---|---|---|
 | 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 将音频解码一次并判定。周期性失真通过“32 个采样位置各自二阶差分大小”的偏差发现，削波通过满幅连续段发现，中断通过完全为 0 的连续段发现。结果缓存为 `audio-health.v1.json` |
 | 修复 | `audio-repair/vcrepair`（Python） | 依次进行中断范围测量（包括完全为 0 的部分前后比周围声音低 10 dB 以上的部分）、损坏位置与短中断的插值、长中断的填补（另一支麦克风的同样声音，或前后人声的延续加周围的声音）、Sidon（东京大学，MIT）处理、时间偏移校正，以及修复后检查（若仍有低落部分则重新填补）。时间偏移校正使用 python-soxr。PyPI 没有 Windows ARM64 版本，因此随附从源代码构建的 ARM64 版本（`audio-repair/wheels`，可用 `scripts/build-soxr-arm64.ps1` 重新构建），并在安装前校验 SHA-256。对周期性失真，用同一说话人的正常音频追加训练小型修正网络，仅在保留音频确认有改善时使用 |
-| 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v1/` 中生成带有修复后音频（FLAC）的工作副本，将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成 |
+| 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v2/` 中生成带有修复后音频（FLAC）的工作副本，将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成 |
 | 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 准备专用的 Python 3.12 和 PyTorch。Windows 会检查 CUDA 驱动和 GPU 兼容性：x64 选择兼容的 CUDA 12.8 / 12.4 / 11.8 版本，ARM64 在支持时选择原生 CUDA 13.4 版本；不支持 ARM64 原生版本时，通过模拟运行兼容的 x64 GPU 版本。没有可用的兼容 CUDA GPU 时使用 CPU 版本。环境按设备和版本隔离，并验证发布文件的 SHA-256 和模型运行设备 |
 
 - 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）。`Enabled=false` 时只显示警告；`Device=cpu` 指定 CPU，`Device=cuda` 在 CUDA 不可用时会报错。指定 `PythonExe` 时使用该 Python 环境。

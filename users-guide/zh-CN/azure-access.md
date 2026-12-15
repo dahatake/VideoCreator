@@ -112,6 +112,8 @@ run.cmd --provision-azure [--azure-location southeastasia] [--azure-env videocre
    或电子邮件查询无结果，请指定在目标租户的 Entra ID“用户”页面中确认的对象 ID。
    Azure CLI 的默认租户必须与目标订阅的租户一致。仅需转写时使用 `-SpeechOnly`，撤销时使用 `-Remove`。
    不会重复创建 RG 范围内已有的角色；删除也仅影响直接在 RG 范围的分配。
+   资源组默认为 `rg-videocreator-jpe`；其他 RG（此环境为 `rg-videocreator-speech`）用 `-ResourceGroup` 指定，
+   订阅用 `-Subscription` 指定。授予组或服务主体时指定 `-PrincipalType Group` / `ServicePrincipal`（服务主体须用对象 ID 指定）。
 3. 等待几分钟让角色生效，然后在用户的电脑上进行连接测试。
 
 在门户中：目标 RG → **访问控制 (IAM)** → **添加角色分配**，分配上表中的两个用户角色。
@@ -147,18 +149,18 @@ az login --tenant 16b3c013-d300-468d-ac64-7eda0820b6d3
 Microsoft Foundry 资源并进行选择（租户 ID 为空时使用默认登录）。
 
 - 通过 Azure Resource Manager（`https://management.azure.com`）读取所有可访问订阅中的
-  Cognitive Services 帐户，只显示 Speech（具有语音转文本 API）和 Foundry（具有 Azure OpenAI API）资源。
-  不显示 Computer Vision 等资源。
+  Cognitive Services 帐户，只显示 Foundry（具有 Azure OpenAI API）资源。
+  字幕也使用同一资源，因此不显示仅 Speech 的资源、Computer Vision 等资源。
 - 对于 Foundry，会按模型功能（`chatCompletion` / `embeddings`）把所选资源的部署分为 **聊天** 和
-  **嵌入** 候选项。失败或正在创建的部署不会显示。
+  **嵌入** 候选项，并按模型名称列出 **Viva Engage 图片** 候选项。失败或正在创建的部署不会显示。
 - 选择后会填入下方的终结点和部署名称。若资源禁用了密钥认证（`disableLocalAuth`），则切换为
   Microsoft Entra ID。此操作不会保存，请务必通过 **测试连接** → **测试并保存** 确认。
 - 列出资源需要资源的读取（管理平面）权限，上文授予的 `Cognitive Services Speech User` /
   `Cognitive Services OpenAI User` 已包含该权限。使用（数据平面）权限通过 Azure `permissions` API 检查，
   缺少时会在界面上提示。拒绝分配或生效延迟可能影响结果，最终以连接测试为准。
 - 列出时 **不会读取密钥**（不调用 `listKeys`）。使用密钥认证时，请向管理员获取密钥。
-- 即使部分订阅无法读取，也会列出可读取的部分，并显示无法读取的订阅名称。没有自定义域的
-  Speech 资源无法使用 Entra ID，会显示警告。
+- 即使部分订阅无法读取，也会列出可读取的部分，并显示无法读取的订阅名称。选择没有自定义域的
+  资源时，会警告无法使用 Microsoft Entra ID，请改用 API 密钥连接。
 
 不要向应用输入 Entra 密码或客户端密码。后端使用 Azure Identity 的
 `DefaultAzureCredential`，通过 Azure CLI 等已有登录取得目标租户令牌。
@@ -167,7 +169,7 @@ Microsoft Foundry 资源并进行选择（租户 ID 为空时使用默认登录�
 
 ### API 密钥
 
-在每项连接选择 **API 密钥**，输入通过安全渠道收到的 **对应资源的密钥**，
+在 **Microsoft Foundry** 连接中选择 **API 密钥**，输入通过安全渠道收到的 **对应资源的密钥**，
 然后选择 **测试并保存**。不要使用其他资源的密钥。在 Windows 上使用 DPAPI
 加密保存，绑定当前电脑和 Windows 用户；把配置文件复制给其他电脑或用户
 也无法解密。在尚未实现操作系统加密的平台上，会拒绝保存密钥，但仍允许连接测试。
@@ -178,7 +180,7 @@ Microsoft Foundry 资源并进行选择（租户 ID 为空时使用默认登录�
 应用中的单选按钮不会更改 Azure。密钥是资源共用凭据，而非个人权限；使用 Entra ID 的用户无需分发密钥。
 
 保存的密钥不会返回到界面或配置查询 API。空密钥字段仅可复用同一目标
-（HTTPS 主机与端口）已保存的密钥。改为 Entra ID 并保存后，会删除该连接的
+（终结点主机名相同）已保存的密钥。改为 Entra ID 并保存后，会删除该连接的
 已保存密钥。**身份验证失败时不会自动回退到其他身份验证方式。**
 
 ## 保存、测试和故障排除
@@ -192,7 +194,9 @@ Microsoft Foundry 资源并进行选择（租户 ID 为空时使用默认登录�
 - 如果显示“将使用标准模型转录”，说明该资源所在区域不支持 MAI-Transcribe-2.5。
   **从 Azure 选择** 列表中也会显示是否支持。
 - Foundry 测试严格 JSON Schema 聊天输出；若指定嵌入部署，也会测试嵌入。
-- 即使禁用 LLM，Speech 仍然必需，所以 Speech 测试和保存保持可用。
+- 不使用 LLM 模式下字幕转写仍需要 Speech，但此模式下无法进行连接测试和保存
+  （显示“不使用 LLM 模式下不会连接 AI”），**从 Azure 选择** 也不可用。字幕使用在普通模式下事先保存的
+  Microsoft Foundry 连接，或启动配置中的连接。
 - `401`：检查密钥及本地身份验证策略，或租户和令牌。`403`：检查对应用户的
   数据平面角色、分配范围、权限生效等待和网络限制。`404`：检查终结点和部署名称。
   `429`：检查共享配额和速率限制，不要无休止地重复请求。

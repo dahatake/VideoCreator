@@ -492,7 +492,7 @@ ID 格式 `FR-<领域>-<编号>`，M=Must、S=Should、C=Could。
 | FR-EXP-02 | 文件名 `<项目名>_<模式ID>_<候选号>_<YYYYMMDD-HHMMSS>.mp4`（系列视频用两位分集编号和标签代替候选号）。时间精确到秒，是为了在一分钟内再次导出同一候选时不覆盖之前的文件（FR-EXP-05⑥）。若仍有同名文件（含附带的 `.srt`、缩略图等），则追加 `_2`、`_3` …，不覆盖已有文件。渲染中的文件建在项目文件夹的 `.videocreator/staging` 中，保存导出记录后才移到输出位置：中途停止的导出不会出现在输出位置，已记录的导出在下次启动时移到输出位置 | M | FR-EXP-05 |
 | FR-EXP-03 | 导出文本元数据含三标题、描述、标签、源链接填写栏。LLM仅收到应用Job屏蔽词后的转写 | S | R§2 S2 |
 | FR-EXP-04 | 写实AI修改如生成镜头时显示“需要披露AI use” | M | C-6 |
-| FR-EXP-05 | **批量导出**：同Job一请求多条。①启动前全件按单导相同序：未批准→hash变化→计划硬失败→导出中；任一则零启动，逐视频原因code，同单导§10.1 Q-10。②按排名／部分顺序串行正式，不并发。③用受理时EditPlan，拒等待／执行中计划和批准修改FR-REV-07。④可单取消等待，执行中不停止避免残片。⑤个别失败取消不阻其他，逐条结果。⑥遵EXP01～03文件不重名 | S | US-13,REV07,REL01 |
+| FR-EXP-05 | **批量导出**：同Job一请求多条。①启动前全件按单导相同序：未批准→hash变化→计划硬失败→导出中；任一则零启动，逐视频原因code，同单导§10.1 Q-10。②按排名／部分顺序串行正式，不并发。③用受理时EditPlan，拒等待／执行中计划和批准修改FR-REV-07。④等待中和导出中的视频可单独暂停、继续、取消；导出中停止时丢弃写到一半的文件且不发布任何内容，继续时从头重新渲染。暂停在应用重启后仍保持，暂停期间同样拒绝计划和批准修改。⑤个别失败取消不阻其他，逐条结果。⑥遵EXP01～03文件不重名 | S | US-13,REV07,REL01 |
 | FR-EXP-06 | **成果物列表**：最后步骤“4 成果物”列Job全部视频状态，逐条显示已导出视频结果（成品、保存位置、字幕、缩略图、投稿文案等）。只读，不设批准按钮、导出选择和批量导出；未导出视频提示到“检查与修改”批准并导出并附链接。默认选批准未导出、按EXP05批导的操作放在“3 检查与修改”候选列表；逐条进度结果链接两处都显示。保存exports阶段含Job供下次恢复，不保存选择组合 | S | US-13,UX05 |
 | FR-EXP-07 | **文案章节**：正式完成生成三类存`<视频名>.post.json`，在metadata.md末尾便于粘贴追加；SC7分别显示文本、复制、字数。①YouTube≤5000：≤60字有趣开头（更多前可见）→介绍→2～3亮点→章节→呼吁观看→≤5标签，≤3分竖屏加#Shorts。②Engage≤10000：≤80字礼貌亲切同事推荐→介绍→亮点→目录→≤3主题标签。③每行00:00标题，**应用算时刻，不让AI写**，使用成品时间含片头卡片片尾；章为片头、正文（系列章／非系列场景卡或素材切换）、片尾，吐槽卡只偏移不成章。首00:00，<10秒并邻、末尾<10秒去除以满足C9；<3章等则不加并说明。Engage目录不受C9，但<3秒合并。优先计划已有卡文字、系列章、片头尾；仅未作为画面标题显示且标题为发言原文如“开始拍了”的系列章或无标题章，使用≤20字AI标题 | S | US14,C9,§4.2 |
 | FR-EXP-08 | **文案安全**：①仅屏蔽后转写和章发言给LLM；②逐项检查，只用通过者，五类拒绝：超字数、URL、时间码、屏蔽词、转写无的数字／片假名／英文字，章标题仅章内词；③提示禁止不符煽动如“震惊”“慎看”和断言夸张；④拒绝导致任一普通／内部开头／介绍为空或亮点不足2时附原因仅重写一次，保留通过部分补不足；⑤不用词原因先屏蔽再显示警告；⑥无LLM、失败、格式错则按标题章模板，不令导出失败。汉字专名不在②检测，用户投稿前查 | S | US14,REV06,SEC04,H10,NG2 |
@@ -670,7 +670,9 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 | POST | `/api/projects/{id}/jobs` | `{preset_ids,options}` | 202 job_id／409未确认权利 |
 | GET | `/api/jobs/{job_id}` | 状态 | 200 Job |
 | GET | `/api/jobs/{job_id}/events` | SSE | stage,progress,message |
-| POST | `/api/jobs/{job_id}/cancel` | 取消 | 202 |
+| POST | `/api/jobs/{job_id}/cancel` | 取消（等待中、运行中、已暂停） | 202／409 `E-NOT-RUNNING` |
+| POST | `/api/jobs/{job_id}/pause` | 暂停：等待中的任务移出队列，运行中的任务在下一个安全点停止并释放电脑；重启后仍保持暂停 | 202（通过 GET／SSE 确认 `paused`）／409 `E-NOT-RUNNING` |
+| POST | `/api/jobs/{job_id}/resume` | 将已暂停的任务重新排队，复用已完成的步骤（分析缓存） | 202／409 `E-NOT-PAUSED` |
 | GET | `/api/jobs/{job_id}/candidates` | 分数原因预览QA，approval含stale、最近export、有效final_render_id | 200 Candidate[] |
 | PUT | `/api/jobs/{job_id}/candidates/{id}/approval` | approved绑定当前hash，false撤销 | 200 candidate_id/approval／404／409 E-PLAN-STALE导出中／422 E-QA-HARDFAIL |
 | POST | `/api/jobs/{job_id}/exports` | candidate_ids，全件预检任一失败零启动 | 202 exports候选render按排名；404非列表候选；422空；不可导按所有候选最优先：404 E-NOT-FOUND无计划→409 E-NOT-APPROVED→409 E-PLAN-STALE→422 E-QA-HARDFAIL→409 E-EXPORT-BUSY；detail逐项candidate_id,name,code,reason,detail（失败检查或render_id） |
@@ -680,7 +682,9 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 | POST | `/api/editplans/{id}/qa/repair` | check_ids，省略全项 | 200 repair_id,changes,skipped,fixed_count及result；无改无repair_id；409 E-PLAN-STALE修中变化／导出中 |
 | POST | `/api/editplans/{id}/qa/repair/{repair_id}/undo` | 精确恢复修前计划与hash | 200／404／409修后又编辑 |
 | POST | `/api/editplans/{id}/render` | 当前hash，不符409 | 202 render_id／409 E-PLAN-STALE、E-NOT-APPROVED、E-EXPORT-BUSY／422 E-QA-HARDFAIL |
-| POST | `/api/renders/{id}/cancel` | 仅等待，不停执行 | 200／409 |
+| POST | `/api/renders/{id}/cancel` | 取消等待中、已暂停或导出中的导出（导出中则停止且不发布任何内容。FR-EXP-05） | 200／409 `E-NOT-QUEUED`（已结束） |
+| POST | `/api/renders/{id}/pause` | 暂停等待中或导出中的导出（丢弃写到一半的文件；重启后仍保持） | 200／409 `E-NOT-QUEUED` |
+| POST | `/api/renders/{id}/resume` | 将已暂停的导出重新排队（从头重新渲染） | 200／409 `E-NOT-PAUSED` |
 | GET | `/api/renders/{id}` | 结果QA路径 | 200 |
 | GET | `/api/renders/{id}/post` | 正式文案章节，返回已保存的post.json；只读，不生成也不保存 | 200 PostKit{youtube,engage,chapters,outline[{start,title,kind,fixed}],source(ai/template),notes[],duration}／404 E-POST-NOT-MADE尚未生成／404非正式或无候选／409失效 |
 | POST | `/api/renders/{id}/post` | 生成并保存post.json；已有时生成其他方案覆盖（FR-EXP-09） | 200 PostKit／404非正式或无候选／409失效 |
@@ -728,7 +732,7 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 | UX-02 | 预览可开关TikTok/Shorts安全叠层 | M |
 | UX-03 | 模式卡开头、节奏、文字、声音各一行 | M |
 | UX-04 | 失败不用术语，说明发生什么及下一步 | M |
-| UX-05 | 关浏览器长任务继续，重开恢复。生成、导出和预览与发起请求的浏览器连接分离并运行到结束，正在运行的处理在所有页面显示数量和对象（现有 SSE）。在 Windows 上应用没有窗口，常驻通知区域，从通知区域退出（处理中会确认）。登录时启动默认关闭，无需管理员权限即可切换。处理期间电脑不会自动睡眠；Windows 更新重启后以重启前的设置回到待机状态，并重新执行中断的导出 | S |
+| UX-05 | 关浏览器长任务继续，重开恢复。生成、导出和预览与发起请求的浏览器连接分离并运行到结束，正在运行的处理在所有页面显示数量和对象（现有 SSE）。可从页面顶部的“正在运行的作业”查看所有项目的自动剪辑分析和导出进度，并暂停、继续或取消（会先确认）。在 Windows 上应用没有窗口，常驻通知区域，从通知区域退出（处理中会确认）。登录时启动默认关闭，无需管理员权限即可切换。处理期间电脑不会自动睡眠；Windows 更新重启后以重启前的设置回到待机状态，并重新执行中断的导出 | S |
 | UX-06 | 键盘、读屏，目标WCAG2.2AA | S |
 
 ---

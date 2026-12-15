@@ -29,9 +29,11 @@ UI 표시 언어는 브라우저의 언어 선택으로 저장합니다. 동영�
 | Llm.TenantId | 미지정 시 Azure Identity 기본값. Entra ID 테넌트이며 화면에 저장한 연결이 우선 |
 | Llm.Provider | `azure-openai`. `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 빈 값 / `gpt-chat-latest`. 본인 배포 이름 설정 |
+| Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / 빈 값. 전자는 시리즈 분할에서 화제가 바뀌는 곳을 찾는 임베딩(빈 값이면 어휘만으로 판정), 후자는 Viva Engage용 배너 이미지를 만드는 이미지 배포(선택) |
 | Llm.CopilotCliPath / CopilotModel | 미지정 시 CLI 탐지/기본 모델 |
 | Llm.SingleCallCharBudget | `12000`. 표준 분할 판단용 글자 수. 토큰 상한 자체가 아님 |
 | Dictionary | `[]`. ASR 구문 목록과 미등장 단어 검사에 쓰는 고유명사 |
+| AudioRepair | 음성 자동 복구(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`). 자세한 내용은 [기술 참조](technical-reference.md)의 "오디오 사전 점검과 자동 복구" |
 
 예: 다른 포트에서 시작하고 AI 선정을 사용하지 않는 경우(Speech 설정은 별도 필요).
 
@@ -73,6 +75,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | 진단 | GET `/health` | FFmpeg·부족 필터·ASR·LLM·모델 등. 설정·탐지이며 클라우드 연결을 보장하지 않음 |
 | 설정 | GET / PUT `/settings` | 읽기/`{"llm_provider":"none"}` 등으로 LLM 전환 |
 | Foundry 연결 | POST `/settings/ai/foundry/test`, PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`. auth는 `entra` / `key`(키는 `api_key`). 채팅, 지정 시 임베딩, 자막 받아쓰기(1초 합성 무음)를 검증하며 자막이 실패하면 불합격. 자막은 자체 연결이 없고 이 리소스를 사용. LLM 미사용 고정이면 테스트·저장 불가 |
+| Copilot 연결 | POST `/settings/ai/copilot/models`, POST `/settings/ai/copilot/test`, PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}`(`auth`는 `user` / `token`, 토큰 방식은 `github_token`). models는 선택 가능한 모델 목록, test는 저장하지 않고 연결 확인, PUT은 테스트 통과 시에만 저장. LLM 미사용 고정에서는 테스트·저장 불가 |
 | Azure 리소스 목록 | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}`(생략 가능). 로그인한 Entra ID로 ARM을 읽어 `subscriptions`, `accounts`(`endpoint`, `speech`, `foundry`, `key_auth_disabled`, `custom_domain`, `can_transcribe`/`can_chat`/`can_embed`. 권한을 읽지 못하면 `null`), `issues`(나열하지 못한 구독)를 반환. 키는 읽지 않음. 실패 시 422(`arm_unauthorized`/`arm_forbidden`/`entra_signin` 등) |
 | 설정 초안 | GET `/settings/drafts`, PUT·DELETE `/settings/drafts/{foundry\|copilot\|projects_dir}` | 설정 화면의 적용 전 입력. GET은 초안이 있는 항목만 반환. PUT은 문자열 앞뒤 공백 제거, 빈 값은 null, 2048자 초과는 422, 범위 밖 열거값은 버리고 `updated_at`을 붙여 반환. 키·토큰 필드는 없음. DELETE는 204(알 수 없는 항목은 404). 초안은 연결에 사용되지 않으며 저장·삭제·저장 위치 변경 성공 시 삭제 |
 | Azure 배포 목록 | POST `/settings/ai/azure/deployments` | `{"tenant_id":"…","account_id":"/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/<name>"}`. `deployments`(`name`, `model`, `chat`, `embeddings`, `provisioning_state`) 반환. Cognitive Services 이외의 ID는 요청 전에 422(`invalid_input`) |
@@ -80,48 +83,61 @@ dotnet run --project src\VideoCreator.App -c Release
 | 저장 위치 | POST `/settings/projects-dir/plan` | `{"path":"D:\\Videos\\VideoCreator","move":true}` 사전 확인 |
 | 저장 위치 | PUT `/settings/projects-dir` | 같은 형식으로 실제 변경/이동 |
 | 저장 위치 | POST `/projects/restore` | 저장 폴더의 `.videocreator\state.json`에서 이 PC에 없는 프로젝트를 복원. `scanned`, `restored`, `already_present`, `failed`, `missing_sources` 반환(기존 프로젝트는 덮어쓰지 않음) |
+| 저장 위치 | POST `/projects/scan`, POST `/projects/import` | scan은 저장 폴더의 프로젝트 저장 정보를 가져오지 않고 나열. import는 `{"folder":"…","mode":"add"}`(`mode`는 `add` / `merge` / `overwrite`)로 1건을 가져옴. 생성·내보내기·카드 작성 중에는 409 `E-PROJECTS-BUSY` |
+| 상주 | GET / PUT `/settings/background` | `{autostart:{supported,enabled,blocked},log_dir}`. PUT `{"autostart":true}`로 Windows 로그인 시 시작을 전환(Windows 외에는 422 `E-UNSUPPORTED`) |
+| 작업 상황 | GET `/activity`, GET `/activity/events` | 앱에서 실행 중이거나 일시 중지된 처리(생성·내보내기·미리 보기·분석 등). 각 항목은 `state`(running / queued / paused), `target`(작업 ID/내보내기 ID), `actions`(지금 가능한 pause / resume / cancel), `project_name`, `progress`를 가진다. 후자는 SSE |
 | 패턴 | GET `/presets` | 시작 시 로드한 프리셋 |
 | Project | GET / POST `/projects` | 목록/`{"name":"작업 이름"}`으로 생성(같은 이름의 폴더가 있으면 409). `name`을 비우면 `default_name`을 이름으로 쓰고, 사용 중이면 "이름 (2)"처럼 번호를 붙임 |
-| Project | GET / PATCH / DELETE `/projects/{id}` | 상세(`resume_state`에 재개 단계·대상 ID 반환)/`{"name":"새 이름"}`/삭제 |
+| Project | GET / PATCH / DELETE `/projects/{id}` | 상세(`resume_state`에 재개 단계·대상 ID 반환)/`{"name":"새 이름"}`(`language`와 둘 중 하나 또는 둘 다)/삭제 |
+| Project | PUT `/projects/{id}/proper-nouns` | `{"proper_nouns":[{"display_text":"…","reading":"…","variants":["…"],"type":"…"}]}`. 최대 100건 |
+| Project | GET `/projects/{id}/patterns` | 프로젝트에서 만든 패턴(작업)별 후보·내보내기 목록 |
 | Project | PUT `/projects/{id}/generation-settings` | 패턴과 생성 옵션을 프로젝트에 저장 |
 | Project | PUT `/projects/{id}/workflow-state` | 현재 단계(`project` / `settings` / `job` / `candidates` / `exports` / `review` / `render`) 저장. `exports`는 `job_id` 필수이며 Job이 `ready` / `done`일 때만 가능 |
-| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`. 복사하지 않음 |
-| Asset | POST `/projects/{id}/assets/upload` | multipart `file` 필드로 영상 복사. 파일 이름이 같은 다른 영상은 "이름 (2)"로 저장하며 기존 소재를 덮어쓰지 않음 |
+| Asset | POST `/projects/{id}/assets` | `{"path":"C:\\Videos\\talk.mp4"}`(선택적으로 `meeting_recording`). 복사하지 않음 |
+| Asset | POST `/projects/{id}/assets/upload` | multipart `file` 필드(첫 번째 파일 사용)로 영상 복사. 파일 이름이 같은 다른 영상은 "이름 (2)"로 저장하며 기존 소재를 덮어쓰지 않음 |
 | Rights | POST `/projects/{id}/rights` | `{"asset_id":"...","confirmed":true}` |
 | 견적 | GET `/projects/{id}/estimate?preset=P4` | scope별 전송량·단가 기반 추정 |
-| Asset | PATCH `/assets/{id}` | role, speaker, sync_offset, clear_speaker |
+| Asset | PATCH `/assets/{id}` | role, speaker, sync_offset, clear_speaker, pip_scenes, audio_ref, meeting_recording, keep_participants |
+| Asset | GET `/assets/{id}/audio-health` | 가져올 때의 음성 판정 결과(복구했으면 복구 후 결과) |
+| 발표자 소개 | POST `/assets/{id}/speaker-scene`, POST `/assets/{id}/speaker-people`, GET `/assets/{id}/speaker-regions?t=초` | 로컬 얼굴 검출로 각 발표자 범위에 얼굴이 보이는 장면 찾기(`{"duration":…,"regions":[{x,y,width,height}]}`)/발표자 검출(`{"duration":…,"time":…}`)/지정 시각의 인물 영역 반환. 설정은 바꾸지 않음. 얼굴 검출 모델이 없으면 503 `E-FACE-MODEL`, 입력 오류는 422 `E-SPEAKER-INTRO` |
+| 본편 범위 | POST `/projects/{id}/body-trim/analyze`, PUT `/projects/{id}/body-trim`, GET `/assets/{id}/source-preview` | 메인 영상을 분석해 본편 편집점 제안, `{"mode":"off\|manual\|auto","asset_id":"…","start":…,"end":…}` 저장(오류는 모두 `E-TRIM-RANGE`), 편집점 확인용 원본 재생 |
 | Transcript | GET / PATCH `/assets/{id}/transcript` | 읽기/`{"edits":[{"word_id":"...","text":"수정문"}]}` |
 | 소리 | GET `/bgm?project_id=...` | 라이브러리·프로젝트 곡. 각 곡의 `analysis`(lufs, lra, start, end, bpm, onset_rate, brightness, energy, short_term) |
 | 소리 | POST `/projects/{id}/bgm` | multipart. file(복수 가능, 최대 20), 권리 확인 `rights_confirmed`. 등록 시 곡 측정. 201 `{tracks, skipped}`(읽지 못하거나 5초 미만인 곡은 skipped에 이유) |
 | 소리 | DELETE `/projects/{id}/bgm/{bgmId}` | 등록 해제(파일도 삭제). 편집 계획에서 사용 중이면 409 `E-BGM-IN-USE` |
 | OS | POST `/dialogs/folder` | `{"initial_path":"...","title":"..."}`(`title`은 생략 가능, 대화 상자 제목). 대화 상자는 맨 앞에 표시. 취소는 `{"path":null}` |
-| 카드 | POST `/projects/{id}/scene-cards` | asset_id **또는** brand_path, count 2~6(기본 4). 둘 다 지정 불가 |
+| 카드 | POST `/projects/{id}/scene-cards` | asset_id **또는** brand_path, count 2~6(기본 4), 선택적 `replace`. 둘 다 지정 불가. 201 |
 | 카드 | PUT `/projects/{id}/scene-cards/settings` | `{"make":true}`. 이후 생성에서 이미지 사용 |
 | 카드 | GET `/projects/{id}/scene-cards/{index}` | 추출 이미지(0부터 시작) |
 | BrandKit | GET / PUT / DELETE `/brandkit` | 공통 등록. PUT은 paths, rights_confirmed, card_sec, upscale |
-| BrandKit | POST `/brandkit/enhance` | 등록된 영상의 화질 개선 시작 |
-| 생성 | POST `/projects/{id}/jobs` | preset_ids, instruction, options |
+| BrandKit | POST `/brandkit/enhance` | 등록된 영상의 화질 개선 시작(202) |
+| 생성 | POST `/projects/{id}/jobs` | preset_ids, instruction, options, 선택적 derived_from_job_id. 202 `{job_id, cost, companion_job_id, job_ids}` |
 | Job | GET `/jobs/{id}` | 상태, 후보 ID, 경고 등 |
-| Job | POST `/jobs/{id}/cancel` | 202는 요청 접수를 뜻합니다. 대기 작업은 즉시 취소되고 실행 작업은 정지 후 `cancelled`가 됩니다(GET/SSE로 확인). |
+| Job | DELETE `/jobs/{id}` | 패턴(작업)을 후보·편집 계획·내보내기와 함께 삭제. 생성·내보내기 중에는 409 `E-JOB-BUSY` |
+| Job | POST `/jobs/{id}/cancel` | 202는 요청 접수를 뜻합니다. 대기·일시 중지 작업은 즉시 취소되고 실행 작업은 정지 후 `cancelled`가 됩니다(GET/SSE로 확인). |
+| Job | POST `/jobs/{id}/pause`, POST `/jobs/{id}/resume` | 일시 중지(대기 작업은 순서에서 빠지고, 실행 작업은 다음 안전한 지점에서 멈춰 `paused`. 다시 시작해도 유지)/다시 대기열에 넣기(끝난 단계는 재사용). 202, 불가하면 409 `E-NOT-RUNNING`/`E-NOT-PAUSED` |
 | Job | GET `/jobs/{id}/events` | SSE(EventSource), stage·progress 등 |
-| 후보 | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, approval, export, final_render_id |
+| 후보 | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, preview_stale, approval, export, final_render_id, final_render_stale |
 | 승인 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`/false로 취소 |
-| 일괄 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`(`pattern_names`는 선택. 화면 표시 이름으로 내보내기 대상 패턴 폴더 이름을 정하며, 생략하거나 이름이 잘못되면 프리셋 이름). 전체 사전 검증 후 202. 불가 항목이 하나라도 있으면 아무것도 시작하지 않고 개별 내보내기와 같은 코드(`E-NOT-APPROVED`·`E-PLAN-STALE`·422 `E-QA-HARDFAIL`·`E-EXPORT-BUSY` 중 가장 먼저 해당한 것)와 후보별 `code`·`reason` 반환 |
+| 일괄 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`(`pattern_names`는 선택. 화면 표시 이름으로 내보내기 대상 패턴 폴더 이름을 정하며, 생략하거나 이름이 잘못되면 프리셋 이름). 전체 사전 검증 후 202. 불가 항목이 하나라도 있으면 아무것도 시작하지 않고 개별 내보내기와 같은 코드(`E-NOT-APPROVED`·`E-PLAN-STALE`·422 `E-IMAGE-CONFIG`·422 `E-QA-HARDFAIL`·`E-EXPORT-BUSY` 중 가장 먼저 해당한 것)와 후보별 `code`·`reason` 반환 |
 | 재생성 | POST `/jobs/{id}/regenerate` | instruction, exclude_candidate_ids. 이전 후보 제외 후 다시 선정 |
 | 편집 | GET / PATCH `/editplans/{id}` | 계획과 계획 QA/ops로 편집 |
 | QA 승인 | PUT `/editplans/{id}/qa/approval` | `plan_hash`, `checks:[{check_id,result_hash}]`, `approved`, 선택적 `approve_all`. 개별 확인/취소 또는 내용을 포함한 일괄 승인 |
+| 자동 복구 | POST `/editplans/{id}/qa/repair`, POST `/editplans/{id}/qa/repair/{repairId}/undo` | `{"check_ids":[…]}`(생략 가능)의 QA 지적을 규칙→설정된 LLM 순으로 복구하고 계획 QA로 재확인. undo는 그 뒤 편집하지 않은 경우에만 되돌림(편집했으면 409 `E-PLAN-STALE`) |
+| 최적화 | POST `/editplans/{id}/optimize` | `{"section":"all"}`(`telops` / `scenes` / `chapters` / `names` / `sfx` / `demo`)로 AI 분석 결과를 최적화. LLM 미설정은 422 `E-LLM-NOT-CONFIGURED` |
 | Preview | POST `/editplans/{id}/preview` | 해당 계획 미리 보기 재생성 |
 | Preview | GET `/editplans/{id}/preview/progress` | running, progress, step |
-| 직접 출력 | POST `/editplans/{id}/render` | 본문은 생략 가능. `{"pattern_name":"..."}`로 내보내기 대상 패턴 폴더 이름(화면 표시 이름) 지정. 후보 승인→승인 PlanHash 일치→하드 계획 QA→출력 중 순으로 확인 후 개별 내보내기 접수 |
-| Render | GET `/renders/{id}` | queued / rendering / done / failed / cancelled 등 |
-| Render | POST `/renders/{id}/cancel` | queued만 취소 |
+| 직접 출력 | POST `/editplans/{id}/render` | 본문은 생략 가능. `{"pattern_name":"..."}`로 내보내기 대상 패턴 폴더 이름(화면 표시 이름) 지정. 후보 승인→승인 PlanHash 일치→이미지 배포 설정→하드 계획 QA→출력 중→디스크 여유 공간 순으로 확인 후 개별 내보내기 접수(202 `{render_id}`) |
+| Render | GET `/renders/{id}` | queued / rendering / paused / done / stale(계획 변경으로 무효) / failed / cancelled 등 |
+| Render | POST `/renders/{id}/cancel` | 대기·일시 중지·출력 중인 내보내기를 취소(출력 중이면 멈추고 아무것도 공개하지 않음. 끝난 것은 409 `E-NOT-QUEUED`) |
+| Render | POST `/renders/{id}/pause`, POST `/renders/{id}/resume` | 대기·출력 중인 내보내기 일시 중지(쓰다 만 파일은 버림, 다시 시작해도 유지)/다시 대기열에 넣기(처음부터 다시 렌더). 200, 불가하면 409 `E-NOT-QUEUED`/`E-NOT-PAUSED` |
 | Artifacts | GET `/renders/{id}/artifacts` | 완료 내보내기의 `path`(절대 경로), `available`, `files:[{key,path,available,preview_type}]`. 종류는 `video` / `image` / `text`(미지원은 생략). 기록된 결과물만 반환하며 게시글은 생성하지 않음 |
 | Files | GET `/renders/{id}/files/{key}` | outputs 키에 대응하는 파일. 영상은 Range 지원 |
 | Preview | GET `/renders/{id}/files/{key}/preview` | 텍스트 결과물의 `{text,truncated}`. 앞 65,536자까지. 미지원 형식 422, 파일 누락 404, 무효화 409 |
 | Post | GET / POST `/renders/{id}/post` | GET은 저장된 게시글만 반환(읽기 전용. 없으면 404 `E-POST-NOT-MADE`). POST는 생성·저장하며 이미 있으면 다른 제안으로 덮어쓰기. 화면은 저장 파일 유무를 확인하고 미생성 시 명시적 조작으로 POST 호출 |
-| OS | POST `/renders/{id}/open-folder` | 탐색기에서 완료 파일 선택. 누락 404, 실행 실패 500 `E-OPEN-FOLDER`, Windows 외 501 `E-PLATFORM` |
+| OS | POST `/renders/{id}/open-folder` | 탐색기(macOS는 Finder)에서 완료 파일 선택. 202. 누락 404, 실행 실패 500 `E-OPEN-FOLDER`, Windows·macOS 외 501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | 주로 미리 보기 영상. Range 지원 |
-| 배치 | GET `/projects/{id}/layouts` | 프리셋별 배열: `preset_id,planner,width,height,captions,beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}],issues,face_basis`. 생성과 같은 계산·현재 역할·장면·얼굴 캐시 사용. sec는 예시, null asset_id는 예시 원본. issues: `need_screen,no_scenes,many_screens,only_main,auto_screen,auto_speaker,one_camera,implicit_main,no_place` |
+| 배치 | GET `/projects/{id}/layouts` | 선택적 `?orientation=auto\|portrait\|landscape`(생략 시 저장된 생성 설정). 프리셋별 배열: `preset_id,planner,width,height,captions,beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}],issues,face_basis`. 생성과 같은 계산·현재 역할·장면·얼굴 캐시 사용. sec는 예시, null asset_id는 예시 원본. issues: `need_screen,no_scenes,many_screens,only_main,auto_screen,auto_speaker,one_camera,implicit_main,no_place` |
 | 소리 | GET `/bgm/shared` | 공통 곡(`source:"shared"`). `use_shared_bgm` true(기본)일 때 프로젝트 `/bgm`에도 포함. 같은 파일명은 프로젝트 곡 우선 |
 | 소리 | POST `/bgm/shared` | 프로젝트 BGM과 같은 multipart. 앱 데이터 `bgm`에 저장 |
 | 소리 | DELETE `/bgm/shared/{bgmId}` | 파일 삭제. 어느 프로젝트든 계획에서 쓰면 409 `E-BGM-IN-USE` |
@@ -153,9 +169,16 @@ QA 승인은 편집 계획 GET의 `plan_hash`와 각 검사의 `review_hash`를 
 | tsukkomi_style | `auto`(기본)/`telop`/`card`. AI 반응 코멘트 표시 방식. `telop`은 영상을 멈추지 않는 오버레이, `card`는 발언 직후 2~3초 정지 카드(이미지/패널+문자+전용 BGM). `auto`는 발언이 끝나고 다음 발언이 문답이 아니며, 본편 끝·다른 카드/오프닝에서 8초 이상 떨어지고, 카드 합계가 본편의 10% 이내인 곳만 카드, 나머지는 텔롭. 그 밖의 값은 422 |
 | parts / part_minutes | 편수 2~20 **또는** 한 편의 분수 1~60. 상호 배타적. 둘 다 null이면 짧은 영상 |
 | opening / closing / scene_cards | bool. 사용 가능한 공통 등록 등 확인 |
-| mask_words | 가릴 단어 배열 |
+| mask_words | 가릴 단어 배열(20개까지, 1개 30자까지) |
+| short_count | 쇼츠 패턴이 제안하는 후보 수 상한(1~30, 기본 3). 다른 패턴은 항상 3개 |
+| orientation | `auto`(기본. 메인 영상이 가로면 1920×1080, 그 외 1080×1920) / `portrait` / `landscape` |
+| scene_descriptions / program_name / today_agenda | 화제 상시 표시 띠, 그 오른쪽 끝의 프로그램 이름(40자까지), 오프닝 직후 아젠다 표시 |
+| people_focus | bool. 가로 대화 영상에서 인물을 중심으로 맞춤(기본 false) |
+| audio_gap_cut / audio_gap_ids | 녹음이 끊긴 구간 처리. `keep`(기본) / `all` / `selected`(`audio_gap_ids`의 구간만) |
+| reuse_analysis | bool(기본 true). false면 같은 소재의 분석을 처음부터 다시 함 |
+| make_engage_image / engage_image_deployment | Viva Engage용 이미지 작성 여부와 사용할 이미지 배포 이름(200자까지) |
 
-화면에서는 패턴 하나를 고릅니다. API에서 preset_ids가 배열이어도 현재 파이프라인은 첫 항목을 사용하므로, 한 번의 생성으로 여러 프리셋을 비교하는 API로 취급하지 마세요.
+화면과 API 모두 `preset_ids`에 여러 패턴을 지정할 수 있습니다. 쇼츠 이외는 패턴마다 별도 작업으로 차례로 생성되고(쇼츠 패턴은 하나만), 응답의 `job_ids`에 모든 작업 ID를 반환합니다. 하나의 작업에서 여러 프리셋을 비교하는 API가 아닙니다.
 
 ## 편집 조작
 
@@ -165,7 +188,7 @@ PATCH `/editplans/{id}`에 `{"ops":[...]}`를 보냅니다. [PlanEditor](../../s
 |---|---|
 | replace_text | target(텔롭 ID), text |
 | set_enabled | target, enabled |
-| set_type_enabled | type(caption·emphasis·headline·sfx·tsukkomi·opening·card·closing), enabled. tsukkomi는 반응 코멘트 텔롭과 카드 모두, card는 반응 코멘트 이외 장면 전환 카드 |
+| set_type_enabled | type(caption·emphasis·headline·hook·counter·sfx·tsukkomi·opening·speaker·card·closing), enabled. tsukkomi는 반응 코멘트 텔롭과 카드 모두, card는 반응 코멘트 이외 장면 전환 카드 |
 | approve / approve_all_tsukkomi | 전자는 target |
 | set_bgm / set_sfx | 전자는 target(곡 ID=전체에 이 곡 / none / scene=자동 재선곡), 후자는 enabled |
 | set_bgm_cue | target=장면 ID(`bgm1`…), text=곡 ID / none / auto(자동 선곡으로 복귀) |
@@ -174,10 +197,18 @@ PATCH `/editplans/{id}`에 `{"ops":[...]}`를 보냅니다. [PlanEditor](../../s
 | set_insert_enabled | target(insert ID), enabled |
 | replace_card_text | target, text(20자까지) |
 | approve_card / approve_all_cards | 전자는 target |
+| approve_all_review_items | 텔롭·카드·속보의 미승인 항목을 모두 승인 |
+| set_telop_time | target(telop ID), value=시작 초, value2=종료 초(본편 안, 0.3초 이상) |
+| set_clip_transition | target(clip ID), value=크로스페이드 초(0~1, 0은 컷) |
+| set_chapter_title / set_program_name | 전자는 target(`agenda:N` / `scene:N` / `series:N`)과 text, 후자는 text(30자까지) |
+| set_proper_nouns | text(한 줄에 한 단어, 100건·1건 30자까지) |
+| set_sfx_event / delete_sfx_event | target=효과음 번호(0부터). 전자는 value=음량(dB, −30~+6) |
+| approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | 속보 띠의 항목. target, enabled, text |
+| set_demo_title / set_demo_step | 데모 영상의 제목/스텝 번호를 target으로 한 제목(30자까지) |
 | adjust | edge=start/end, delta. 화면에서 시작+1=앞 문장, 종료+1=뒤 문장 |
 | replan | 현재 후보 범위에서 재계획 |
 
-API는 시리즈의 `adjust` / `replan`, P5의 `set_bgm`을 거부합니다. Transcript PATCH는 캐시 단어 수정이며 모든 기존 EditPlan을 자동 갱신하지 않습니다. UI는 그 뒤 replan을 요청하므로 시리즈에서는 제약에 주의하세요.
+API는 시리즈의 `adjust` / `replan`, P5(비트 동기)의 `none` 이외 `set_bgm`을 거부합니다. Transcript PATCH는 캐시 단어 수정이며 모든 기존 EditPlan을 자동 갱신하지 않습니다. UI는 그 뒤 replan을 요청하므로 시리즈에서는 제약에 주의하세요.
 
 ## 로컬 API 조작 예시
 

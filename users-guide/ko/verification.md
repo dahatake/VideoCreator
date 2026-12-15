@@ -16,7 +16,7 @@
 node scripts\verify-localized-docs.mjs
 ```
 
-2026-11-17 검증 기록은 **원문 14개×4개 언어＝Markdown 56개, SVG 35개**가 대상입니다. [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs)는 추적되지 않은 새 문서를 포함한 파일 목록, 번역 구조·요구 사항 ID, 로컬 링크·앵커, 같은 문서의 4개 언어 전환을 검증하고 실제 건수를 출력합니다. 화면 SVG의 구문·내장 PNG·제목과 설명의 유무는 포함된 [validate.mjs](../tools/validate.mjs)로 검증합니다(번역 문서 검사도 함께 실행).
+2026-11-17 검증 기록은 **원문 14개×4개 언어＝Markdown 56개, SVG 35개**가 대상입니다. [verify-localized-docs.mjs](../../scripts/verify-localized-docs.mjs)는 추적되지 않은 새 문서를 포함한 파일 목록, 번역 구조·요구 사항 ID, 로컬 링크·앵커, 같은 문서의 4개 언어 전환을 검증하고 실제 건수를 출력합니다. 모든 SVG(화면·모식도)의 구문·내장 PNG·제목과 설명의 유무·텍스트 넘침은 포함된 [validate.mjs](../tools/validate.mjs)로 검증합니다(번역 문서 검사도 함께 실행).
 
 ```powershell
 node users-guide\tools\validate.mjs
@@ -74,7 +74,7 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 |---|---|
 | [seed.cs](../tools/seed.cs) | 빈 디렉터리에 260초 합성 동영상(테스트 패턴＋사인파), 프로젝트 「guide-demo」, 전사 캐시를 만듦 |
 | [capture.mjs](../tools/capture.mjs) | 전용 인스턴스를 조작해 각 화면을 촬영하고 빨간 테두리와 번호를 겹친 SVG를 출력. 생성·최종 QA·8개 출력 키·AI 없는 시리즈 중단도 검증하고 마지막에 `PASS` 표시 |
-| [validate.mjs](../tools/validate.mjs) | SVG 구문·내장 PNG·제목과 설명·외부 참조 금지, 번역 문서 구조를 검사 |
+| [validate.mjs](../tools/validate.mjs) | SVG 구문·내장 PNG·제목과 설명·외부 참조와 스크립트 금지·텍스트 넘침·Edge 렌더링, 번역 문서 구조를 검사 |
 
 ### 1. 전제
 
@@ -102,7 +102,7 @@ ASR 캐시 방식·사전·ASR Name이 바뀌면 seed.cs의 캐시 키도 함께
 dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
 ```
 
-다음으로 새 PowerShell에서 아래를 실행합니다. 실행 중인 앱이나 실제 프로젝트의 DataDir는 지정하지 않습니다. 추가 Dictionary 환경 변수 등 실제 사용의 덮어쓰기 설정이 남아 있지 않은 터미널을 사용합니다. 빌드 출력에서 직접 실행하므로 정적 파일(wwwroot)을 찾을 수 있도록 `ASPNETCORE_ENVIRONMENT=Development`도 지정합니다.
+다음으로 새 PowerShell에서 아래를 실행합니다. 실행 중인 앱이나 실제 프로젝트의 DataDir는 지정하지 않습니다. 추가 Dictionary 환경 변수 등 실제 사용의 덮어쓰기 설정이 남아 있지 않은 터미널을 사용합니다. 빌드 출력에서 직접 실행하므로 정적 파일(wwwroot)을 찾을 수 있도록 `ASPNETCORE_ENVIRONMENT=Development`도 지정합니다.설정 화면 촬영에서 `appsettings.json`의 연결 설정을 읽도록 `src\VideoCreator.App`으로 이동한 뒤 실행합니다(리포지토리 루트에서 실행하면 읽히지 않아 설정 화면 촬영이 실패합니다).
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
@@ -115,7 +115,8 @@ $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
 $env:VideoCreator__Asr__Model = 'standard'
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
+Set-Location src\VideoCreator.App
+..\..\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
 포트가 사용 중이면 다른 포트를 지정하고 이후 URL도 맞춥니다. LLM은 비활성이고 ASR은 fixture 캐시를 읽습니다. 캐시가 일치하지 않아도 외부 서비스가 아니라 loopback의 미사용 포트에서 실패하는 구성입니다.
@@ -131,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs는 loopback이 아닌 URL을 거부하고 사용자 프로필 경로를 회색으로 가립니다. 마지막에 `PASS (ko): …`가 표시되면 성공입니다. 언어를 바꿀 때는 앱을 멈춘 뒤 새 빈 디렉터리로 seed부터 다시 합니다. 촬영 후에는 실행 터미널에서 Ctrl+C를 누르고 전용 디렉터리와 빌드 출력을 삭제하세요.
+capture.mjs는 loopback이 아닌 URL을 거부하고 리포지토리와 사용자 프로필 경로를 회색으로 가립니다. 마지막에 `PASS (ko): …`가 표시되면 성공입니다. 언어를 바꿀 때는 앱을 멈춘 뒤 새 빈 디렉터리로 seed부터 다시 합니다. 촬영 후에는 실행 터미널에서 Ctrl+C를 누르고(Windows 버전은 알림 영역에 상주하므로, 멈추지 않으면 알림 영역의 VideoCreator 아이콘을 마우스 오른쪽 단추로 클릭해 「종료」) 전용 디렉터리와 빌드 출력을 삭제하세요.
 
 ## 갱신 체크리스트
 

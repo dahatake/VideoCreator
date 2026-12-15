@@ -387,7 +387,7 @@ AT-01 / AT-02 的判定只使用外部观测（操作系统的进程列表、文
 | 导出队列的持久化 | `JobQueue.cs`。将等待队列保存到文件，并在下次启动时恢复 | 0 |
 | 运行中处理的可视化 | `ActivityHub.cs` 和 `/api/activity`。整合到现有的 SSE 中，在所有画面的页眉中显示“正在运行 N 项”以及指向相应项目的链接（`activity.js`） | 0（决定 4） |
 | 文件日志 | `FileLog.cs`。在 DataDir 的 `logs` 中按日创建文件，并删除超过 7 天的文件 | 1 |
-| 无控制台常驻 | 改为 WinExe 以及 `TrayIcon.cs`（打开 VideoCreator／登录 Windows 时启动／打开日志文件夹／退出）。在处理期间退出时会进行确认。仅在首次通过气泡提示告知常驻，所有处理完成时也会通知 | 1（决定 1） |
+| 无控制台常驻 | 改为 WinExe 以及 `TrayIcon.cs`（打开 VideoCreator／登录 Windows 时启动／打开日志文件夹／退出）。在处理期间退出时会进行确认。仅在首次通过气泡提示告知常驻。完成通知按单个视频的大步骤各发一次（““…”视频的分析已完成。”／导出。失败也会通知；暂停、取消、退出导致的中断以及预览等小处理不通知。点击即打开对应页面） | 1（决定 1） |
 | 登录时启动 | `AutoStart`（`DesktopIntegration.cs`）。向 HKCU 的 Run 值写入 `--background`。默认关闭，不需要管理员权限。如果在任务管理器的［启动应用］中被禁用，会检测并显示出来 | 1（决定 2） |
 | 更新后的重启 | 向 `RegisterApplicationRestart` 传入 `--background` 和 DataDir。将交互式启动时的 `VideoCreator__*` 环境变量保存到 `background-launch.json`（不含机密信息），并在后台启动时恢复 | 1（决定 3） |
 | 阻止睡眠 | `PowerGuard`。仅在处理期间保持 `ES_SYSTEM_REQUIRED`。不妨碍关闭显示器，也不妨碍合上盖子或按电源按钮引起的睡眠 | 1 |

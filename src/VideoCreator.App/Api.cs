@@ -1082,7 +1082,12 @@ public static class Api
         api.MapPost("/projects/{id}/jobs", (Runtime rt, JobQueue q, string id, StartJob req) => StartGeneration(rt, q, id, req.PresetIds, req.Instruction, [], req.Options,
             req.DerivedFromJobId != null && rt.Store.Get<Job>(Kinds.Job, req.DerivedFromJobId)?.ProjectId == id ? req.DerivedFromJobId : null));
         api.MapGet("/jobs/{jobId}", (Runtime rt, string jobId) => rt.Store.Get<Job>(Kinds.Job, jobId) is Job j ? Results.Json(j, Json.Options) : Error(404, "E-NOT-FOUND", "ジョブがありません"));
-        api.MapPost("/jobs/{jobId}/cancel", (JobQueue q, string jobId) => q.Cancel(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"));
+        api.MapPost("/jobs/{jobId}/cancel", (JobQueue q, string jobId) => q.Cancel(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"))
+            .WithSummary("Cancel a queued, running or paused generation job");
+        api.MapPost("/jobs/{jobId}/pause", (JobQueue q, string jobId) => q.Pause(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"))
+            .WithSummary("Pause a queued or running generation job; it stays paused (also across restarts) until resumed, and continues from its cached stages");
+        api.MapPost("/jobs/{jobId}/resume", (JobQueue q, string jobId) => q.Resume(jobId) ? Results.Accepted() : Error(409, "E-NOT-PAUSED", "一時停止中ではありません"))
+            .WithSummary("Queue a paused generation job again");
         api.MapGet("/activity", (ActivityHub hub) => Results.Json(hub.Refresh(), Json.Options))
             .WithSummary("Everything the app is doing now (generation, exports, previews, analysis), so a page opened later can follow it");
         api.MapGet("/activity/events", async (HttpContext ctx, ActivityHub hub, IHostApplicationLifetime life, CancellationToken ct) =>
@@ -1114,6 +1119,13 @@ public static class Api
             var (sid, reader) = ev.Subscribe(jobId);
             try
             {
+                // a paused job has no live update after a restart: start from its stored state (read after subscribing, so a resume
+                // in between is not missed) and keep listening for the resume
+                if (rt.Store.Get<Job>(Kinds.Job, jobId) is { Status: JobStatus.Paused } p)
+                {
+                    await ctx.Response.WriteAsync($"data: {Json.Serialize(new JobUpdate(p.Id, p.Status, p.Progress, p.Message))}\n\n", ct);
+                    await ctx.Response.Body.FlushAsync(ct);
+                }
                 await foreach (var u in reader.ReadAllAsync(ct))
                 {
                     await ctx.Response.WriteAsync($"data: {Json.Serialize(u)}\n\n", ct);
@@ -1188,7 +1200,7 @@ public static class Api
                 { problems.Add(Problem("E-IMAGE-CONFIG", imageError)); continue; }
                 var hard = QaEngine.PlanChecks(runner.QaContextFor(plan)).Where(x => x.Hard && x.Status == QaStatus.Fail).ToList();
                 if (hard.Count > 0) { problems.Add(Problem("E-QA-HARDFAIL", "自動チェックで不合格の項目があります", hard)); continue; }
-                if (q.ActiveExport(plan.EditplanId) is { } active) { problems.Add(Problem("E-EXPORT-BUSY", "書き出し中です", new { render_id = active.RenderId })); continue; }
+                if (q.ActiveExport(plan.EditplanId) is { } active) { problems.Add(Problem("E-EXPORT-BUSY", active.State == "paused" ? "書き出しが一時停止中です" : "書き出し中です", new { render_id = active.RenderId })); continue; }
                 picked.Add((c, plan));
             }
             if (problems.Count > 0)
@@ -1494,7 +1506,8 @@ public static class Api
                 return Error(422, "E-IMAGE-CONFIG", imageError);
             var hard = QaEngine.PlanChecks(exportRunner.QaContextFor(plan)).Where(x => x.Hard && x.Status == QaStatus.Fail).ToList();
             if (hard.Count > 0) return Error(422, "E-QA-HARDFAIL", "自動QAのハード制約に違反しています", hard);
-            if (q.ActiveExport(id) is { } active) return Error(409, "E-EXPORT-BUSY", "この動画は書き出し中です。完了を待ってください", new { render_id = active.RenderId });
+            if (q.ActiveExport(id) is { } active)
+                return Error(409, "E-EXPORT-BUSY", active.State == "paused" ? "この動画の書き出しは一時停止中です。再開するか取り消してください" : "この動画は書き出し中です。完了を待ってください", new { render_id = active.RenderId });
             if (rt.Store.Get<Project>(Kinds.Project, plan.ProjectId) is { } owner && rt.DiskShortage(owner.Directory, DiskSpace.ExportNeed(plan)) is { } disk)
                 return Error(507, "E-DISK-SPACE", disk);
             var rank = plan.Provenance.CandidateId is string cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid)?.Rank ?? 1 : 1;
@@ -1511,13 +1524,21 @@ public static class Api
                     qa_stale = stale, error_code = stale ? "E-PLAN-STALE" : null, editplan_id = r.EditplanId, project_id = rt.Store.Parent(Kinds.EditPlan, r.EditplanId) }, Json.Options);
             }
             if (q.Exports.TryGetValue(id, out var s))
-                return Results.Json(new { s.RenderId, s.EditplanId, s.State, s.Message, s.Failures, s.ErrorCode, s.Progress, s.Step, s.QueuedAt, s.PlanHash, project_id = rt.Store.Parent(Kinds.EditPlan, s.EditplanId) }, Json.Options);
+                return Results.Json(new { s.RenderId, s.EditplanId, s.State, s.Message, s.Failures, s.ErrorCode, s.Progress, s.Step, s.QueuedAt, s.PlanHash, s.PatternName, project_id = rt.Store.Parent(Kinds.EditPlan, s.EditplanId) }, Json.Options);
             return Error(404, "E-NOT-FOUND", "書き出しがありません");
         });
         api.MapPost("/renders/{id}/cancel", (JobQueue q, string id) =>
             q.CancelExport(id) ? Results.Json(q.Exports[id], Json.Options)
-            : q.Exports.ContainsKey(id) ? Error(409, "E-NOT-QUEUED", "書き出しが始まっているため取り消せません") : Error(404, "E-NOT-FOUND", "書き出しがありません"))
-            .WithSummary("Withdraw a queued export (a running export finishes)");
+            : q.Exports.ContainsKey(id) ? Error(409, "E-NOT-QUEUED", "この書き出しは終わっているため取り消せません") : Error(404, "E-NOT-FOUND", "書き出しがありません"))
+            .WithSummary("Withdraw a queued, paused or rendering export (a rendering one stops and publishes nothing)");
+        api.MapPost("/renders/{id}/pause", (JobQueue q, string id) =>
+            q.PauseExport(id) ? Results.Json(q.Exports[id], Json.Options)
+            : q.Exports.ContainsKey(id) ? Error(409, "E-NOT-QUEUED", "この書き出しは一時停止できません") : Error(404, "E-NOT-FOUND", "書き出しがありません"))
+            .WithSummary("Pause a queued or rendering export; it stays paused (also across restarts) and renders again from the start when resumed");
+        api.MapPost("/renders/{id}/resume", (JobQueue q, string id) =>
+            q.ResumeExport(id) ? Results.Json(q.Exports[id], Json.Options)
+            : q.Exports.ContainsKey(id) ? Error(409, "E-NOT-PAUSED", "一時停止中ではありません") : Error(404, "E-NOT-FOUND", "書き出しがありません"))
+            .WithSummary("Queue a paused export again");
         api.MapGet("/renders/{id}/artifacts", (Runtime rt, string id) =>
         {
             var r = rt.Store.Get<Render>(Kinds.Render, id);

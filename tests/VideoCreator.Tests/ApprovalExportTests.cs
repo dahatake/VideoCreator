@@ -258,6 +258,19 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.Equal(["c1", "c2", "c3"], started.Select(x => x.Cid));
         // the third is still waiting behind two full renders: withdraw it
         using (var r = await _http.PostAsync($"/api/renders/{started[2].Rid}/cancel", null, Ct)) Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        // the second is paused while waiting: it keeps its request (exporting it again is refused) until resumed
+        using (var r = await _http.PostAsync($"/api/renders/{started[1].Rid}/resume", null, Ct)) Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        using (var r = await _http.PostAsync($"/api/renders/{started[1].Rid}/pause", null, Ct)) Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        string state = "";
+        for (var end = DateTime.UtcNow.AddMinutes(1); DateTime.UtcNow < end && state != "paused"; await Task.Delay(100, Ct))
+            state = (await _http.GetFromJsonAsync<JsonElement>($"/api/renders/{started[1].Rid}", Ct)).GetProperty("state").GetString()!;
+        Assert.Equal("paused", state);
+        using (var r = await ExportAsync("c2"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+            Assert.Equal("E-EXPORT-BUSY", Code(await r.Content.ReadFromJsonAsync<JsonElement>(Ct)));
+        }
+        using (var r = await _http.PostAsync($"/api/renders/{started[1].Rid}/resume", null, Ct)) Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         // a second request for something already exporting is refused with the same code by both routes
         using (var batch = await ExportAsync("c1"))
         using (var single = await _http.PostAsync("/api/editplans/ep1/render", null, Ct))
@@ -283,6 +296,7 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         }
         Assert.Equal("cancelled", Q.Exports[started[2].Rid].State);
         using (var r = await _http.PostAsync($"/api/renders/{started[0].Rid}/cancel", null, Ct)) Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        using (var r = await _http.PostAsync($"/api/renders/{started[0].Rid}/pause", null, Ct)) Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
 
         var renders = started.Take(2).Select(s => Rt.Store.Get<Render>(Kinds.Render, s.Rid)!).ToList();
         Assert.All(renders, r => { Assert.Equal("final", r.Kind); Assert.True(File.Exists(r.Path), r.Path); Assert.True(r.Outputs.ContainsKey("metadata")); });

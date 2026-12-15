@@ -33,6 +33,7 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1440, height: 1100 } });
   const errors = [], jobs = [];
+  await page.addInitScript(() => localStorage.setItem('vc.help.tourSeen', '1'));
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/projects/*/jobs', async route => {
     jobs.push(route.request().postDataJSON());
@@ -40,32 +41,38 @@ try {
   });
   const open = async () => {
     await page.goto(`${base}/#/p/${projectId}/settings`);
-    await page.locator('#engageImageChoice').waitFor();
+    await page.locator('#engageImageChoice').waitFor({ state: 'attached' });
     await page.waitForFunction(() => !!document.querySelector('#gen') && document.querySelectorAll('#patterns').length === 1);
   };
+  const choice = page.locator('#engageImageChoice');
+  const summary = page.locator('[data-group="engage"] #sum-engage');
+  const expand = () => page.locator('[data-group="engage"]').evaluate(d => { d.open = true; });
   await open();
-  assert.equal(await page.locator('#engageImageChoice').inputValue(), 'false');
-  assert.equal(await page.locator('#engageImageDeploymentBox').isVisible(), false);
-  await page.locator('#engageImageChoice').selectOption('true');
-  await page.locator('#engageImageDeployment').fill('engage-image-model');
-  await page.waitForResponse(r => r.url().endsWith('/generation-settings') && r.request().postDataJSON()?.engage_image_deployment === 'engage-image-model');
+  assert.equal(await page.locator('[data-panel="pattern"] #engageImageChoice').count(), 0);
+  assert.equal(await page.locator('[data-panel="settings"] [data-group="engage"] #engageImageChoice').count(), 1);
+  assert.equal(await choice.evaluate(e => e.checked), false);
+  assert.equal(await summary.textContent(), '作成しない');
+  await expand();
+  await choice.scrollIntoViewIfNeeded();
+  const saving = page.waitForResponse(r => r.url().endsWith('/generation-settings') && r.request().postDataJSON()?.make_engage_image === true);
+  await choice.click();
+  await saving;
+  assert.equal(await summary.textContent(), '作成する');
   let saved = (await api(`/api/projects/${projectId}`)).project.generation_settings;
   assert.equal(saved.make_engage_image, true);
-  assert.equal(saved.engage_image_deployment, 'engage-image-model');
   await page.reload();
-  await page.locator('#engageImageChoice').waitFor();
-  assert.equal(await page.locator('#engageImageChoice').inputValue(), 'true');
-  assert.equal(await page.locator('#engageImageDeployment').inputValue(), 'engage-image-model');
-  assert.equal(await page.locator('#engageImageDeployment').isVisible(), true);
+  await choice.waitFor({ state: 'attached' });
+  assert.equal(await choice.evaluate(e => e.checked), true);
+  assert.equal(await summary.textContent(), '作成する');
   await page.locator('#gen').click();
   await page.waitForFunction(() => document.querySelector('#genMsg')?.textContent.includes('UI fixture'));
   assert.equal(jobs.at(-1).options.make_engage_image, true);
-  assert.equal(jobs.at(-1).options.engage_image_deployment, 'engage-image-model');
+  await expand();
   if (process.argv[3]) {
-    await page.locator('#engageImageChoice').scrollIntoViewIfNeeded();
+    await choice.scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.argv[3], fullPage: true });
   }
-  await page.locator('#engageImageChoice').selectOption('false');
+  await choice.click();
   await page.locator('#gen').click();
   await page.waitForResponse(r => r.url().endsWith('/jobs'));
   assert.equal(jobs.at(-1).options.make_engage_image, false);
@@ -76,7 +83,7 @@ try {
   assert.equal(await page.locator('#engageImageChoice').evaluate(e =>
     e.getBoundingClientRect().width <= e.closest('section').getBoundingClientRect().width), true);
   assert.deepEqual(errors, []);
-  console.log('PASS: image opt-in/default-off, saved deployment, reload, job snapshots, opt-out and control sizing.');
+  console.log('PASS: image switch in 3. edit settings, default-off, saved, summary, reload, job snapshots, opt-out and control sizing.');
 } finally {
   await browser?.close();
   if (projectId) await api(`/api/projects/${projectId}`, 'DELETE');

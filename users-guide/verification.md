@@ -16,7 +16,7 @@
 node scripts\verify-localized-docs.mjs
 ```
 
-2026-11-17の検証記録は **14原文×4言語＝56 Markdown、35 SVG** が対象です。[verify-localized-docs.mjs](../scripts/verify-localized-docs.mjs)は、未追跡の新規文書も含むファイル一覧、翻訳の構造・要件ID、ローカルリンク・アンカー、同一文書への4言語切り替えを検証し、実際の件数を出力します。画面SVGの構文・埋め込みPNG・タイトルと説明の有無は、同梱の[validate.mjs](tools/validate.mjs)で検証します（翻訳文書の検査も同時に行います）。
+2026-11-17の検証記録は **14原文×4言語＝56 Markdown、35 SVG** が対象です。[verify-localized-docs.mjs](../scripts/verify-localized-docs.mjs)は、未追跡の新規文書も含むファイル一覧、翻訳の構造・要件ID、ローカルリンク・アンカー、同一文書への4言語切り替えを検証し、実際の件数を出力します。すべてのSVG（画面・模式図）の構文・埋め込みPNG・タイトルと説明の有無・文字のはみ出しは、同梱の[validate.mjs](tools/validate.mjs)で検証します（翻訳文書の検査も同時に行います）。
 
 ```powershell
 node users-guide\tools\validate.mjs
@@ -74,7 +74,7 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 |---|---|
 | [seed.cs](tools/seed.cs) | 空のディレクトリに260秒の合成動画（テストパターン＋正弦波）、プロジェクト「guide-demo」、書き起こしキャッシュを作る |
 | [capture.mjs](tools/capture.mjs) | 専用インスタンスを操作して各画面を撮影し、赤枠と番号を重ねたSVGを出力。生成・最終QA・8つの出力キー・AIなしのシリーズ停止も検証し、最後に `PASS` を表示 |
-| [validate.mjs](tools/validate.mjs) | SVGの構文・埋め込みPNG・タイトルと説明・外部参照の禁止、翻訳文書の構造を検査 |
+| [validate.mjs](tools/validate.mjs) | SVGの構文・埋め込みPNG・タイトルと説明・外部参照とスクリプトの禁止・文字のはみ出し・Edgeでの描画、翻訳文書の構造を検査 |
 
 ### 1. 前提
 
@@ -102,7 +102,7 @@ ASRキャッシュの方式・辞書・ASR Nameが変わったら、seed.csの�
 dotnet build src\VideoCreator.App -c Release --artifacts-path .tmp-guide\build
 ```
 
-次に、新しいPowerShellで次を実行します。起動中のアプリや本物のプロジェクトのDataDirは指定しません。追加のDictionary環境変数など、実利用の上書き設定が残っていないターミナルを使います。ビルド出力から直接起動するため、静的ファイル（wwwroot）を解決できるよう `ASPNETCORE_ENVIRONMENT=Development` も指定します。
+次に、新しいPowerShellで次を実行します。起動中のアプリや本物のプロジェクトのDataDirは指定しません。追加のDictionary環境変数など、実利用の上書き設定が残っていないターミナルを使います。ビルド出力から直接起動するため、静的ファイル（wwwroot）を解決できるよう `ASPNETCORE_ENVIRONMENT=Development` も指定します。設定画面の撮影で `appsettings.json` の接続設定を読み込むため、`src\VideoCreator.App` に移動してから起動します（リポジトリ直下から起動すると読み込まれず、設定画面の撮影が失敗します）。
 
 ```powershell
 $env:VideoCreator__DataDir = 'C:\Temp\VideoCreatorGuideCapture\data'
@@ -115,7 +115,8 @@ $env:VideoCreator__Asr__Provider = 'azure'
 $env:VideoCreator__Asr__Endpoint = 'http://127.0.0.1:1/'
 $env:VideoCreator__Asr__Model = 'standard'
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-.\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
+Set-Location src\VideoCreator.App
+..\..\.tmp-guide\build\bin\VideoCreator.App\release\VideoCreator.App.exe
 ```
 
 portが使用中なら別portを指定し、以後のURLもそろえます。LLMは無効、ASRはfixtureキャッシュを読みます。万一キャッシュが一致しない場合も外部サービスではなくloopbackの未使用ポートへの失敗になる構成です。
@@ -131,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs はループバックのURL以外を拒否し、ユーザープロファイルのパスを灰色で隠します。最後に `PASS (ja): …` が表示されれば成功です。言語を変えるときは、アプリを止めてから新しい空のディレクトリで seed からやり直します。撮影後は起動用ターミナルでCtrl+Cを押し、専用ディレクトリとビルド出力を削除してください。
+capture.mjs はループバックのURL以外を拒否し、リポジトリとユーザープロファイルのパスを灰色で隠します。最後に `PASS (ja): …` が表示されれば成功です。言語を変えるときは、アプリを止めてから新しい空のディレクトリで seed からやり直します。撮影後は起動用ターミナルでCtrl+Cを押し（Windows版は通知領域に常駐するため、止まらない場合は通知領域のVideoCreatorアイコンを右クリックして「終了」）、専用ディレクトリとビルド出力を削除してください。
 
 ## 更新時のチェックリスト
 
