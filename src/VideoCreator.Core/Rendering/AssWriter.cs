@@ -478,10 +478,27 @@ public static partial class AssWriter
         sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
     }
 
+    static bool HasCardText(Insert insert) => insert.Kind == "card" && insert.Text.Length > 0;
+
     static void CardEvents(StringBuilder sb, EditPlan plan, Geometry g, int layer, Preset p)
     {
-        foreach (var (card, s, e) in Planning.InsertMap.InsertSpans(Planning.InsertMap.Active(plan)).Where(x => x.Insert.Kind == "card" && x.Insert.Text.Length > 0))
+        foreach (var (card, s, e) in Planning.InsertMap.InsertSpans(Planning.InsertMap.Active(plan)).Where(x => HasCardText(x.Insert)))
             sb.AppendLine(CardLine(card, s, e, plan, g, layer, p));
+    }
+
+    static IEnumerable<(double Start, double End)> OutsideInserts(double start, double end,
+        IReadOnlyList<(Insert Insert, double Start, double End)> reserved)
+    {
+        // Check the final times without the body map's tolerance: rounding to ASS centiseconds can expose a boundary frame.
+        foreach (var (_, from, to) in reserved)
+        {
+            if (to <= start) continue;
+            if (from >= end) break;
+            if (from > start) yield return (start, from);
+            start = to;
+            if (start >= end) yield break;
+        }
+        if (start < end) yield return (start, end);
     }
 
     static string CardLine(Insert card, double s, double e, EditPlan plan, Geometry g, int layer, Preset p)
@@ -549,8 +566,7 @@ public static partial class AssWriter
             foreach (var (s, e) in ins.Count == 0 ? [(t.Start, t.End)] : Planning.InsertMap.Span(ins, t.Start, t.End))
                 sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{string.Join(@"\N", lines.Select(Escape))}");
         }
-        foreach (var (card, s, e) in Planning.InsertMap.InsertSpans(ins).Where(x => x.Insert.Kind == "card" && x.Insert.Text.Length > 0))
-            sb.AppendLine(CardLine(card, s, e, plan, g, 3, p));
+        CardEvents(sb, plan, g, 3, p);
         return sb.ToString();
     }
 

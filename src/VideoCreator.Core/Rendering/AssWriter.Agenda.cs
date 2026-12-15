@@ -82,6 +82,7 @@ public static partial class AssWriter
         int font = a.Font, padding = font;
         var events = new StringBuilder();
         var inserts = InsertMap.Active(plan);
+        var reserved = InsertMap.InsertSpans(inserts);
         void Event(int layer, double s, double e, string tags, string text) =>
             events.AppendLine($@"Dialogue: {layer},{Time(s)},{Time(e)},TodayAgenda,,0,0,0,,{{{tags}}}{text}");
         string heading = VideoLanguages.Text(plan.Language, "今日のテーマ", "Today's topics", "今日主题", "오늘의 주제");
@@ -91,7 +92,8 @@ public static partial class AssWriter
             int rowHeight = font * (entries.Max(entry => entry.Lines.Count) + 1);
             int panelHeight = font * 2 + a.Rows * rowHeight, top = a.Bottom - panelHeight;
             double s0 = a.Start + (a.End - a.Start) * page / pages, e0 = a.Start + (a.End - a.Start) * (page + 1) / pages;
-            foreach (var (s, e) in InsertMap.Span(inserts, s0, e0))
+            foreach (var (start, end) in InsertMap.Span(inserts, s0, e0))
+            foreach (var (s, e) in OutsideInserts(start, end, reserved))
             {
                 Event(6, s, e, $@"\an7\pos({a.X},{top})\p1\bord0\shad0\c&H201008&\1a&H30&",
                     $@"m 0 0 l {a.Width} 0 {a.Width} {panelHeight} 0 {panelHeight}{{\p0}}");

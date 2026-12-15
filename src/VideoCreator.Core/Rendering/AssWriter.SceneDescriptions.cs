@@ -38,6 +38,9 @@ public static partial class AssWriter
         // The extra width margin accounts for glyphs whose advance exceeds the caption width estimate.
         int fitWidth = width * 9 / 10;
         var events = new StringBuilder();
+        var ins = InsertMap.Active(plan);
+        var insertSpans = InsertMap.InsertSpans(ins);
+        var cardTextSpans = insertSpans.Where(x => HasCardText(x.Insert)).ToList();
         void Event(int layer, double s, double e, string tags, string text) =>
             events.AppendLine($@"Dialogue: {layer},{Time(s)},{Time(e)},SceneDescription,,0,0,0,,{{{tags}}}{text}");
 
@@ -85,18 +88,21 @@ public static partial class AssWriter
 
         void Draw(SceneContent c, double start, double end, ScenePose from, ScenePose to, bool fadeIn = false, bool fadeOut = false)
         {
-            if (end <= start) return;
-            string shape = RoundedSceneCard(card.Width, c.Height, card.Radius);
-            int shadow = Math.Max(1, card.Padding / 3);
-            Event(9, start, end, Tags(shadow, shadow, from, to, fadeIn, fadeOut, $@"\p1\c&H000000&\1a&H9A&\blur{shadow}"), shape);
-            Event(10, start, end, Tags(0, 0, from, to, fadeIn, fadeOut, @"\p1\c&H242424&\1a&H48&"), shape);
-            int y = card.Padding;
-            if (c.Label.Length > 0)
+            // Transition text has exclusive use of its frames, including its animated outline and shadow.
+            foreach (var (s, e) in OutsideInserts(start, end, cardTextSpans))
             {
-                Event(11, start, end, Tags(card.Padding, y, from, to, fadeIn, fadeOut, $@"\fs{c.LabelPx}"), c.Label);
-                y += card.LabelFont * 3 / 2;
+                string shape = RoundedSceneCard(card.Width, c.Height, card.Radius);
+                int shadow = Math.Max(1, card.Padding / 3);
+                Event(9, s, e, Tags(shadow, shadow, from, to, fadeIn, fadeOut, $@"\p1\c&H000000&\1a&H9A&\blur{shadow}"), shape);
+                Event(10, s, e, Tags(0, 0, from, to, fadeIn, fadeOut, @"\p1\c&H242424&\1a&H48&"), shape);
+                int y = card.Padding;
+                if (c.Label.Length > 0)
+                {
+                    Event(11, s, e, Tags(card.Padding, y, from, to, fadeIn, fadeOut, $@"\fs{c.LabelPx}"), c.Label);
+                    y += card.LabelFont * 3 / 2;
+                }
+                Event(12, s, e, Tags(card.Padding, y, from, to, fadeIn, fadeOut, $@"\fs{c.TitlePx}\q2"), string.Join(@"\N", c.Lines));
             }
-            Event(12, start, end, Tags(card.Padding, y, from, to, fadeIn, fadeOut, $@"\fs{c.TitlePx}\q2"), string.Join(@"\N", c.Lines));
         }
 
         int w = plan.Canvas.Width, h = plan.Canvas.Height;
@@ -136,7 +142,6 @@ public static partial class AssWriter
             return null;
         }
 
-        var ins = InsertMap.Active(plan);
         void Show(double bodyStart, double bodyEnd, Action<double, double> draw)
         {
             foreach (var (s, e) in InsertMap.Span(ins, bodyStart, bodyEnd)) draw(s, e);
@@ -157,10 +162,10 @@ public static partial class AssWriter
             Show(largeEnd, glideEnd, (s, e) => Draw(c, s, e, large, small));
             Show(glideEnd, smallEnd, (s, e) => Draw(c, s, e, small, small, false, true));
         }
-        // An inserted chapter card keeps the full-size card; the opening and the closing show none.
-        foreach (var (insert, start, end) in InsertMap.InsertSpans(ins))
+        // Only a transition without text keeps the full-size scene description.
+        foreach (var (insert, start, end) in insertSpans)
         {
-            if (insert.Kind is "opening" or "closing" or "speaker") continue;
+            if (insert.Kind != "card" || HasCardText(insert)) continue;
             int index = Math.Max(0, chapters.FindLastIndex(c => c.Start <= insert.At));
             var pose = new ScenePose(card.X, card.Y, 1);
             Draw(Layout(index + 1, chapters[index].Title), start, end, pose, pose);

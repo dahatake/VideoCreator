@@ -338,11 +338,46 @@ public class PackagingTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Scene_description_card_and_text_overlay_every_frame_without_shrinking_the_picture(bool portrait, bool preview)
+    [InlineData("", 4.9946, 4.9954)]
+    [InlineData("pause", 5.0054, 5.0046)]
+    public void Card_text_and_scene_description_do_not_share_an_ass_timestamp(string look, double cardAt, double chapterAt)
+    {
+        var p = Fixtures.Presets["P4"];
+        var plan = new EditPlan
+        {
+            EditplanId = "scenes", ProjectId = "p", Preset = p.Ref, Canvas = Canvas.Landscape(),
+            Timeline = [C("a", 0, cardAt), C("b", 60, 2 * chapterAt - cardAt)], Audio = new() { Master = "a1" },
+            SceneDescriptions = [new(0, "FIRST TOPIC"), new(chapterAt, "SECOND TOPIC")],
+            // Five topics make two pages, so the agenda changes page at the chapter boundary too.
+            TodayAgenda = [new(0, "One"), new(1, "Two"), new(2, "Three"), new(3, "Four"), new(4, "Five")],
+            Inserts = [new() { Id = "card", Kind = "card", At = cardAt, Duration = 0.5, Text = "NEXT TOPIC", Look = look }],
+        };
+        var events = AssWriter.Write(plan, p).Split('\n').Where(l => l.StartsWith("Dialogue:")).Select(l => l.Split(',', 10)).ToList();
+        (TimeSpan Start, TimeSpan End) Times(string[] e) => (TimeSpan.Parse(e[1], IC), TimeSpan.Parse(e[2], IC));
+        var text = Assert.Single(events, e => e[3] is "Card" or "CardPause");
+        Assert.EndsWith("NEXT TOPIC", text[9].TrimEnd('\r'));
+        var card = Times(text);
+        var descriptions = events.Where(e => e[3] == "SceneDescription").ToList();
+        Assert.Contains(descriptions, e => e[9].Contains("FIRST TOPIC"));
+        Assert.Contains(descriptions, e => e[9].Contains("SECOND TOPIC"));
+        var agenda = events.Where(e => e[3] == "TodayAgenda").ToList();
+        Assert.Contains(agenda, e => e[9].Contains("One"));
+        Assert.Contains(agenda, e => e[9].Contains("Five"));
+        Assert.All(descriptions.Concat(agenda), e =>
+        {
+            var (start, end) = Times(e);
+            Assert.True(end <= card.Start || start >= card.End, $"{e[3]} overlaps transition at {start}–{end}");
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public async Task Scene_description_card_and_text_overlay_without_shrinking_the_picture(bool portrait, bool preview, bool transitionText)
     {
         var canvas = portrait ? new Canvas(720, 1280) : new Canvas(1280, 720);
         var source = Path.Combine(_dir, "scene-source.mp4");
@@ -358,7 +393,7 @@ public class PackagingTests : IAsyncLifetime
             Timeline = [C("a", 0, 0.5), C("b", 0.5, 0.5)], Audio = new() { Master = "a1", SfxEnabled = false },
             SceneDescriptions = [new(0, "FIRST TOPIC"), new(0.5, "SECOND TOPIC")],
             Inserts = [new() { Id = "opening", Kind = "opening", At = 0, Duration = 0.5, Path = source },
-                new() { Id = "card", Kind = "card", At = 0.5, Duration = 0.5 },
+                new() { Id = "card", Kind = "card", At = 0.5, Duration = 0.5, Text = transitionText ? "NEXT TOPIC" : "" },
                 new() { Id = "closing", Kind = "closing", At = 1, Duration = 0.5, Path = source }],
         };
         var result = await new Renderer(Ff).RenderAsync(plan, p, new Dictionary<string, SourceAsset> { [asset.Id] = asset },
@@ -367,7 +402,7 @@ public class PackagingTests : IAsyncLifetime
         int scale = preview ? 2 : 1;
         int width = canvas.Width / scale;
         int top = (area.Y / scale & ~1) - 8;
-        int height = (area.Height(2, hasLabel: true) / scale + 8) & ~1;
+        int height = Math.Max(area.Height(2, hasLabel: true) / scale + 8, canvas.Height / scale / 2 - top) & ~1;
         using var buffer = new MemoryStream();
         var frames = await Ff.RunFfmpegAsync(["-v", "error", "-i", result.Path, "-vf", $"crop=iw:{height}:0:{top}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], Ct, stdout: buffer);
         Assert.True(frames.ExitCode == 0, frames.StdErr);
@@ -376,11 +411,16 @@ public class PackagingTests : IAsyncLifetime
         Assert.Equal(75 * frameSize, bytes.Length);
         for (int frame = 0; frame < 75; frame++)
         {
-            int offset = frame * frameSize, white = 0;
+            int offset = frame * frameSize, white = 0, yellow = 0;
             for (int i = 0; i < frameSize; i += 3)
+            {
                 if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 160 && bytes[offset + i + 2] > 160) white++;
-            // The opening and closing show no card; a chapter's card fades in over its first ~5 frames.
-            if (frame < 15 || frame >= 60) Assert.True(white <= 5, $"frame {frame} must not show a card");
+                if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 140 && bytes[offset + i + 2] < 80) yellow++;
+            }
+            bool cardWithText = transitionText && frame is >= 30 and < 45;
+            Assert.Equal(cardWithText, yellow > 10);
+            // Opening, closing and a transition with its own text show no scene description.
+            if (frame < 15 || frame >= 60 || cardWithText) Assert.True(white <= 5, $"frame {frame} must not show a scene description");
             else if (frame is >= 20 and < 45 or >= 50 and < 60) Assert.True(white > 5, $"frame {frame} has no readable card text");
         }
         Assert.False(bytes.AsSpan(20 * frameSize, frameSize).SequenceEqual(bytes.AsSpan(50 * frameSize, frameSize)));
