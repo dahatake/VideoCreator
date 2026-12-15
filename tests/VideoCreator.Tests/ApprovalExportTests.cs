@@ -544,6 +544,135 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.Equal(["appr_P4_1_20261201-000000-other.mp4"], Directory.GetFiles(folder).Select(Path.GetFileName));
     }
 
+    Render Staged(string renderId, string planId)
+    {
+        var project = Rt.Store.Get<Project>(Kinds.Project, _project)!;
+        var dir = PipelineRunner.StagingDirectory(project, renderId);
+        Directory.CreateDirectory(dir);
+        var mp4 = Path.Combine(dir, "export.mp4"); var srt = Path.Combine(dir, "export.srt"); var thumb = Path.Combine(dir, "export_thumb1.png");
+        foreach (var f in new[] { mp4, srt, thumb }) File.WriteAllText(f, renderId);
+        return new Render
+        {
+            Id = renderId, EditplanId = planId, Kind = "final", Path = mp4, PlanHash = EditPlanFingerprint.Of(Rt.Store.Get<EditPlan>(Kinds.EditPlan, planId)!),
+            Outputs = new() { ["mp4"] = mp4, ["srt"] = srt, ["thumb1"] = thumb }, Commands = [$"ffmpeg -i x {mp4}"],
+        };
+    }
+
+    [Fact]
+    public async Task A_full_drive_refuses_generation_and_exports_up_front_with_the_space_needed()
+    {
+        using (var approved = await ApproveAsync("c1", true)) approved.EnsureSuccessStatusCode();
+        var asked = new List<string>();
+        Rt.FreeSpace = folder => { asked.Add(folder); return 100L << 20; };
+        foreach (var call in new Func<Task<HttpResponseMessage>>[]
+        {
+            () => _http.PostAsync("/api/editplans/ep1/render", null, Ct),
+            () => ExportAsync("c1"),
+            () => _http.PostAsJsonAsync($"/api/projects/{_project}/jobs", new { preset_ids = new[] { "P4" }, options = new { bgm = "none" } }, Ct),
+        })
+        {
+            using var r = await call();
+            var body = await r.Content.ReadFromJsonAsync<JsonElement>(Ct);
+            Assert.Equal((HttpStatusCode)507, r.StatusCode);
+            Assert.Equal("E-DISK-SPACE", Code(body));
+            Assert.Contains("1.", body.GetProperty("error").GetProperty("message").GetString());
+        }
+        Assert.Empty(Q.Exports);
+        Assert.DoesNotContain(Rt.Store.List<Job>(Kinds.Job, _project), j => j.Id != JobId);
+        var project = Rt.Store.Get<Project>(Kinds.Project, _project)!;
+        Assert.Equal([project.Directory, project.Directory, Rt.Options.ResolvedDataDir], asked);
+
+        Rt.FreeSpace = _ => 1L << 40;
+        using var ok = await ExportAsync("c1");
+        Assert.Equal(HttpStatusCode.Accepted, ok.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_preview_of_content_edited_meanwhile_never_becomes_the_candidates_preview()
+    {
+        var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
+        var call = _http.PostAsync("/api/editplans/ep1/preview", null, Ct);
+        var until = DateTime.UtcNow.AddSeconds(60);
+        while (!Q.Previews.ContainsKey("ep1") && !call.IsCompleted && DateTime.UtcNow < until) await Task.Delay(10, Ct);
+        Assert.False(call.IsCompleted);
+        Rt.Store.Put(Kinds.EditPlan, "ep1", _project, plan with { Provenance = plan.Provenance with { JobId = JobId + "_edited" } });
+        using var r = await call;
+        r.EnsureSuccessStatusCode();
+        Assert.Null(Rt.Store.Get<Candidate>(Kinds.Candidate, "c1")!.PreviewRenderId);
+    }
+
+    [Fact]
+    public void Preview_progress_of_older_content_neither_hides_nor_clears_the_newer_render()
+    {
+        Q.ReportPreview("ep_x", "old", 0, "a", start: true);
+        Q.ReportPreview("ep_x", "new", 0, "b", start: true);
+        Q.ReportPreview("ep_x", "old", 0.9, "a");
+        Assert.Equal("b", Q.Previews["ep_x"].Step);
+        Q.EndPreview("ep_x", "old");
+        Assert.True(Q.Previews["ep_x"].Running);
+        Q.EndPreview("ep_x", "new");
+        Assert.False(Q.Previews.ContainsKey("ep_x"));
+    }
+
+    [Fact]
+    public void Two_exports_with_the_same_name_keep_both_files_and_record_and_dequeue_together()
+    {
+        var runner = Rt.CreateRunner();
+        var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
+        Rt.Store.Put(Kinds.ExportQueue, "r_same1", _project, new QueuedExport("r_same1", plan, 1, null, DateTimeOffset.UtcNow));
+        // the name carries the time to the second only: a second export within the same second gets the same base name
+        var first = runner.CommitExport(Staged("r_same1", "ep1"), plan, "appr_P4_1_20261201-000000", null, "r_same1");
+        var second = runner.CommitExport(Staged("r_same2", "ep1"), plan, "appr_P4_1_20261201-000000", null);
+
+        Assert.NotEqual(first.Path, second.Path);
+        Assert.EndsWith("appr_P4_1_20261201-000000_2.mp4", second.Path);
+        Assert.Equal("r_same1", File.ReadAllText(first.Path));
+        Assert.Equal("r_same2", File.ReadAllText(second.Path));
+        Assert.Equal("r_same1", File.ReadAllText(first.Outputs["thumb1"]));
+        Assert.EndsWith("appr_P4_1_20261201-000000_2_thumb1.png", second.Outputs["thumb1"]);
+        Assert.Contains(second.Path, second.Commands[0]);
+        Assert.Null(Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_same1"));
+        Assert.Equal(first.Path, Rt.Store.Get<Render>(Kinds.Render, "r_same1")!.Path);
+        Assert.False(Directory.Exists(PipelineRunner.StagingDirectory(Rt.Store.Get<Project>(Kinds.Project, _project)!, "r_same1")));
+    }
+
+    [Fact]
+    public async Task On_start_a_recorded_export_is_published_and_a_finished_queue_entry_is_not_rendered_again()
+    {
+        var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
+        var project = Rt.Store.Get<Project>(Kinds.Project, _project)!;
+        var folder = PipelineRunner.ExportDirectory(project, Fixtures.Presets["P4"]);
+        Directory.CreateDirectory(folder);
+        // stopped after the record was written but before the files were moved out of the staging folder
+        var staged = Staged("r_moved", "ep1");
+        var recorded = staged with
+        {
+            Path = Path.Combine(folder, "late.mp4"),
+            Outputs = new() { ["mp4"] = Path.Combine(folder, "late.mp4"), ["srt"] = Path.Combine(folder, "late.srt"), ["thumb1"] = Path.Combine(folder, "late_thumb1.png") },
+        };
+        Rt.Store.Put(Kinds.Render, "r_moved", "ep1", recorded);
+        // an earlier version recorded the render and was killed before removing the queue entry
+        File.WriteAllText(Path.Combine(folder, "done.mp4"), "done");
+        Rt.Store.Put(Kinds.Render, "r_done", "ep1", new Render { Id = "r_done", EditplanId = "ep1", Kind = "final", Path = Path.Combine(folder, "done.mp4") });
+        Rt.Store.Put(Kinds.ExportQueue, "r_done", _project, new QueuedExport("r_done", plan, 1, null, DateTimeOffset.UtcNow) { OutputPath = Path.Combine(folder, "done.mp4") });
+        // a staging folder nobody owns any more
+        Directory.CreateDirectory(PipelineRunner.StagingDirectory(project, "r_orphan"));
+        var store = Rt.Store;
+        _http.Dispose();
+        await _app.DisposeAsync();
+        store.Dispose();
+
+        StartApp();
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_done") != null && DateTime.UtcNow < until) await Task.Delay(50, Ct);
+        Assert.Null(Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_done"));
+        Assert.False(Q.Exports.ContainsKey("r_done"));
+        Assert.Equal("done", File.ReadAllText(Path.Combine(folder, "done.mp4")));
+        foreach (var f in recorded.Outputs.Values) Assert.Equal("r_moved", File.ReadAllText(f));
+        Assert.False(Directory.Exists(PipelineRunner.StagingDirectory(project, "r_moved")));
+        Assert.False(Directory.Exists(PipelineRunner.StagingDirectory(project, "r_orphan")));
+    }
+
     [Fact]
     public async Task Export_interrupted_after_the_video_was_encoded_leaves_no_unchecked_file_behind()
     {
@@ -554,15 +683,19 @@ public sealed class ApprovalExportTests : IAsyncLifetime
             ? Directory.GetFiles(projects, "*", SearchOption.AllDirectories)
                 .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(d => d is "previews" or "rejected" or ".videocreator")).ToArray()
             : [];
-        // the encoded video is already under its final name while loudness, final QA, subtitles and thumbnails are still being made
+        // the encoded video exists while loudness, final QA, subtitles and thumbnails are still being made — but only in the staging folder
+        var staging = Path.Combine(Rt.Store.Get<Project>(Kinds.Project, _project)!.Directory, ".videocreator", "staging");
+        string[] Staged() => Directory.Exists(staging) ? Directory.GetFiles(staging, "*.mp4", SearchOption.AllDirectories).Where(f => !f.EndsWith(".part.mp4", StringComparison.OrdinalIgnoreCase)).ToArray() : [];
         var until = DateTime.UtcNow.AddMinutes(3);
-        while (!Exported().Any(f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".part.mp4", StringComparison.OrdinalIgnoreCase)) && DateTime.UtcNow < until) await Task.Delay(10, Ct);
+        while (Staged().Length == 0 && DateTime.UtcNow < until) await Task.Delay(10, Ct);
+        Assert.NotEmpty(Staged());
+        Assert.DoesNotContain(Exported(), f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(Q.Exports.Values, e => e.State == "rendering");
         var store = Rt.Store;
         _http.Dispose();
         await _app.DisposeAsync();   // the app stops (sign-out, update restart) in the middle of the export
         store.Dispose();
-        await Task.Delay(1100, Ct);   // the export file name carries the time to the second
+        Assert.DoesNotContain(Exported(), f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase));
 
         StartApp();
         until = DateTime.UtcNow.AddSeconds(10);
@@ -576,5 +709,7 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         var mine = render.Outputs.Values.Append(render.Path).Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var orphans = Exported().Select(Path.GetFullPath).Where(f => !mine.Contains(f)).Select(Path.GetFileName).ToList();
         Assert.True(orphans.Count == 0, "left in the export folder: " + string.Join(", ", orphans));
+        Assert.True(File.Exists(render.Path));
+        Assert.Empty(Directory.Exists(staging) ? Directory.GetFileSystemEntries(staging) : []);
     }
 }

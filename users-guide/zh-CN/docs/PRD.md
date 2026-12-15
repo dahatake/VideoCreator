@@ -11,9 +11,9 @@
 | 项目 | 内容 |
 |---|---|
 | 文档 ID | VC-PRD-001 |
-| 版本 | 1.2.8（步骤栏整理为四步“编辑设置 → 生成 → 检查与修改 → 成果物”，批准与导出在“检查与修改”中进行） |
+| 版本 | 1.2.9（导出文件在确定前不公开、同名也不覆盖，事先检查可用空间，读取投稿文案改为只读） |
 | 创建日期 | 2026-11-07 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-15 |
 | 状态 | Draft，待评审 |
 | 依据 | [VideoCreator 调研报告](VideoCreator-AnalyticsReport.md)，下称报告，节号表示为 `R§x.y` |
 | 读者 | 产品负责人、开发者、QA、设计师 |
@@ -33,6 +33,7 @@
 | 1.2.6 | 2026-11-10 | Q-10 决定 b，批量错误码与单独 `POST /api/editplans/{id}/render` 对齐：①逐候选同序判未批准→批准后修改→硬失败→导出中，detail 带同单导 code，硬失败带结果，导出中带 render_id；②状态码取所有候选最优先命中，单选等同单导；③更新 FR-EXP-05、§10、E-NOT-APPROVED、AT-19、Q-10 | ①②代码更改，不改全件验证任一失败则零启动及原因列表，AT-19 真实 Kestrel/FFmpeg 通过（[报告](IMPLEMENTATION.md) §18） |
 | 1.2.7 | 2026-11-10 | 完成页可复制介绍精彩内容的 YouTube／Microsoft Viva Engage 文案及 `00:00 章节标题`。①增 US-14 与 §4.1 Should；②官方原文确认 C-9 章节；③增 FR-EXP-07 文案章节、08 AI 安全、09 重写，FR-EXP-03 仅传屏蔽后转写；④§10 增 GET/POST post；⑤更新 SC-7；⑥增 AT-20 规则、AT-21 实际时刻界面；⑦增 Q-11 Engage 时间码和 Shorts 章节 | ①～⑥反映实现；③修复向 LLM 发送屏蔽前转写问题；AT-20 PostCopyTests 通过，AT-21 授权真实 541.6 秒视频正式输出和真实 Edge 通过；⑦未确认，界面称“目录”不作断言 |
 | 1.2.8 | 2026-12-03 | 步骤栏由六阶段（素材→模式→生成→候选→检查与修改→导出）整理为四步（1 编辑设置→2 生成→3 检查与修改→4 成果物），符合影视后期常规流程（编辑→检查与批准→交付）：①素材与模式在同一界面选择，合并为编辑设置；②候选列表并入检查与修改，批准与批量导出在此进行；③最后一步为只读的成果物，不从此处开始导出；④更新 FR-EXP-06、FR-REV-13、FR-REV-14、§10 工作位置、SC-5、SC-7、AT-18。需求 ID 不变 | 反映实现；AT-18 用 UI fixture（`ui/verify-multi-export.mjs`）确认 |
+| 1.2.9 | 2026-12-15 | 反映审计意见：①FR-EXP-02：已有同名文件（含附带的 `.srt`、缩略图等）时追加 `_2`、`_3` …，不覆盖；渲染中的文件放在 `.videocreator/staging`，保存导出记录后再移到输出位置；已记录但尚未移动的导出在下次启动时移动；②§10：`GET /api/renders/{id}/post` 为只读，尚未生成时返回 404 `E-POST-NOT-MADE`，生成与重新生成使用 `POST`；③E-DISK-SPACE、NFR-PERF-06：在开始生成和受理导出（单条、批量）时检查可用空间，并加入导出所需容量的估算 | ①〜③为代码变更。文件名格式、批准与 QA 判定、界面操作不变。均通过自动测试（`ApprovalExportTests`、`ExportArtifactTests`） |
 
 ---
 
@@ -488,7 +489,7 @@ ID 格式 `FR-<领域>-<编号>`，M=Must、S=Should、C=Could。
 | FR-RND-03 | 正式渲染遵§4.2 | M | §4.2 |
 | FR-RND-04 | 任务日志保存FFmpeg命令版本stderr，供复现排障 | M | AP-1 |
 | FR-EXP-01 | 输出MP4、SRT、计划JSON、三PNG，全部同正式EditPlan plan_hash，JSON含hash | M | US-10,FR-REV-07 |
-| FR-EXP-02 | 文件名 `<项目名>_<模式ID>_<候选号>_<YYYYMMDD-HHMMSS>.mp4`（系列视频用两位分集编号和标签代替候选号）。时间精确到秒，是为了在一分钟内再次导出同一候选时不覆盖之前的文件（FR-EXP-05⑥） | M | FR-EXP-05 |
+| FR-EXP-02 | 文件名 `<项目名>_<模式ID>_<候选号>_<YYYYMMDD-HHMMSS>.mp4`（系列视频用两位分集编号和标签代替候选号）。时间精确到秒，是为了在一分钟内再次导出同一候选时不覆盖之前的文件（FR-EXP-05⑥）。若仍有同名文件（含附带的 `.srt`、缩略图等），则追加 `_2`、`_3` …，不覆盖已有文件。渲染中的文件建在项目文件夹的 `.videocreator/staging` 中，保存导出记录后才移到输出位置：中途停止的导出不会出现在输出位置，已记录的导出在下次启动时移到输出位置 | M | FR-EXP-05 |
 | FR-EXP-03 | 导出文本元数据含三标题、描述、标签、源链接填写栏。LLM仅收到应用Job屏蔽词后的转写 | S | R§2 S2 |
 | FR-EXP-04 | 写实AI修改如生成镜头时显示“需要披露AI use” | M | C-6 |
 | FR-EXP-05 | **批量导出**：同Job一请求多条。①启动前全件按单导相同序：未批准→hash变化→计划硬失败→导出中；任一则零启动，逐视频原因code，同单导§10.1 Q-10。②按排名／部分顺序串行正式，不并发。③用受理时EditPlan，拒等待／执行中计划和批准修改FR-REV-07。④可单取消等待，执行中不停止避免残片。⑤个别失败取消不阻其他，逐条结果。⑥遵EXP01～03文件不重名 | S | US-13,REV07,REL01 |
@@ -681,8 +682,8 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 | POST | `/api/editplans/{id}/render` | 当前hash，不符409 | 202 render_id／409 E-PLAN-STALE、E-NOT-APPROVED、E-EXPORT-BUSY／422 E-QA-HARDFAIL |
 | POST | `/api/renders/{id}/cancel` | 仅等待，不停执行 | 200／409 |
 | GET | `/api/renders/{id}` | 结果QA路径 | 200 |
-| GET | `/api/renders/{id}/post` | 正式文案章节，已有post.json则返回，无则生成保存 | 200 PostKit{youtube,engage,chapters,outline[{start,title,kind,fixed}],source(ai/template),notes[],duration}／404非正式或无候选／409失效 |
-| POST | `/api/renders/{id}/post` | 其他方案覆盖post.json | 同GET |
+| GET | `/api/renders/{id}/post` | 正式文案章节，返回已保存的post.json；只读，不生成也不保存 | 200 PostKit{youtube,engage,chapters,outline[{start,title,kind,fixed}],source(ai/template),notes[],duration}／404 E-POST-NOT-MADE尚未生成／404非正式或无候选／409失效 |
+| POST | `/api/renders/{id}/post` | 生成并保存post.json；已有时生成其他方案覆盖（FR-EXP-09） | 200 PostKit／404非正式或无候选／409失效 |
 | GET | `/api/media/{render_id}` | Range预览 | 206 |
 
 ### 10.1 错误代码
@@ -701,7 +702,7 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 | E-PLAN-STALE | 409 | 批准QA渲染hash非当前 | 显示确认后修改，重新确认渲染 |
 | E-NOT-APPROVED | 409 | 单批未批候选 | 列不可导原因，明确零启动，引检查页 |
 | E-EXPORT-BUSY | 409 | 同视频等待／导出中 | 等完成 |
-| E-DISK-SPACE | 507 | 空间不足 | 显示估计所需 |
+| E-DISK-SPACE | 507 | 空间不足 | 在开始生成和受理导出（单条、批量）时判定，显示估计所需与当前可用空间，不开始任何处理 |
 
 ---
 
@@ -745,7 +746,7 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 | NFR-PERF-03 | 正式30秒1080×1920 | ≤60秒 |
 | NFR-PERF-04 | 改文重QA | ≤1秒 |
 | NFR-PERF-05 | 三小时峰值内存 | ≤4GB |
-| NFR-PERF-06 | 工作磁盘 | 最多输入1.5倍＋1GB，开始查空间 |
+| NFR-PERF-06 | 工作磁盘 | 生成最多输入1.5倍＋1GB（复用分析时1GB）；导出每条（正片长度＋60秒）×2.5MB/秒＋1GB，批量按条数合计（1GB余量只算一次）；开始生成和受理导出时检查数据／项目文件夹的可用空间 |
 
 ### 12.2 质量可靠性
 

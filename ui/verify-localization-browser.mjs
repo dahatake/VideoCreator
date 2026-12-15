@@ -118,6 +118,10 @@ const server = createServer(async (request, response) => {
       '/api/renders/r1/artifacts': { available: false, path: 'C:\\Videos\\fixture\\output.mp4', files: [{ key: 'post', available: true, path: 'C:\\Videos\\post.json', preview_type: 'text' }] },
       '/api/renders/r1/post': { source: 'ai', youtube: 'MEDIA 日本語 <YouTube>', engage: 'MEDIA 日本語 <Engage>', chapters: null, notes: [] },
     };
+    if (url.pathname === '/api/activity/events') {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return response.write(`data: ${JSON.stringify({ version: 1, busy: 0, items: [] })}\n\n`);
+    }
     if (url.pathname.endsWith('/events')) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       if (url.pathname === '/api/jobs/jrun/events' && runningJob.status === 'cancelled') {

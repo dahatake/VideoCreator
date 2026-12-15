@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using VideoCreator.App;
 using VideoCreator.Faces;
 using VideoCreator.Media;
@@ -37,6 +39,12 @@ public sealed class ShortPresetTests : IAsyncLifetime
             b.UseSetting("VideoCreator:Asr:Provider", "none");
             b.UseSetting("VideoCreator:Llm:Provider", "none");
             b.UseSetting("VideoCreator:Llm:Endpoint", "");
+            // these tests only inspect the queued Job documents: keep the queue unstarted so no job runs against the fake source
+            b.ConfigureTestServices(s =>
+            {
+                foreach (var d in s.Where(d => d.ServiceType == typeof(IHostedService) && d.ImplementationFactory?.Method.ReturnType == typeof(JobQueue)).ToList())
+                    s.Remove(d);
+            });
         });
         _http = _app.CreateClient();
         _http.DefaultRequestHeaders.Add("X-VideoCreator", "1");
@@ -47,9 +55,6 @@ public sealed class ShortPresetTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        // jobs queued by a test fail fast (no ASR, no file); let them finish before the store goes away
-        for (int i = 0; i < 100 && Rt.Store.List<Job>(Kinds.Job, _id).Any(j => j.Status is not (JobStatus.Failed or JobStatus.Cancelled or JobStatus.Ready or JobStatus.Done)); i++)
-            await Task.Delay(100);
         _http.Dispose();
         var store = Rt.Store;
         await _app.DisposeAsync();

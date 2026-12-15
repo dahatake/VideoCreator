@@ -118,7 +118,7 @@ Variables apply to that PowerShell process and its children; reset in a new term
 | Artifacts | GET `/renders/{id}/artifacts` | Completed export `path` (absolute), `available`, `files:[{key,path,available,preview_type}]`; types `video` / `image` / `text`, unsupported omitted. Recorded outputs only; does not generate posting text |
 | Files | GET `/renders/{id}/files/{key}` | Output-key file; video supports Range |
 | Preview | GET `/renders/{id}/files/{key}/preview` | Text `{text,truncated}`, first 65,536 characters; unsupported 422, missing 404, stale 409 |
-| Post | GET / POST `/renders/{id}/post` | GET saved copy (generates/saves if missing); POST replaces with alternative. UI checks saved-file existence and explicitly invokes generation when absent |
+| Post | GET / POST `/renders/{id}/post` | GET only returns the saved copy (read-only; 404 `E-POST-NOT-MADE` if none); POST creates and saves it, replacing an existing one with an alternative. UI checks saved-file existence and explicitly calls POST when absent |
 | OS | POST `/renders/{id}/open-folder` | Select completed file in Explorer; missing 404, launch failure 500 `E-OPEN-FOLDER`, non-Windows 501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | Primarily preview video; Range supported |
 | Layout | GET `/projects/{id}/layouts` | Array per preset: `preset_id, planner, width, height, captions, beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}], issues, face_basis`. Geometry uses the generation calculations/current roles/scenes/cached faces; sec is illustrative, null asset_id is an example asset. Issues include `need_screen`, `no_scenes`, `many_screens`, `only_main`, `auto_screen`, `auto_speaker`, `one_camera`, `implicit_main`, `no_place` |

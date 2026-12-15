@@ -81,6 +81,7 @@ try {
         writes.push(request.postDataJSON());
       }
       if (url.pathname.startsWith('/api/settings/drafts/')) return route.fulfill({ json: request.postDataJSON() ?? {} });
+      if (url.pathname === '/api/activity/events') return route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream' }, body: `data: ${JSON.stringify({ version: 1, busy: 0, items: [] })}\n\n` });
       if (url.pathname === '/api/settings/ai/copilot/test') {
         writes.push(request.postDataJSON());
         return route.fulfill({ json: { ok: true, steps: [] } });
@@ -91,6 +92,7 @@ try {
         '/api/projects': [],
         '/api/settings/projects-dir': { source: 'default', path: 'C:\\Videos', projects: 0 },
         '/api/settings/drafts': {},
+        '/api/settings/background': { autostart: { supported: false }, log_dir: null },
         '/api/settings/ai/copilot/models': {
           account: { authenticated: true, login: 'fixture' },
           models: [
@@ -132,6 +134,8 @@ try {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-btn', `${language}: Tab follows the header order`);
     await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'theme-toggle', `${language}: the theme switch follows Settings`);
+    await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.language), language, `${language}: Tab enters at selection`);
     assert.equal(await languageButton.evaluate(element => element.matches(':focus-visible')), true, `${language}: visible keyboard focus`);
     await page.keyboard.press('Tab');
@@ -159,9 +163,12 @@ try {
     assert.equal(await group.getByRole('radio', { checked: true }).getAttribute('data-language'), language, `${language}: saved selection restored`);
 
     await page.addScriptTag({ content: axe.source });
+    const brandTokens = {};
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.waitForFunction(value => document.documentElement.dataset.theme === value, scheme);
+      await page.waitForFunction(value => document.documentElement.dataset.theme === value && document.documentElement.dataset.uiTheme === value, scheme);
+      brandTokens[scheme] = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--colorBrandBackground').trim());
+      assert.equal(await page.locator('#theme-toggle').getAttribute('aria-checked'), String(scheme === 'dark'), `${language}: switch follows the ${scheme} OS theme`);
       await group.locator('[aria-checked="false"]').first().hover();
       const colors = await group.getByRole('radio').evaluateAll(radios => radios.map(radio => {
         const style = getComputedStyle(radio);
@@ -172,11 +179,27 @@ try {
       const violations = await page.evaluate(async () => (await axe.run(document.querySelector('#ui-language'))).violations);
       assert.deepEqual(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.html) })), [], `${language}: ${scheme} language selector axe`);
     }
+    assert.notEqual(brandTokens.light, brandTokens.dark, `${language}: Fluent has distinct light and dark tokens`);
+    // The header switch, not the OS, decides the theme Fluent components draw with.
+    for (const scheme of ['light', 'dark']) {
+      const chosen = scheme === 'light' ? 'dark' : 'light';
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForFunction(value => document.documentElement.dataset.uiTheme === value, scheme);
+      await page.locator('#theme-toggle').click();
+      await page.waitForFunction(value => document.documentElement.dataset.uiTheme === value && document.documentElement.dataset.theme === value, chosen);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--colorBrandBackground').trim()), brandTokens[chosen], `${language}: Fluent follows the chosen ${chosen} theme on a ${scheme} OS`);
+      assert.equal(await page.locator('#theme-toggle').getAttribute('aria-checked'), String(chosen === 'dark'), `${language}: switch state matches the ${chosen} theme`);
+      await page.evaluate(() => localStorage.removeItem('vc.uiTheme'));
+      await page.reload();
+      await waitForLanguage(language);
+    }
     for (const width of [320, 420, 421, 700, 701, 1100, 1101, 1280, 1440]) await checkHeaderLayout(page, width);
     await page.setViewportSize({ width: 320, height: 1000 });
     await page.locator('.brand').focus();
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-btn', `${language}: narrow header focus order`);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'theme-toggle', `${language}: narrow header reaches the theme switch`);
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.language), language, `${language}: narrow header reaches the selection`);
     if (language === 'ja') {

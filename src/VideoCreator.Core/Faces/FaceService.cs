@@ -220,20 +220,28 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
         return field == 3 && fields[2] == 255 && width > 0 && height > 0 && buf.Length >= offset + width * height * 3;
     }
 
+    /// <summary>
+    /// Small faces in a zoomed tile often score just under the usual 0.7 (and the exact score shifts with the CPU's floating-point kernels),
+    /// so tile candidates down to this score are kept and must pass <see cref="ConfirmWeakAsync"/>.
+    /// </summary>
+    internal const float TileScore = 0.5f;
+
     /// <summary>Also checks overlapping zoomed tiles for small faces, without decoding the source frame again.</summary>
-    public async Task<List<FaceBox>> DetectSpeakerFrameAsync(string video, double t, CancellationToken ct,
+    /// <param name="aspect">Width / height of the decoded (rotated) frame, used to map a confirming zoom back onto the frame.</param>
+    public async Task<List<FaceBox>> DetectSpeakerFrameAsync(string video, double aspect, double t, CancellationToken ct,
         Func<IReadOnlyList<FaceBox>, bool>? sufficient = null)
     {
+        if (!double.IsFinite(aspect) || aspect <= 0) throw new ArgumentOutOfRangeException(nameof(aspect));
         var detector = Detector();
         var buf = await ReadFrameAsync(video, t, SpeakerViews, 1 + SpeakerTiles.Length, ct);
         var boxes = detector.Detect(buf, 0);
-        if (sufficient?.Invoke(boxes) == true && await ConfirmWeakAsync(video, t, boxes, ct) is var confirmed && sufficient(confirmed))
+        if (sufficient?.Invoke(boxes) == true && await ConfirmWeakAsync(video, aspect, t, boxes, ct) is var confirmed && sufficient(confirmed))
             return confirmed;
         for (int i = 0; i < SpeakerTiles.Length; i++)
         {
             ct.ThrowIfCancellationRequested();
             var (x, y) = SpeakerTiles[i];
-            foreach (var f in detector.Detect(buf, (i + 1) * FrameBytes))
+            foreach (var f in detector.Detect(buf, (i + 1) * FrameBytes, TileScore))
             {
                 // A face cut by an internal tile edge is better represented by another view.
                 if ((x > 0 && f.X <= 0) || (x + TileW < WideW && f.X + f.W >= 1) ||
@@ -242,7 +250,7 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
                     f.W * TileW / WideW, f.H * TileH / WideH, f.Score));
             }
         }
-        return await ConfirmWeakAsync(video, t, FaceDetector.SuppressDuplicates(boxes), ct);
+        return await ConfirmWeakAsync(video, aspect, t, FaceDetector.SuppressDuplicates(boxes), ct);
     }
 
     const double ConfirmedScore = 0.95;
@@ -250,12 +258,14 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
     /// <summary>
     /// Hands, logos and patterned backgrounds can pass the detector with a modest score in wide shots. A weak candidate is kept only when a
     /// zoomed crop centred on it (three face heights tall) finds a confident face near the centre; real but small faces do, false ones do not.
+    /// The confirmed candidate takes the zoomed face's box, so several weak boxes on one face collapse into one.
     /// </summary>
-    async Task<List<FaceBox>> ConfirmWeakAsync(string video, double t, List<FaceBox> boxes, CancellationToken ct)
+    async Task<List<FaceBox>> ConfirmWeakAsync(string video, double aspect, double t, List<FaceBox> boxes, CancellationToken ct)
     {
         var detector = Detector();
         var kept = new List<FaceBox>();
         var IC = CultureInfo.InvariantCulture;
+        bool replaced = false;
         foreach (var f in boxes)
         {
             if (f.Score >= ConfirmedScore) { kept.Add(f); continue; }
@@ -265,10 +275,16 @@ public sealed class FaceService(FFmpeg ff, string modelPath)
             string filter = $"scale='min(1920,iw)':-2,pad=w=2*iw:h=2*ih:x=iw/2:y=ih/2,crop=w=ih/2*{h.ToString("0.######", IC)}*4/3:h=ih/2*{h.ToString("0.######", IC)}" +
                 $":x=iw/4+iw/2*{f.Cx.ToString("0.######", IC)}-out_w/2:y=ih/4+ih/2*{f.Cy.ToString("0.######", IC)}-out_h/2," +
                 $"scale={FaceDetector.W}:{FaceDetector.H},setsar=1";
-            var zoomed = detector.Detect(await ReadFrameAsync(video, t, filter, 1, ct), 0, 0.9f);
-            if (zoomed.Any(z => Math.Abs(z.Cx - 0.5) <= 0.3 && Math.Abs(z.Cy - 0.5) <= 0.3)) kept.Add(f);
+            var zoomed = detector.Detect(await ReadFrameAsync(video, t, filter, 1, ct), 0, 0.9f)
+                .Where(z => Math.Abs(z.Cx - 0.5) <= 0.3 && Math.Abs(z.Cy - 0.5) <= 0.3)
+                .OrderBy(z => Math.Abs(z.Cx - 0.5) + Math.Abs(z.Cy - 0.5)).FirstOrDefault();
+            if (zoomed is null) continue;
+            // The crop is h of the frame height and h·4/3 of its height in pixels, i.e. h·4/3/aspect of the frame width.
+            double cw = h * 4 / 3 / aspect;
+            kept.Add(new FaceBox(f.Cx + (zoomed.X - 0.5) * cw, f.Cy + (zoomed.Y - 0.5) * h, zoomed.W * cw, zoomed.H * h, f.Score));
+            replaced = true;
         }
-        return kept;
+        return replaced ? FaceDetector.SuppressDuplicates(kept) : kept;
     }
 
     async Task<byte[]> ReadFrameAsync(string video, double t, string filter, int views, CancellationToken ct)

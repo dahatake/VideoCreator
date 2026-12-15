@@ -55,11 +55,18 @@ class AccessibleRadioGroup extends RadioGroup {
 AccessibleRadio.define(RadioDefinition);
 AccessibleRadioGroup.define(RadioGroupDefinition);
 
-// Follow the OS light/dark preference (Fluent provides both web themes).
-const media = window.matchMedia('(prefers-color-scheme: dark)');
+// Fluent's tokens follow the theme the app shows (html[data-ui-theme], set by theme-init.js and the header switch),
+// which is the saved choice or, without one, the OS light/dark preference.
+const root = document.documentElement;
+const system = window.matchMedia('(prefers-color-scheme: dark)');
+let applied;
 const apply = () => {
-  setTheme(media.matches ? webDarkTheme : webLightTheme);
-  document.documentElement.dataset.theme = media.matches ? 'dark' : 'light';
+  const theme = root.dataset.uiTheme === 'dark' || root.dataset.uiTheme === 'light' ? root.dataset.uiTheme : system.matches ? 'dark' : 'light';
+  if (theme === applied) return;
+  applied = theme;
+  setTheme(theme === 'dark' ? webDarkTheme : webLightTheme);
+  root.dataset.theme = theme;
 };
 apply();
-media.addEventListener('change', apply);
+system.addEventListener('change', apply);
+new MutationObserver(apply).observe(root, { attributes: true, attributeFilter: ['data-ui-theme'] });

@@ -118,7 +118,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | Artifacts | GET `/renders/{id}/artifacts` | 완료 내보내기의 `path`(절대 경로), `available`, `files:[{key,path,available,preview_type}]`. 종류는 `video` / `image` / `text`(미지원은 생략). 기록된 결과물만 반환하며 게시글은 생성하지 않음 |
 | Files | GET `/renders/{id}/files/{key}` | outputs 키에 대응하는 파일. 영상은 Range 지원 |
 | Preview | GET `/renders/{id}/files/{key}/preview` | 텍스트 결과물의 `{text,truncated}`. 앞 65,536자까지. 미지원 형식 422, 파일 누락 404, 무효화 409 |
-| Post | GET / POST `/renders/{id}/post` | GET은 저장된 게시글 반환(없으면 생성·저장). POST는 다른 제안으로 덮어쓰기. 화면은 저장 파일 유무를 확인하고 미생성 시 명시적 조작으로 호출 |
+| Post | GET / POST `/renders/{id}/post` | GET은 저장된 게시글만 반환(읽기 전용. 없으면 404 `E-POST-NOT-MADE`). POST는 생성·저장하며 이미 있으면 다른 제안으로 덮어쓰기. 화면은 저장 파일 유무를 확인하고 미생성 시 명시적 조작으로 POST 호출 |
 | OS | POST `/renders/{id}/open-folder` | 탐색기에서 완료 파일 선택. 누락 404, 실행 실패 500 `E-OPEN-FOLDER`, Windows 외 501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | 주로 미리 보기 영상. Range 지원 |
 | 배치 | GET `/projects/{id}/layouts` | 프리셋별 배열: `preset_id,planner,width,height,captions,beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}],issues,face_basis`. 생성과 같은 계산·현재 역할·장면·얼굴 캐시 사용. sec는 예시, null asset_id는 예시 원본. issues: `need_screen,no_scenes,many_screens,only_main,auto_screen,auto_speaker,one_camera,implicit_main,no_place` |

@@ -11,9 +11,9 @@
 | Item | Value |
 |---|---|
 | Document ID | VC-PRD-001 |
-| Version | 1.2.8 (four-step bar “Edit settings → Generate → Review & edit → Deliverables”; approval and export happen in Review & edit) |
+| Version | 1.2.9 (exports stay hidden until committed and never overwrite a same-name file, free space is checked up front, and reading the post copy is read-only) |
 | Created | 2026-11-07 |
-| Updated | 2026-12-03 |
+| Updated | 2026-12-15 |
 | Status | Draft, awaiting review |
 | Evidence | [Research report](VideoCreator-AnalyticsReport.md), called “report”; its sections use `R§x.y` |
 | Audience | Product owners, developers, QA, designers |
@@ -33,6 +33,7 @@
 | 1.2.6 | 2026-11-10 | Decide Q-10(b), align batch/single render codes: per candidate unapproved→changed→hard-fail→busy, include code and QA/render_id detail; top status/code earliest applicable across all, single selection same as direct. Update FR-EXP-05/§10/AT-19 | Code changes, all-or-none preflight/reason list unchanged; real tests pass |
 | 1.2.7 | 2026-11-10 | Copy engaging YouTube/Viva Engage descriptions and `00:00 Chapter title`: US-14/Should, official C-9, FR-EXP-07–09, masked-only transcript in FR-EXP-03, GET/POST post, SC-7, AT-20/21, Q-11 | Includes fixing unmasked transcript transmission. PostCopyTests pass; AT-21 authorized 541.6 s production output/Edge pass. Unverified platform behavior labeled “contents,” not asserted |
 | 1.2.8 | 2026-12-03 | Reorganized the project step bar from six stages (Assets → Pattern → Generate → Candidates → Review/edit → Export) into four steps (1 Edit settings → 2 Generate → 3 Review & edit → 4 Deliverables), following the usual post-production flow (edit → review & approval → delivery): (1) assets and pattern are chosen on one screen, so they became Edit settings (2) the candidate list joined Review & edit, where approval and batch export happen (3) the last step became view-only Deliverables, which never starts an export (4) updated FR-EXP-06, FR-REV-13, FR-REV-14, §10 workflow state, SC-5, SC-7, AT-18. Requirement IDs unchanged | Reflects the implementation; AT-18 checked with the UI fixture (`ui/verify-multi-export.mjs`) |
+| 1.2.9 | 2026-12-15 | Audit findings. (1) FR-EXP-02: if a file with the same name (including its `.srt`, thumbnails, etc.) already exists, `_2`, `_3` … is appended instead of overwriting; the file being rendered is placed in `.videocreator/staging` and moved to the output only after the export is recorded; a recorded export not yet moved is moved on the next start (2) §10: `GET /api/renders/{id}/post` is read-only and returns 404 `E-POST-NOT-MADE` when nothing was made yet; creating and regenerating use `POST` (3) E-DISK-SPACE and NFR-PERF-06: free space is checked when a generation starts and when an export (single or batch) is admitted, with the export size estimate | (1)–(3) are code changes. The file-name format, approval/QA decisions and screen operations are unchanged. All pass automated tests (`ApprovalExportTests`, `ExportArtifactTests`) |
 
 ---
 
@@ -480,7 +481,7 @@ Types: ①verbatim speech,②emphasis,③reaction/inner voice,④context heading
 | FR-RND-03 | Render final output to§4.2specifications. | M | §4.2 |
 | FR-RND-04 | Log FFmpeg command lines,version,and standard error. | M | AP-1 |
 | FR-EXP-01 | Export MP4/SRT/EditPlan/three PNG thumbnails from the same finalized`plan_hash`;include that hash in JSON. | M | US-10/REV-07 |
-| FR-EXP-02 | Use filename`<project>_<pattern>_<candidate>_<YYYYMMDD-HHMMSS>.mp4` (for a series, a two-digit part number and its label replace the candidate number). The time includes seconds so that exporting the same candidate again within a minute never overwrites the earlier file (FR-EXP-05⑥). | M | FR-EXP-05 |
+| FR-EXP-02 | Use filename`<project>_<pattern>_<candidate>_<YYYYMMDD-HHMMSS>.mp4` (for a series, a two-digit part number and its label replace the candidate number). The time includes seconds so that exporting the same candidate again within a minute never overwrites the earlier file (FR-EXP-05⑥). If a file with the same name (including its `.srt`, thumbnails, etc.) still exists, `_2`, `_3` … is appended so no existing file is overwritten. The file being rendered is created in the project folder's `.videocreator/staging` and moved to the output only after the export is recorded: an export stopped midway never appears in the output, and a recorded one is moved there on the next start. | M | FR-EXP-05 |
 | FR-EXP-03 | Output text metadata with three title suggestions,description,hashtags,and source-link placeholder. Send only transcripts with Job-level masking applied to the LLM. | S | R§2 S2 |
 | FR-EXP-04 | When realistic AI synthesis/alteration occurs,display a notice that disclosure is required. | M | C-6 |
 | FR-EXP-05 | **Batch export:** export multiple videos from one Job in one request. (1) Before starting anything, validate every selection in the same order as individual export: unapproved, EditPlan changed since approval/hash mismatch, hard plan failure, export busy. If any is blocked, start none and return per-video reasons/codes consistent with single export (§10.1/Q-10). (2) Render accepted videos serially in rank/series-part order, not concurrently. (3) Use the accepted EditPlan snapshot; reject plan/approval changes while queued/rendering, FR-REV-07. (4) Cancel queued videos individually; do not interrupt active rendering or leave partial files. (5) Continue others after failure/cancellation and report results separately. (6) Follow FR-EXP-01–03 with noncolliding filenames. | S | US-13/REV-07/REL-01 |
@@ -672,8 +673,8 @@ Local default `http://127.0.0.1:8765`; v1.0 has no authentication and listens on
 | POST | `/api/editplans/{id}/render` | Final, current hash; mismatch409 |202 `{render_id}`/409 E-PLAN-STALE,E-NOT-APPROVED,E-EXPORT-BUSY/422 E-QA-HARDFAIL|
 | POST | `/api/renders/{id}/cancel` | Queued only |200/409|
 | GET | `/api/renders/{id}` | Render/QA/paths |200|
-| GET | `/api/renders/{id}/post` | Saved post.json or generate/save |200 PostKit `{youtube,engage,chapters,outline[{start,title,kind,fixed}],source(ai/template),notes[],duration}`/404 E-NOT-FOUND nonfinal/no candidate/409 E-PLAN-STALE|
-| POST | `/api/renders/{id}/post` | Alternative overwrite |Same|
+| GET | `/api/renders/{id}/post` | Saved post.json (FR-EXP-07); read-only, never creates or saves |200 PostKit `{youtube,engage,chapters,outline[{start,title,kind,fixed}],source(ai/template),notes[],duration}`/404 E-POST-NOT-MADE not made yet/404 E-NOT-FOUND nonfinal/no candidate/409 E-PLAN-STALE|
+| POST | `/api/renders/{id}/post` | Create and save post.json; if it exists, regenerate an alternative and overwrite (FR-EXP-09) |200 PostKit/404 E-NOT-FOUND/409 E-PLAN-STALE|
 | GET | `/api/media/{render_id}` | Range preview |206|
 
 ### 10.1 Errors
@@ -692,7 +693,7 @@ Local default `http://127.0.0.1:8765`; v1.0 has no authentication and listens on
 | E-PLAN-STALE |409|Approval/QA/render hash differs|Modified since review;repeat review/render|
 | E-NOT-APPROVED |409|Unapproved individual/batch|List blocked videos/reasons,nothing exported,go Review|
 | E-EXPORT-BUSY |409|Already queued/rendering|Wait|
-| E-DISK-SPACE |507|Insufficient space|Estimated requirement|
+| E-DISK-SPACE |507|Insufficient space|Checked when a generation starts and when an export (single/batch) is admitted; shows the estimated need and current free space; nothing starts|
 
 ---
 
@@ -736,7 +737,7 @@ Reference:8-coreCPU,16GBRAM,SSD,noGPU,cloud ASR/LLM.
 | NFR-PERF-03 |30s1080×1920 final|≤60s|
 | NFR-PERF-04 |QA after text edit|≤1s|
 | NFR-PERF-05 |Peak memory,3h source|≤4GB|
-| NFR-PERF-06 |Working disk|≤1.5×source+1GB;precheck|
+| NFR-PERF-06 |Working disk|Generation ≤1.5×source+1GB (1GB when reusing analysis); export per video (body length+60s)×2.5MB/s+1GB, summed for a batch (1GB headroom once); free space of the data/project folder checked when a generation starts and an export is admitted|
 
 ### 12.2 Quality/reliability
 

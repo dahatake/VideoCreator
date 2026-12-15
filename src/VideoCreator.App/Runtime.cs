@@ -191,6 +191,15 @@ public sealed class Runtime
     public ITextEmbedder? Embedder => LlmProvider == "azure-openai" && Foundry is { } f && TryEndpoint(f) != null && !string.IsNullOrWhiteSpace(f.EmbeddingDeployment) && (!f.UsesKey || f.ApiKey != null)
         ? FoundryEmbedder(f) : null;
 
+    /// <summary>Free bytes on the drive of a folder (tests replace it to simulate a full drive).</summary>
+    internal Func<string, long?> FreeSpace { get; set; } = DiskSpace.Free;
+
+    /// <summary>The E-DISK-SPACE message when the drive of <paramref name="folder"/> has less than <paramref name="need"/> bytes free; null when it fits or cannot be measured.</summary>
+    public string? DiskShortage(string folder, long need) =>
+        FreeSpace(folder) is long free && free < need
+            ? $"ディスクの空き容量が足りません（必要な空き容量の目安 {DiskSpace.Size(need)}・現在の空き {DiskSpace.Size(free)}）。不要なファイルを削除するか、設定で保存先を変更してください"
+            : null;
+
     public string? ImageConfigurationError(bool enabled, string? deployment)
     {
         if (!enabled) return null;

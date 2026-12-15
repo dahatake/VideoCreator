@@ -121,7 +121,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | Artifacts | GET `/renders/{id}/artifacts` | 完了した書き出しの `path`（絶対パス）、`available`、`files:[{key,path,available,preview_type}]`。種類は `video` / `image` / `text`（非対応は省略）。記録済み成果物のみで、投稿文を生成しない |
 | Files | GET `/renders/{id}/files/{key}` | outputsのキーに対応するファイル。動画はRange対応 |
 | Preview | GET `/renders/{id}/files/{key}/preview` | テキスト成果物の `{text,truncated}`。先頭65,536文字まで。非対応形式は422、ファイル欠損は404、失効は409 |
-| Post | GET / POST `/renders/{id}/post` | GETは保存済み投稿文を返す（なければ生成・保存）。POSTは別案で上書き。画面は保存済みファイルの有無を確認し、未生成時は明示操作で呼び出す |
+| Post | GET / POST `/renders/{id}/post` | GETは保存済み投稿文を返すだけ（読み取り専用。なければ404 `E-POST-NOT-MADE`）。POSTは作成・保存し、既にあれば別案で上書き。画面は保存済みファイルの有無を確認し、未生成時は明示操作でPOSTを呼び出す |
 | OS | POST `/renders/{id}/open-folder` | 完了ファイルをエクスプローラーで選択。ファイル欠損は404、起動失敗は500 `E-OPEN-FOLDER`、Windows以外は501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | 主にプレビュー動画。Range対応 |
 | PiP | POST `/assets/{id}/pip-scenes` | ローカルで画面変化を検出し、副映像自身の時刻によるシーン候補 `[{t0,t1,kind,suggested,slides,coverage}]` を返す。`kind` は `slide`（スライド原本と一致）／`fullscreen`（タスクバーのない全画面）／`screen`、`suggested` は初期選択の推奨、`slides` は 0.5 秒以上写るスライド番号。使用許可の保存は行わない |

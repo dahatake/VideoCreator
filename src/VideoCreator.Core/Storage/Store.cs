@@ -10,6 +10,7 @@ public sealed class Store : IDisposable
 
     /// <summary>Serialize a document check and its writes/queue reservation without an intervening edit.</summary>
     public T Atomic<T>(Func<T> action) { lock (_gate) return action(); }
+    public void Atomic(Action action) { lock (_gate) action(); }
 
     public Store(string dbPath)
     {
@@ -71,6 +72,22 @@ public sealed class Store : IDisposable
         cmd.CommandText = "SELECT kind,id,parent,json,updated FROM docs";
         using var r = cmd.ExecuteReader(); var list = new List<DocRow>();
         while (r.Read()) list.Add(new(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), r.GetString(4)));
+        return list;
+    }
+
+    /// <summary>The given documents (by primary key); ones removed meanwhile are left out.</summary>
+    public List<DocRow> Rows(IEnumerable<(string Kind, string Id)> keys)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT kind,id,parent,json,updated FROM docs WHERE kind=$k AND id=$i";
+        var k = cmd.Parameters.Add("$k", SqliteType.Text); var i = cmd.Parameters.Add("$i", SqliteType.Text);
+        var list = new List<DocRow>();
+        foreach (var key in keys)
+        {
+            k.Value = key.Kind; i.Value = key.Id;
+            using var r = cmd.ExecuteReader();
+            if (r.Read()) list.Add(new(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), r.GetString(4)));
+        }
         return list;
     }
 
@@ -228,6 +245,21 @@ public sealed class Store : IDisposable
         return list;
     }
 
+    /// <summary>
+    /// The documents under <paramref name="parent"/> whose top-level JSON <paramref name="field"/> equals <paramref name="value"/>, newest first;
+    /// the others are filtered out by SQLite and never deserialized.
+    /// </summary>
+    public List<T> List<T>(string kind, string parent, string field, string value)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT json FROM docs WHERE kind=$k AND parent=$p AND json_extract(json, $f)=$v ORDER BY updated DESC";
+        cmd.Parameters.AddWithValue("$k", kind); cmd.Parameters.AddWithValue("$p", parent);
+        cmd.Parameters.AddWithValue("$f", "$." + field); cmd.Parameters.AddWithValue("$v", value);
+        using var r = cmd.ExecuteReader(); var list = new List<T>();
+        while (r.Read()) list.Add(Json.Deserialize<T>(r.GetString(0)));
+        return list;
+    }
+
     public List<string> Ids(string kind, string parent)
     {
         using var c = Open(); using var cmd = c.CreateCommand();
@@ -269,6 +301,33 @@ public sealed class Store : IDisposable
         }
         if (n > 0) RaiseChanged();
         return n;
+    }
+
+    /// <summary>Writes one document and deletes others in the same transaction (e.g. a finished export's record and its queue entry): both or neither.</summary>
+    public void PutAndDelete<T>(string kind, string id, string? parent, T doc, IEnumerable<(string Kind, string Id)> delete)
+    {
+        lock (_gate)
+        {
+            using var c = Open(); using var tx = c.BeginTransaction();
+            using (var put = c.CreateCommand())
+            {
+                put.Transaction = tx;
+                put.CommandText = "INSERT INTO docs(kind,id,parent,json,updated) VALUES($k,$i,$p,$j,$u) ON CONFLICT(kind,id) DO UPDATE SET parent=$p,json=$j,updated=$u";
+                put.Parameters.AddWithValue("$k", kind); put.Parameters.AddWithValue("$i", id);
+                put.Parameters.AddWithValue("$p", (object?)parent ?? DBNull.Value);
+                put.Parameters.AddWithValue("$j", Json.Serialize(doc)); put.Parameters.AddWithValue("$u", DateTimeOffset.UtcNow.ToString("O"));
+                put.ExecuteNonQuery();
+            }
+            using (var del = c.CreateCommand())
+            {
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM docs WHERE kind=$k AND id=$i";
+                var k = del.Parameters.Add("$k", SqliteType.Text); var i = del.Parameters.Add("$i", SqliteType.Text);
+                foreach (var (dk, di) in delete) { k.Value = dk; i.Value = di; del.ExecuteNonQuery(); }
+            }
+            tx.Commit();
+        }
+        RaiseChanged();
     }
 
     /// <summary>Deletes all the given documents in one transaction (all or nothing). Returns the number of rows removed.</summary>

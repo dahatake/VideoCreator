@@ -302,12 +302,13 @@ public static class Api
         api.MapPost("/projects/scan", (ProjectSnapshots snapshots) => Results.Json(snapshots.Scan(), Json.Options))
             .WithSummary("List project snapshots in the configured projects folder without importing them");
 
-        api.MapPost("/projects/import", (Runtime rt, ProjectSnapshots snapshots, JobQueue q, SceneCardService cards, ImportProjectSnapshot req) =>
-            rt.Store.Atomic<IResult>(() =>
+        api.MapPost("/projects/import", (ProjectSnapshots snapshots, JobQueue q, SceneCardService cards, ImportProjectSnapshot req) =>
+            // snapshot gate first, then the store lock: the order Flush uses, so an import never deadlocks against a background save
+            snapshots.Exclusive<IResult>(() =>
         {
             if (string.IsNullOrWhiteSpace(req.Folder) || string.IsNullOrWhiteSpace(req.Mode)) return Error(422, "E-VALIDATION", "プロジェクトと読み込み方法を選んでください");
             if (!q.IsIdle || cards.AnyBusy) return Error(409, "E-PROJECTS-BUSY", "生成・書き出し・プレビュー・カード画像の作成が終わってから読み込んでください");
-            try { return Results.Json(snapshots.Import(req.Folder, req.Mode), Json.Options); }
+            try { return Results.Json(snapshots.ImportLocked(req.Folder, req.Mode), Json.Options); }
             catch (ArgumentException ex) { return Error(422, "E-VALIDATION", ex.Message); }
             catch (InvalidOperationException ex) { return Error(409, "E-PROJECT-SNAPSHOT", ex.Message); }
             catch (System.Text.Json.JsonException) { return Error(422, "E-PROJECT-SNAPSHOT", "プロジェクトの保存情報が壊れているため読み込めません"); }
@@ -776,7 +777,8 @@ public static class Api
         api.MapPost("/assets/{id}/speaker-scene", async (Runtime rt, string id, FindSpeakerSceneRequest req, CancellationToken ct) =>
         {
             var asset = rt.Store.Get<SourceAsset>(Kinds.Asset, id);
-            var path = asset?.Registered().Path;
+            var registered = asset?.Registered();
+            var path = registered?.Path;
             if (asset == null || path == null || !File.Exists(path)) return Error(404, "E-NOT-FOUND", "素材がありません");
             if (req.Regions is null || req.Regions.Any(r => r is null))
                 return Error(422, "E-SPEAKER-INTRO", "登壇者紹介の入力形式が正しくありません。");
@@ -788,7 +790,7 @@ public static class Api
             try
             {
                 var time = await SpeakerIntroductionPlanner.FindSceneAsync(asset, req.Duration, regions,
-                    (t, token) => rt.Faces.DetectSpeakerFrameAsync(path, t, token,
+                    (t, token) => rt.Faces.DetectSpeakerFrameAsync(path, (double)registered!.Media.Width / registered.Media.Height, t, token,
                         boxes => SpeakerIntroductionPlanner.ContainsFaces(regions, boxes)), ct);
                 return Results.Json(new FindSpeakerSceneResponse(time), Json.Options);
             }
@@ -831,7 +833,7 @@ public static class Api
                 return Error(503, "E-FACE-MODEL", "顔検出モデルがありません。設定またはツールを確認してください。");
             try
             {
-                var boxes = await rt.Faces.DetectSpeakerFrameAsync(source.Path, t, ct);
+                var boxes = await rt.Faces.DetectSpeakerFrameAsync(source.Path, (double)media.Width / media.Height, t, ct);
                 var regions = SpeakerIntroductionPlanner.SuggestRegions(media, boxes)
                     .Select(p => new SpeakerSceneRegion(p.X, p.Y, p.Width, p.Height)).ToList();
                 return Results.Json(new SpeakerRegionsResponse(regions), Json.Options);
@@ -1129,7 +1131,7 @@ public static class Api
             {
                 var hash = c.EditPlanId is string ep ? PlanHash(rt, ep) : null;
                 var preview = c.PreviewRenderId is string r ? rt.Store.Get<Render>(Kinds.Render, r) : null;
-                var finals = hash == null ? [] : rt.Store.List<Render>(Kinds.Render, c.EditPlanId!).Where(x => x.Kind == "final").ToList();
+                var finals = hash == null ? [] : rt.Store.List<Render>(Kinds.Render, c.EditPlanId!, "kind", "final");
                 return new
                 {
                     candidate = c,
@@ -1195,6 +1197,10 @@ public static class Api
                 var top = BatchExportProblem.Precedence.First(p => problems.Any(x => x.Code == p.Code));
                 return Error(top.Status, top.Code, "書き出せない候補があるため、どれも書き出していません", problems);
             }
+            // the exports run one after another into the same project folder, so the whole batch must fit
+            var need = picked.Sum(x => DiskSpace.ExportNeed(x.Plan) - DiskSpace.Reserve) + DiskSpace.Reserve;
+            if (rt.Store.Get<Project>(Kinds.Project, picked[0].Plan.ProjectId) is { } owner && rt.DiskShortage(owner.Directory, need) is { } disk)
+                return Error(507, "E-DISK-SPACE", disk);
             var started = new List<BatchExportItem>();
             foreach (var (c, plan) in picked.OrderBy(x => x.C.Series?.Part ?? x.C.Rank))
             {
@@ -1450,18 +1456,25 @@ public static class Api
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
             // The render belongs to the app, not to this request: closing or reloading the page keeps it going, the result is
             // saved on the candidate, and asking again for the same plan content joins the running render.
-            var render = await bg.Run($"preview:{id}:{EditPlanFingerprint.Of(plan)}", "preview", "プレビューの作成", plan.ProjectId, async stopping =>
+            var hash = EditPlanFingerprint.Of(plan);
+            var render = await bg.Run($"preview:{id}:{hash}", "preview", "プレビューの作成", plan.ProjectId, async stopping =>
             {
-                q.Previews[id] = new PreviewProgress(true, 0, "準備しています");
+                q.ReportPreview(id, hash, 0, "準備しています", start: true);
                 Render done;
                 try
                 {
                     done = await rt.CreateRunner().RenderAsync(plan, preview: true, stopping,
-                        progress: new Media.SyncProgress<(double Progress, string Step)>(p => q.Previews[id] = new PreviewProgress(true, Math.Round(p.Progress, 4), p.Step)));
+                        progress: new Media.SyncProgress<(double Progress, string Step)>(p => q.ReportPreview(id, hash, Math.Round(p.Progress, 4), p.Step)));
                 }
-                finally { q.Previews.TryRemove(id, out _); }
-                if (plan.Provenance.CandidateId is string cid && rt.Store.Get<Candidate>(Kinds.Candidate, cid) is Candidate c)
-                    rt.Store.Put(Kinds.Candidate, cid, plan.Provenance.JobId, c with { PreviewRenderId = done.Id });
+                finally { q.EndPreview(id, hash); }
+                // a render of content the plan no longer has is still returned to its caller, but never becomes the candidate's preview
+                rt.Store.Atomic(() =>
+                {
+                    var current = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
+                    if (current == null || EditPlanFingerprint.Of(current) != done.PlanHash) return;
+                    if (plan.Provenance.CandidateId is string cid && rt.Store.Get<Candidate>(Kinds.Candidate, cid) is Candidate c)
+                        rt.Store.Put(Kinds.Candidate, cid, plan.Provenance.JobId, c with { PreviewRenderId = done.Id });
+                });
                 return done;
             }).WaitAsync(ct);
             return Results.Json(new { render, preview_url = $"/api/media/{render.Id}" }, Json.Options);
@@ -1482,6 +1495,8 @@ public static class Api
             var hard = QaEngine.PlanChecks(exportRunner.QaContextFor(plan)).Where(x => x.Hard && x.Status == QaStatus.Fail).ToList();
             if (hard.Count > 0) return Error(422, "E-QA-HARDFAIL", "自動QAのハード制約に違反しています", hard);
             if (q.ActiveExport(id) is { } active) return Error(409, "E-EXPORT-BUSY", "この動画は書き出し中です。完了を待ってください", new { render_id = active.RenderId });
+            if (rt.Store.Get<Project>(Kinds.Project, plan.ProjectId) is { } owner && rt.DiskShortage(owner.Directory, DiskSpace.ExportNeed(plan)) is { } disk)
+                return Error(507, "E-DISK-SPACE", disk);
             var rank = plan.Provenance.CandidateId is string cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid)?.Rank ?? 1 : 1;
             var renderId = "r_" + Guid.NewGuid().ToString("N")[..12];
             q.EnqueueExport(renderId, plan, rank, req?.PatternName);
@@ -1544,10 +1559,17 @@ public static class Api
             };
             return Results.File(f, type, enableRangeProcessing: true);
         });
-        api.MapGet("/renders/{id}/post", (Runtime rt, BackgroundWork bg, string id, CancellationToken ct) => PostKitFor(rt, bg, id, false, ct))
-            .WithSummary("Copy-and-paste YouTube / Viva Engage texts and chapters of an export (made once, then read from <video>.post.json)");
-        api.MapPost("/renders/{id}/post", (Runtime rt, BackgroundWork bg, string id, CancellationToken ct) => PostKitFor(rt, bg, id, true, ct))
-            .WithSummary("Write the posting texts again (another AI draft)");
+        api.MapGet("/renders/{id}/post", async (Runtime rt, string id, CancellationToken ct) =>
+        {
+            // read-only: making the texts calls the AI (and may make an image), which only the explicit POST does
+            var r = rt.Store.Get<Render>(Kinds.Render, id);
+            if (r == null || r.Kind != "final") return Error(404, "E-NOT-FOUND", "書き出しがありません");
+            if (Stale(rt, r)) return StaleError();
+            if (!r.Outputs.TryGetValue("post", out var saved) || !File.Exists(saved)) return Error(404, "E-POST-NOT-MADE", "投稿用テキストはまだ作られていません");
+            return Results.Text(await File.ReadAllTextAsync(saved, ct), "application/json; charset=utf-8");
+        }).WithSummary("Saved copy-and-paste YouTube / Viva Engage texts and chapters of an export (<video>.post.json); never makes them");
+        api.MapPost("/renders/{id}/post", (Runtime rt, BackgroundWork bg, string id, CancellationToken ct) => PostKitFor(rt, bg, id, ct))
+            .WithSummary("Write the posting texts (a first draft, or another AI draft that replaces the saved one)");
         api.MapPost("/renders/{id}/open-folder", (Runtime rt, ILoggerFactory logs, string id) =>
         {
             var r = rt.Store.Get<Render>(Kinds.Render, id);
@@ -1586,25 +1608,23 @@ public static class Api
         _ => null,
     };
 
-    static Task<IResult> PostKitFor(Runtime rt, BackgroundWork bg, string id, bool regenerate, CancellationToken ct)
+    static Task<IResult> PostKitFor(Runtime rt, BackgroundWork bg, string id, CancellationToken ct)
     {
         var r = rt.Store.Get<Render>(Kinds.Render, id);
         if (r == null || r.Kind != "final") return Task.FromResult(Error(404, "E-NOT-FOUND", "書き出しがありません"));
         if (Stale(rt, r)) return Task.FromResult(StaleError());
         var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, r.EditplanId);
         // writing the post texts calls the AI and may make an image; it is saved with the export even if the page is closed
-        return Detach(bg, $"post:{id}", "post", "投稿用テキストの作成", plan?.ProjectId, ct, stopping => PostKitWork(rt, r, plan, regenerate, stopping), join: !regenerate);
+        return Detach(bg, $"post:{id}", "post", "投稿用テキストの作成", plan?.ProjectId, ct, stopping => PostKitWork(rt, r, plan, stopping), join: false);
     }
 
-    static async Task<IResult> PostKitWork(Runtime rt, Render r, EditPlan? plan, bool regenerate, CancellationToken ct)
+    static async Task<IResult> PostKitWork(Runtime rt, Render r, EditPlan? plan, CancellationToken ct)
     {
         var id = r.Id;
-        if (!regenerate && r.Outputs.TryGetValue("post", out var existing) && File.Exists(existing))
-            return Results.Text(await File.ReadAllTextAsync(existing, ct), "application/json; charset=utf-8");
         var cand = plan?.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
         if (plan == null || cand == null) return Error(404, "E-NOT-FOUND", "この書き出しの候補がありません");
         string? previous = null;
-        if (regenerate && r.Outputs.TryGetValue("post", out var old) && File.Exists(old))
+        if (r.Outputs.TryGetValue("post", out var old) && File.Exists(old))
             try { previous = Json.Deserialize<PostKit>(await File.ReadAllTextAsync(old, ct))?.Youtube; } catch (System.Text.Json.JsonException) { }
         var runner = rt.CreateRunner();
         var kit = await runner.PostKitAsync(cand, plan, ct, previous);
@@ -1742,6 +1762,9 @@ public static class Api
         var rights = rt.Store.List<RightsConfirmation>(Kinds.Rights, projectId).Select(r => r.AssetId).ToHashSet();
         if (assets.Any(a => !rights.Contains(a.Id))) return Error(409, "E-RIGHTS-REQUIRED", "素材の権利確認が完了していません（AT-08）");
         if (instruction is { Length: > 200 }) return Error(422, "E-VALIDATION", "追加指示は200文字以内にしてください");
+        // a reused analysis writes little; a fresh one needs room for proxies, audio and caches (NFR-PERF-06)
+        if (rt.DiskShortage(rt.Options.ResolvedDataDir, options.ReuseAnalysis ? DiskSpace.Reserve : DiskSpace.GenerationNeed(assets)) is { } disk)
+            return Error(507, "E-DISK-SPACE", disk);
         var runner = rt.CreateRunner();
         var mainAsset = AssetRoles.Master(assets)!;
         double duration = options.BodyTrim is { } body ? body.End - body.Start : mainAsset.Media.Duration;

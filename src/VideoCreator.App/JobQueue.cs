@@ -36,8 +36,9 @@ public sealed class JobEvents
 /// <param name="Step">What is running right now, e.g. the ffmpeg pass or QA.</param>
 public sealed record ExportStatus(string RenderId, string EditplanId, string State, string? Message = null, List<QaResult>? Failures = null, string? ErrorCode = null, double? Progress = null, string? Step = null, DateTimeOffset? QueuedAt = null, string? PlanHash = null);
 
-/// <summary>Progress of an on-demand preview re-render (review screen); <paramref name="Running"/> is false when none is in flight.</summary>
-public sealed record PreviewProgress(bool Running, double Progress, string? Step);
+/// <summary>Progress of an on-demand preview re-render (review screen); <paramref name="Running"/> is false when none is in flight.
+/// <paramref name="PlanHash"/> is the plan content the render was started for: renders of an older content of the same plan never overwrite or clear it.</summary>
+public sealed record PreviewProgress(bool Running, double Progress, string? Step, [property: System.Text.Json.Serialization.JsonIgnore] string? PlanHash = null);
 
 /// <summary>The persisted request of a queued or rendering export: the plan snapshot it was queued with, so a restart renders exactly that.
 /// <paramref name="OutputPath"/> is the video file of the run that started rendering: if the app was killed meanwhile, its unchecked files are removed before the export runs again.</summary>
@@ -56,6 +57,18 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     readonly ConcurrentDictionary<string, JobWork> _running = new();
     public ConcurrentDictionary<string, ExportStatus> Exports { get; } = new();
     public ConcurrentDictionary<string, PreviewProgress> Previews { get; } = new();
+
+    /// <summary>Reports progress of the preview render of <paramref name="planId"/> at content <paramref name="planHash"/>; the latest started content owns the entry.</summary>
+    public void ReportPreview(string planId, string planHash, double progress, string? step, bool start = false) =>
+        Previews.AddOrUpdate(planId, new PreviewProgress(true, progress, step, planHash),
+            (_, old) => start || old.PlanHash == planHash ? new PreviewProgress(true, progress, step, planHash) : old);
+
+    /// <summary>Clears the preview progress only when it still belongs to the render of <paramref name="planHash"/>.</summary>
+    public void EndPreview(string planId, string planHash)
+    {
+        while (Previews.TryGetValue(planId, out var p) && p.PlanHash == planHash)
+            if (Previews.TryRemove(KeyValuePair.Create(planId, p))) return;
+    }
 
     /// <summary>Jobs being generated (or waiting for their turn) right now.</summary>
     public IReadOnlyCollection<string> RunningJobIds => _running.Keys.ToList();
@@ -141,9 +154,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 var project = store.Get<Project>(Kinds.Project, plan.ProjectId)!;
                 DiscardInterrupted(renderId);
                 var baseName = PipelineRunner.ExportBaseName(project, plan, rank);
-                store.Put(Kinds.ExportQueue, renderId, plan.ProjectId, request with { OutputPath = runner.ExportPath(plan, baseName, patternName) });
                 var report = new Media.SyncProgress<(double Progress, string Step)>(p =>
                     Exports[renderId] = Exports[renderId] with { Progress = Math.Round(Math.Max(Exports[renderId].Progress ?? 0, 0.95 * p.Progress), 4), Step = p.Step });
+                // the video and every other file are made in the export's staging folder and published together by CommitExport
                 render = await runner.RenderAsync(plan, preview: false, ct, baseName, renderId, report, patternName);
                 var cand = plan.Provenance.CandidateId is string cid ? store.Get<Candidate>(Kinds.Candidate, cid) : null;
                 if (cand != null)
@@ -158,16 +171,8 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     render = await PipelineRunner.WritePostFilesAsync(render, post, ct);
                     render.Outputs["metadata"] = mdFile;
                 }
-                try
-                {
-                    store.Atomic(() =>
-                    {
-                        runner.EnsureCurrentPlan(plan);
-                        store.Put(Kinds.Render, renderId, plan.EditplanId, render);
-                        return true;
-                    });
-                }
-                catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { runner.Quarantine(render); throw; }
+                // the record and the removal of the queue entry are one transaction: a crash never leaves a finished export queued (it would render again)
+                render = runner.CommitExport(render, plan, baseName, patternName, renderId);
                 kept = true;
                 Exports[renderId] = Exports[renderId] with { State = "done", Message = "書き出しが完了しました", Progress = 1, Step = null };
             }
@@ -179,9 +184,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             }
             finally
             {
-                // rendered but not recorded (the posting texts failed, or the app stopped): no file without a finished export stays behind.
+                // rendered but not recorded (the posting texts failed, or the app stopped): nothing of it is published.
                 // RenderAsync already cleans up after its own failures.
-                if (!kept && render != null) PipelineRunner.DiscardExportFiles(render.Path);
+                if (!kept && render != null && store.Get<Project>(Kinds.Project, plan.ProjectId) is { } owner) PipelineRunner.DiscardStaging(owner, renderId);
                 // Shutdown keeps the request so the export resumes on the next start (NFR-REL-02); any other end is final.
                 if (!ct.IsCancellationRequested) ForgetQueued(renderId);
                 else log.LogInformation("export {Render} interrupted by shutdown; it resumes on the next start", renderId);
@@ -194,7 +199,12 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     {
         try
         {
-            if (store.Get<QueuedExport>(Kinds.ExportQueue, renderId)?.OutputPath is { } earlier) PipelineRunner.DiscardExportFiles(earlier);
+            var queued = store.Get<QueuedExport>(Kinds.ExportQueue, renderId);
+            // a recorded export's files are published, never discarded
+            if (store.GetJson(Kinds.Render, renderId) != null) return;
+            if (queued != null && store.Get<Project>(Kinds.Project, queued.Plan.ProjectId) is { } project) PipelineRunner.DiscardStaging(project, renderId);
+            // versions before the staging folder rendered under the final name directly
+            if (queued?.OutputPath is { } earlier) PipelineRunner.DiscardExportFiles(earlier);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { log.LogWarning(ex, "could not remove the files of the interrupted export {Render}", renderId); }
     }
@@ -323,6 +333,12 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         foreach (var e in pending.OrderBy(e => e.QueuedAt))
         {
             if (Exports.ContainsKey(e.RenderId)) continue;
+            // finished, but an earlier version stopped between recording the render and removing its queue entry: rendering again would publish a duplicate
+            if (store.GetJson(Kinds.Render, e.RenderId) != null)
+            {
+                ForgetQueued(e.RenderId);
+                continue;
+            }
             if (store.Get<EditPlan>(Kinds.EditPlan, e.Plan.EditplanId) == null || store.Get<Project>(Kinds.Project, e.Plan.ProjectId) == null)
             {
                 DiscardInterrupted(e.RenderId);
@@ -350,6 +366,8 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 return true;
             });
         }
+        try { PipelineRunner.RollForwardStaging(store); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.LogWarning(ex, "could not finish publishing interrupted exports"); }
         ResumeExports();
         await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
         {

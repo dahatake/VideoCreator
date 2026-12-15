@@ -223,6 +223,17 @@ public sealed class ExportArtifactTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Reading_the_post_texts_never_makes_them()
+    {
+        File.Delete(_render.Outputs["post"]);
+        using var read = await _http.GetAsync("/api/renders/r-artifacts/post", Ct);
+        Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
+        Assert.Equal("E-POST-NOT-MADE", (await read.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("error").GetProperty("code").GetString());
+        Assert.False(File.Exists(_render.Outputs["post"]));
+        Assert.Empty(_images.Prompts);
+    }
+
+    [Fact]
     public async Task Changed_plan_invalidates_all_artifact_surfaces()
     {
         Rt.Store.Put(Kinds.EditPlan, _plan.EditplanId, _plan.ProjectId, _plan with { Audio = _plan.Audio with { SfxEnabled = false } });

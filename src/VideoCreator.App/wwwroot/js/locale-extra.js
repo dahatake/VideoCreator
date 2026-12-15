@@ -200,6 +200,7 @@ export const additional = {
   'rights.statement': ['この素材の著作権・肖像権などの権利を自分が持っている、または権利者から利用の許諾を得ています。', 'I own the copyright, likeness and other rights to this media, or have permission from the rights holders.', '我拥有此素材的著作权、肖像权等权利，或已获得权利人的使用许可。', '이 미디어의 저작권·초상권 등 권리를 보유하거나 권리자의 이용 허가를 받았습니다.'],
   'server.error': ['処理に失敗しました。設定と入力を確認して、もう一度お試しください。', 'The operation failed. Check your settings and input, then retry.', '操作失败。请检查设置及输入后重试。', '처리하지 못했습니다. 설정과 입력을 확인한 후 다시 시도하세요.'],
   'server.validation': ['入力内容を確認してください。', 'Check the input values.', '请检查输入内容。', '입력 내용을 확인하세요.'],
+  'server.diskSpace': ['ディスクの空き容量が足りません。不要なファイルを削除するか、設定で保存先を変更してから、もう一度お試しください。', 'Not enough free disk space. Delete files you no longer need or change the storage location in Settings, then retry.', '磁盘可用空间不足。请删除不需要的文件或在设置中更改保存位置后重试。', '디스크 여유 공간이 부족합니다. 필요 없는 파일을 삭제하거나 설정에서 저장 위치를 변경한 후 다시 시도하세요.'],
   'server.busy': ['生成または書き出しの終了後に動画の言語を変更してください。', 'Wait for generation or export to finish before changing video language.', '请等待生成或导出完成后再更改视频语言。', '생성 또는 내보내기 완료 후 영상 언어를 바꾸세요.'],
   'server.notice': ['処理の詳細を確認してください。', 'Review the processing details.', '请检查处理详情。', '처리 세부 정보를 확인하세요.'],
   'server.queued': ['待機中', 'Queued', '排队中', '대기 중'],

@@ -1,0 +1,63 @@
+# Runs on every pull request and push to main: .NET tests, the localization/docs contracts, and the browser
+# regressions that drive the real UI in Microsoft Edge against fixtures (no Azure, no app server).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install UI tooling
+        run: npm ci --prefix ui
+      - name: Localization and docs contracts
+        run: |
+          node ui/verify-localization.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-localized-docs.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Browser regressions (Edge, fixtures)
+        run: |
+          node ui/verify-radio-accessibility.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ui/verify-localization-browser.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download FFmpeg, fonts and models
+        run: ./scripts/get-tools.ps1
+      - name: Test
+        # Isolate test-host shutdown and SQLite cleanup from other test collections.
+        run: dotnet test --project tests/VideoCreator.Tests -c Release --parallel none
+      - name: Upload browser screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: localization-artifacts
+          path: ui/localization-artifacts
+          if-no-files-found: ignore

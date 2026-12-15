@@ -387,6 +387,61 @@ public sealed class ProjectSnapshotServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_change_saved_just_before_a_crash_is_written_after_restart_but_an_outside_edit_still_waits()
+    {
+        using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "落ちる前" }, Ct);
+        created.EnsureSuccessStatusCode();
+        var project = await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        var id = project.GetProperty("id").GetString()!;
+        var state = ProjectSnapshot.StatePath(project.GetProperty("directory").GetString()!);
+        for (var i = 0; i < 100 && !File.Exists(state); i++) await Task.Delay(100, Ct);
+        Assert.True(File.Exists(state));
+        // the running service stops (and saves); then a change lands in the store but the process dies before the next snapshot
+        await _app.Services.GetRequiredService<ProjectSnapshots>().StopAsync(Ct);
+        var rt = _app.Services.GetRequiredService<Runtime>();
+        var p = rt.Store.Get<Project>(Kinds.Project, id)!;
+        rt.Store.Put(Kinds.Project, id, null, p with { Name = "落ちた後" });
+        Assert.DoesNotContain("落ちた後", File.ReadAllText(state));
+
+        // a fresh process (no in-memory baseline) recognises the older snapshot as its own and brings it up to date
+        var restarted = new ProjectSnapshots(rt, _app.Services.GetRequiredService<ProjectsLocation>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectSnapshots>.Instance);
+        Assert.Equal(1, restarted.Flush());
+        Assert.Contains("落ちた後", File.ReadAllText(state));
+
+        // an edit from another device after that is still not overwritten, also by yet another restart
+        var remote = File.ReadAllText(state).Replace("落ちた後", "別端末", StringComparison.Ordinal);
+        File.WriteAllText(state, remote);
+        rt.Store.Put(Kinds.Project, id, null, p with { Name = "この端末" });
+        Assert.Equal(0, restarted.Flush());
+        Assert.Equal(0, new ProjectSnapshots(rt, _app.Services.GetRequiredService<ProjectsLocation>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectSnapshots>.Instance).Flush());
+        Assert.Equal(remote, File.ReadAllText(state));
+    }
+
+    [Fact]
+    public async Task Restoring_and_importing_at_the_same_time_never_deadlocks()
+    {
+        using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "同時" }, Ct);
+        created.EnsureSuccessStatusCode();
+        var project = await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        var id = project.GetProperty("id").GetString()!;
+        var directory = project.GetProperty("directory").GetString()!;
+        for (var i = 0; i < 100 && !File.Exists(ProjectSnapshot.StatePath(directory)); i++) await Task.Delay(100, Ct);
+        var rt = _app.Services.GetRequiredService<Runtime>();
+        // restore (which imports projects this device does not know) and import both need the snapshot gate and the store lock
+        for (var i = 0; i < 30; i++)
+        {
+            rt.Store.Delete([(Kinds.Project, id)]);
+            var restore = _http.PostAsync("/api/projects/restore", null, Ct);
+            var import = _http.PostAsJsonAsync("/api/projects/import", new { folder = directory, mode = "merge" }, Ct);
+            var both = Task.WhenAll(restore, import);
+            var finished = await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(15), Ct));
+            Assert.True(finished == both, $"restore and import finished (round {i})");
+            restore.Result.Dispose(); import.Result.Dispose();
+        }
+        Assert.NotNull(rt.Store.Get<Project>(Kinds.Project, id));
+    }
+
+    [Fact]
     public async Task A_second_device_restores_a_project_from_the_shared_projects_folder_on_startup()
     {
         using var created = await _http.PostAsJsonAsync("/api/projects", new { name = "共有プロジェクト" }, Ct);
@@ -416,6 +471,18 @@ public sealed class ProjectSnapshotServiceTests : IAsyncLifetime
         Assert.Equal(directory, restored.Directory);
     }
 
+    [Fact] // the host stops it once explicitly and again from Run's shutdown, when the store may already be closed and its folder gone
+    public async Task Only_the_first_stop_writes_the_final_snapshot()
+    {
+        using var warmup = await _http.GetAsync("/api/projects", Ct);
+        var snapshots = _app.Services.GetRequiredService<ProjectSnapshots>();
+        var before = snapshots.Flushes;
+        await snapshots.StopAsync(Ct);
+        Assert.Equal(before + 1, snapshots.Flushes);
+        await snapshots.StopAsync(Ct);
+        Assert.Equal(before + 1, snapshots.Flushes);
+    }
+
     [Fact]
     public async Task A_store_that_keeps_changing_is_saved_once_per_max_delay_and_its_last_state_once_quiet()
     {
@@ -430,17 +497,19 @@ public sealed class ProjectSnapshotServiceTests : IAsyncLifetime
         for (var i = 0; i < 100 && !File.Exists(state); i++) await Task.Delay(100, Ct);
         await Task.Delay(500, Ct);
 
-        // like a running job reporting progress: a change every 50 ms for 3 seconds
+        // like a running job reporting progress: a change every 50 ms, until two saves happened during the burst (time-boxed; a loaded machine stretches the timers)
         var store = _app.Services.GetRequiredService<Runtime>().Store;
         var before = snapshots.Flushes;
         var n = 0;
-        for (var until = DateTime.UtcNow.AddSeconds(3); DateTime.UtcNow < until; n++)
+        var burst = System.Diagnostics.Stopwatch.StartNew();
+        for (; (snapshots.Flushes - before < 2 || burst.Elapsed < TimeSpan.FromSeconds(3)) && burst.Elapsed < TimeSpan.FromSeconds(30); n++)
         {
             store.Put(Kinds.Job, "job_burst", id, new Job { Id = "job_burst", ProjectId = id, PresetIds = ["P4"], Status = JobStatus.Done, Message = $"step {n}" });
             await Task.Delay(50, Ct);
         }
         var during = snapshots.Flushes - before;
-        Assert.InRange(during, 2, 4);   // about every MaxDelay, not every Debounce (that would be ~15)
+        // saved while the changes never stop (MaxDelay bounds the debounce), but about every MaxDelay, not every Debounce (that would be ~5x as many)
+        Assert.InRange(during, 2, (int)Math.Ceiling(burst.Elapsed / snapshots.MaxDelay) + 1);
 
         var last = $"step {n - 1}";
         for (var i = 0; i < 50 && !File.ReadAllText(state).Contains(last); i++) await Task.Delay(100, Ct);

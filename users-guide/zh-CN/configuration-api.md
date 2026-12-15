@@ -118,7 +118,7 @@ dotnet run --project src\VideoCreator.App -c Release
 | Artifacts | GET `/renders/{id}/artifacts` | 已完成导出的 `path`（绝对路径）、`available`、`files:[{key,path,available,preview_type}]`。类型为 `video` / `image` / `text`（不支持的省略）。仅列已记录产物，不生成投稿文案 |
 | Files | GET `/renders/{id}/files/{key}` | outputs 中对应键的文件，视频支持 Range |
 | Preview | GET `/renders/{id}/files/{key}/preview` | 文本产物的 `{text,truncated}`，最多前 65,536 字符。不支持格式返回 422，文件缺失 404，失效 409 |
-| Post | GET / POST `/renders/{id}/post` | GET 返回已保存投稿文案（没有则生成并保存），POST 以其他方案覆盖。界面先检查已保存文件，未生成时通过显式操作调用 |
+| Post | GET / POST `/renders/{id}/post` | GET 只返回已保存的投稿文案（只读；没有则 404 `E-POST-NOT-MADE`），POST 生成并保存，已有时以其他方案覆盖。界面先检查已保存文件，未生成时通过显式操作调用 POST |
 | OS | POST `/renders/{id}/open-folder` | 在资源管理器中选中完成文件。缺失 404，启动失败 500 `E-OPEN-FOLDER`，非 Windows 为 501 `E-PLATFORM` |
 | Media | GET `/media/{renderId}` | 主要用于预览视频，支持 Range |
 | 布局 | GET `/projects/{id}/layouts` | 每预设数组：`preset_id,planner,width,height,captions,beats:[{kind,sec,speaker,boxes:[{slot,asset_id,shape,x,y,w,h,backdrop}]}],issues,face_basis`。与生成使用相同计算、当前角色和场景及人脸缓存。sec 为示意值，null asset_id 为示例素材。issues 包括 `need_screen,no_scenes,many_screens,only_main,auto_screen,auto_speaker,one_camera,implicit_main,no_place` |

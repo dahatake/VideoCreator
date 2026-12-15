@@ -1280,7 +1280,8 @@ public sealed class PipelineRunner(PipelineServices s)
             var pre = QaEngine.PlanChecks(ctx).Where(q => q.Hard && q.Status == QaStatus.Fail).ToList();
             if (pre.Count > 0) throw new QaBlockedException(pre);
         }
-        var file = preview ? Path.Combine(project.Directory, "previews", $"{renderId}.mp4") : ExportPath(plan, exportBaseName ?? renderId, patternName);
+        // a final export is made in a staging folder inside the project and published under its final name only once it passed QA and is recorded
+        var file = preview ? Path.Combine(project.Directory, "previews", $"{renderId}.mp4") : Path.Combine(StagingDirectory(project, renderId), StagedStem + ".mp4");
         if (!preview) EnsureInside(ProjectsRootOf(project), file);
         var encodeStep = preview ? "映像と音声を合成しています" : "映像を書き出し、音量を 2 パスで合わせています";
         var toRender = plan; var notes = new List<string>();
@@ -1312,7 +1313,7 @@ public sealed class PipelineRunner(PipelineServices s)
                 var hard = qa.Where(q => q.Hard && q.Status is QaStatus.Fail or QaStatus.NotRun).ToList();
                 if (hard.Count > 0)
                 {
-                    var rejected = Path.Combine(project.Directory, "rejected", Path.GetFileName(file));
+                    var rejected = Path.Combine(project.Directory, "rejected", renderId, (exportBaseName ?? renderId) + ".mp4");
                     Directory.CreateDirectory(Path.GetDirectoryName(rejected)!);
                     File.Move(file, rejected, true);
                     throw new QaBlockedException(hard);
@@ -1354,23 +1355,20 @@ public sealed class PipelineRunner(PipelineServices s)
             };
             if (!preview)
             {
-                try
+                if (persist) render = CommitExport(render, plan, exportBaseName ?? renderId, patternName);
+                else
                 {
-                    s.Store.Atomic(() =>
-                    {
-                        EnsureCurrentPlan(plan);
-                        if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
-                        return true;
-                    });
+                    // the caller adds its own outputs to the staging folder and then calls CommitExport; a plan changed meanwhile is caught here already
+                    try { s.Store.Atomic(() => { EnsureCurrentPlan(plan); return true; }); }
+                    catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { Quarantine(render); throw; }
                 }
-                catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { Quarantine(render); throw; }
             }
             else if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
         }
         catch when (!preview)
         {
-            // failed, rejected or interrupted (shutdown): nothing unchecked stays in the export folder; a resumed export renders again under a new name
-            DiscardExportFiles(file);
+            // failed, rejected or interrupted (shutdown): nothing unchecked reaches the export folder; a resumed export renders again
+            DiscardStaging(project, renderId);
             throw;
         }
         progress?.Report((1, "完了しました"));
@@ -1395,6 +1393,106 @@ public sealed class PipelineRunner(PipelineServices s)
         {
             EnsureInside(ProjectsRootOf(project), file);
             if (File.Exists(file)) File.Move(file, Path.Combine(directory, Path.GetFileName(file)), true);
+        }
+    }
+
+    /// <summary>The stem of every file in an export's staging folder (export.mp4, export.srt, export_thumb1.png …).</summary>
+    public const string StagedStem = "export";
+
+    /// <summary>Where a final export of <paramref name="renderId"/> is made before it is published (same volume as the export folder, so publishing is a rename).</summary>
+    public static string StagingDirectory(Project project, string renderId) => Path.Combine(project.Directory, ".videocreator", "staging", renderId);
+
+    /// <summary>Removes an unfinished export's staging folder (its video has not passed the final QA or was never recorded).</summary>
+    public static void DiscardStaging(Project project, string renderId)
+    {
+        var dir = StagingDirectory(project, renderId);
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>
+    /// Publishes a staged final export (NFR-REL-01, FR-EXP-05⑥): under the store lock it re-checks the plan, picks a file name no other file in the
+    /// export folder uses (<paramref name="baseName"/>, then <c>_2</c>, <c>_3</c> …), records the render and removes its queue entry in one transaction,
+    /// then moves the files to their final names (never overwriting). A crash after the record is written is finished on the next start (<see cref="RollForwardStaging"/>).
+    /// </summary>
+    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null)
+    {
+        var project = s.Store.Get<Project>(Kinds.Project, plan.ProjectId) ?? throw new PipelineException("E-NOT-FOUND", "プロジェクトがありません");
+        var staging = StagingDirectory(project, staged.Id);
+        try
+        {
+            return s.Store.Atomic(() =>
+            {
+                EnsureCurrentPlan(plan);
+                var dir = ExportDirectory(project, s.Presets[plan.Preset.Id], patternName);
+                EnsureInside(ProjectsRootOf(project), Path.Combine(dir, baseName + ".mp4"));
+                Directory.CreateDirectory(dir);
+                var stem = UniqueStem(dir, baseName);
+                var from = Path.Combine(staging, StagedStem);
+                var to = Path.Combine(dir, stem);
+                string Final(string p) => p.StartsWith(from, StringComparison.OrdinalIgnoreCase) ? to + p[from.Length..] : p;
+                var final = staged with
+                {
+                    Path = Final(staged.Path),
+                    Outputs = staged.Outputs.ToDictionary(kv => kv.Key, kv => Final(kv.Value)),
+                    Commands = staged.Commands.Select(c => c.Replace(from, to, StringComparison.OrdinalIgnoreCase)
+                        .Replace(from.Replace('\\', '/'), to.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)).ToList(),
+                };
+                s.Store.PutAndDelete(Kinds.Render, final.Id, plan.EditplanId, final, queuedId == null ? [] : [(Kinds.ExportQueue, queuedId)]);
+                // inside the lock: the next export choosing a name already sees these files
+                Publish(project, final);
+                return final;
+            });
+        }
+        catch (PipelineException ex) when (ex.Code == "E-PLAN-STALE") { Quarantine(staged); throw; }
+    }
+
+    /// <summary>The first of <paramref name="baseName"/>, <c>_2</c>, <c>_3</c> … that no file in <paramref name="dir"/> uses as its stem.</summary>
+    public static string UniqueStem(string dir, string baseName)
+    {
+        var names = Directory.Exists(dir) ? Directory.EnumerateFiles(dir).Select(Path.GetFileName).ToList() : [];
+        for (var n = 1; ; n++)
+        {
+            var stem = n == 1 ? baseName : $"{baseName}_{n}";
+            if (!names.Any(f => f!.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) || f.StartsWith(stem + "_thumb", StringComparison.OrdinalIgnoreCase))) return stem;
+        }
+    }
+
+    /// <summary>Moves a recorded export's files that are still in its staging folder to their final names, then removes the folder. Never overwrites.</summary>
+    static void Publish(Project project, Render render)
+    {
+        var staging = StagingDirectory(project, render.Id);
+        if (!Directory.Exists(staging)) return;
+        var stem = Path.GetFileNameWithoutExtension(render.Path);
+        var complete = true;
+        foreach (var target in render.Outputs.Values.Append(render.Path).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var name = Path.GetFileName(target);
+            if (!name.StartsWith(stem, StringComparison.OrdinalIgnoreCase)) continue;
+            var source = Path.Combine(staging, StagedStem + name[stem.Length..]);
+            if (!File.Exists(source)) continue;
+            try { if (!File.Exists(target)) File.Move(source, target); else complete = false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { complete = false; }
+        }
+        if (complete) DiscardStaging(project, render.Id);
+    }
+
+    /// <summary>
+    /// On start: finishes publishing exports that were recorded but whose files were still being moved when the app stopped, and removes staging
+    /// folders of exports that were neither recorded nor are still queued (they render again from scratch when resumed).
+    /// </summary>
+    public static void RollForwardStaging(Store store)
+    {
+        foreach (var project in store.List<Project>(Kinds.Project))
+        {
+            var root = Path.Combine(project.Directory, ".videocreator", "staging");
+            if (!Directory.Exists(root)) continue;
+            foreach (var dir in Directory.EnumerateDirectories(root).ToList())
+            {
+                var id = Path.GetFileName(dir);
+                if (store.Get<Render>(Kinds.Render, id) is { Kind: "final" } done) Publish(project, done);
+                else if (store.GetJson(Kinds.ExportQueue, id) == null) DiscardStaging(project, id);
+            }
         }
     }
 
