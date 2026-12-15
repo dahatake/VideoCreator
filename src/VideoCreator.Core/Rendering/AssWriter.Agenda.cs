@@ -66,6 +66,20 @@ public static partial class AssWriter
         return new(start, Math.Min(plan.Duration, start + pages * 8), x, bottom, width, font, columns, rows, entries);
     }
 
+    /// <summary>Each agenda page: its entries, row height, panel top / height (the panel ends at <see cref="AgendaLayout.Bottom"/>) and body-time span.</summary>
+    static List<(int Page, List<AgendaEntry> Entries, int RowHeight, int Top, int PanelHeight, double Start, double End)> AgendaPages(AgendaLayout a)
+    {
+        int perPage = a.Columns * a.Rows, pages = (a.Entries.Count + perPage - 1) / perPage;
+        return Enumerable.Range(0, pages).Select(page =>
+        {
+            var entries = a.Entries.Skip(page * perPage).Take(perPage).ToList();
+            int rowHeight = a.Font * (entries.Max(entry => entry.Lines.Count) + 1);
+            int panelHeight = a.Font * 2 + a.Rows * rowHeight;
+            return (page, entries, rowHeight, a.Bottom - panelHeight, panelHeight,
+                a.Start + (a.End - a.Start) * page / pages, a.Start + (a.End - a.Start) * (page + 1) / pages);
+        }).ToList();
+    }
+
     static IEnumerable<Telop> AgendaTelops(Telop t, double start, double end)
     {
         if (t.Type == TelopType.Caption || t.End <= start || t.Start >= end) { yield return t; yield break; }
@@ -86,12 +100,8 @@ public static partial class AssWriter
         void Event(int layer, double s, double e, string tags, string text) =>
             events.AppendLine($@"Dialogue: {layer},{Time(s)},{Time(e)},TodayAgenda,,0,0,0,,{{{tags}}}{text}");
         string heading = VideoLanguages.Text(plan.Language, "今日のテーマ", "Today's topics", "今日主题", "오늘의 주제");
-        for (int page = 0; page < pages; page++)
+        foreach (var (page, entries, rowHeight, top, panelHeight, s0, e0) in AgendaPages(a))
         {
-            var entries = a.Entries.Skip(page * perPage).Take(perPage).ToList();
-            int rowHeight = font * (entries.Max(entry => entry.Lines.Count) + 1);
-            int panelHeight = font * 2 + a.Rows * rowHeight, top = a.Bottom - panelHeight;
-            double s0 = a.Start + (a.End - a.Start) * page / pages, e0 = a.Start + (a.End - a.Start) * (page + 1) / pages;
             foreach (var (start, end) in InsertMap.Span(inserts, s0, e0))
             foreach (var (s, e) in OutsideInserts(start, end, reserved))
             {

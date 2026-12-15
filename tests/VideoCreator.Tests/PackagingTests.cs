@@ -451,6 +451,117 @@ public class PackagingTests : IAsyncLifetime
         Assert.Contains("0:00:05.60,0:00:11.60", text[2]);
     }
 
+    /// <summary>Faces fill everything below the top band ("blocked"), leave room on the sides ("room"), or fill the top half under the agenda ("agenda").</summary>
+    static EditPlan SceneOverTelopsPlan(string faces, bool portrait)
+    {
+        var media = Fixtures.Landscape(20);
+        FaceBox box = faces switch
+        {
+            "blocked" => new(0, 0.4, 1, 0.55, 1),
+            "room" => new(0.3, 0.7, 0.4, 0.3, 1),
+            _ => new(0, 0, 1, 0.5, 1),
+        };
+        bool agenda = faces == "agenda";
+        return new EditPlan
+        {
+            EditplanId = "scene-telops", ProjectId = "p", Preset = Fixtures.Presets["P4"].Ref, Canvas = portrait ? new Canvas(1080, 1920) : Canvas.Landscape(),
+            Timeline = [C("a", 0, 20)], Audio = new() { Master = "a1" },
+            SceneDescriptions = [new(0, "業務の仮説を起点に技術を検証し、当事者意識を保ちます。"), new(agenda ? 10 : 12, "次の話題")],
+            ProgramName = "Hub らじお",
+            TodayAgenda = agenda ? [new(0, "一つ目"), new(6, "二つ目")] : null,
+            Telops = [new() { Id = "headline", Type = TelopType.Headline, Style = "Headline", Start = 2, End = agenda ? 12 : 4,
+                Text = "業務の仮説を起点に、必要な新技術だけを検証することが重要です。" }],
+            TelopFaces = new() { ["a1"] = new(media, Enumerable.Range(0, 41).Select(i => new FaceSample(i * 0.5, [box])).ToList()) },
+        };
+    }
+
+    static readonly System.Text.RegularExpressions.Regex AssAt = new(@"\\(?:pos|move)\((-?[\d.]+),(-?[\d.]+)(?:,(-?[\d.]+),(-?[\d.]+))?");
+
+    /// <summary>Drawn rectangles of shape events (\p1 with \an7) at both ends of a move, scaled like libass does.</summary>
+    static TelopLayout.Rect ShapeExtent(string fields)
+    {
+        var m = AssAt.Match(fields);
+        double D(int g) => double.Parse(m.Groups[g].Value, IC);
+        var scale = System.Text.RegularExpressions.Regex.Matches(fields, @"\\fscx([\d.]+)").Select(x => double.Parse(x.Groups[1].Value, IC) / 100).DefaultIfEmpty(1).Max();
+        var shape = fields[(fields.IndexOf('}') + 1)..].Replace(@"{\p0}", "");
+        var numbers = System.Text.RegularExpressions.Regex.Matches(shape, @"-?[\d.]+").Select(x => double.Parse(x.Value, IC)).ToList();
+        double w = numbers.Where((_, i) => i % 2 == 0).Max(), h = numbers.Where((_, i) => i % 2 == 1).Max();
+        double x0 = D(1), y0 = D(2), x1 = m.Groups[3].Success ? D(3) : x0, y1 = m.Groups[4].Success ? D(4) : y0;
+        return new(Math.Min(x0, x1), Math.Min(y0, y1), Math.Max(x0, x1) + w * scale, Math.Max(y0, y1) + h * scale);
+    }
+
+    [Theory]
+    [InlineData("blocked", false)]
+    [InlineData("blocked", true)]
+    [InlineData("room", false)]
+    [InlineData("agenda", false)]
+    public void Scene_description_card_never_shares_a_frame_and_area_with_headline_or_agenda(string faces, bool portrait)
+    {
+        var p = Fixtures.Presets["P4"];
+        var plan = SceneOverTelopsPlan(faces, portrait);
+        var headline = TelopLayout.Resolve(plan, p)["headline"].Bounds!;
+        var events = AssWriter.Write(plan, p).Split('\n').Where(l => l.StartsWith("Dialogue:")).Select(l => l.TrimEnd('\r').Split(',', 10)).ToList();
+        (double Start, double End) Times(string[] e) => (TimeSpan.Parse(e[1], IC).TotalSeconds, TimeSpan.Parse(e[2], IC).TotalSeconds);
+        var cards = events.Where(e => e[3] == "SceneDescription" && e[0] == "Dialogue: 10").Select(e => (Time: Times(e), Rect: ShapeExtent(e[9]))).ToList();
+        var others = events.Where(e => e[3] is "Headline" or "HeadlineFrame").Select(e => (Time: Times(e), Rect: headline))
+            .Concat(events.Where(e => e[3] == "TodayAgenda" && e[0] == "Dialogue: 6").Select(e => (Time: Times(e), Rect: ShapeExtent(e[9])))).ToList();
+        Assert.NotEmpty(cards);
+        Assert.Contains(others, o => o.Rect == headline);
+        if (faces == "agenda") Assert.Contains(others, o => o.Rect != headline);
+        foreach (var card in cards)
+        foreach (var other in others)
+            Assert.False(card.Time.Start < other.Time.End && other.Time.Start < card.Time.End && card.Rect.Intersects(other.Rect),
+                $"scene card {card.Rect} at {card.Time} overlaps {other.Rect} at {other.Time}");
+        // The first chapter's card is still on screen around the headline, not dropped for the whole chapter (with the agenda there is no free area).
+        if (faces != "agenda") Assert.Contains(cards, c => c.Time.Start < 2 && c.Time.End > 1);
+        if (faces == "room") Assert.Contains(cards, c => c.Time.Start <= 2 && c.Time.End >= 4);
+        else if (faces == "agenda") Assert.Contains(cards, c => c.Time.Start >= 12 && c.Time.Start < 15);
+        else Assert.Contains(cards, c => c.Time.Start >= 4 && c.Time.Start < 12);
+    }
+
+    [Theory]
+    [InlineData("blocked", false)]
+    [InlineData("agenda", false)]
+    public async Task Scene_description_and_headline_pixels_never_overlap_in_libass(string faces, bool portrait)
+    {
+        var p = Fixtures.Presets["P4"];
+        var plan = SceneOverTelopsPlan(faces, portrait);
+        var lines = AssWriter.Write(plan, p).Split('\n');
+        Directory.CreateDirectory(_dir);
+        async Task<byte[]> Render(Func<string, bool> keep, string name)
+        {
+            var ass = Path.Combine(_dir, name + ".ass");
+            await File.WriteAllLinesAsync(ass, lines.Where(l => !l.StartsWith("Dialogue:") || keep(l)), Ct);
+            using var buffer = new MemoryStream();
+            var r = await Ff.RunFfmpegAsync(["-v", "error", "-f", "lavfi", "-i", $"color=c=black:s={plan.Canvas.Width}x{plan.Canvas.Height}:r=10:d=16",
+                "-vf", $"subtitles={FFmpeg.FilterPath(ass)}:fontsdir={FFmpeg.FilterPath(Ff.FontsDir)},scale=iw/2:ih/2:flags=area",
+                "-pix_fmt", "gray", "-f", "rawvideo", "-"], Ct, stdout: buffer);
+            Assert.True(r.ExitCode == 0, r.StdErr);
+            return buffer.ToArray();
+        }
+        var scene = await Render(l => l.Contains(",SceneDescription,"), "scene");
+        var rest = await Render(l => !l.Contains(",SceneDescription,"), "rest");
+        int frameSize = plan.Canvas.Width / 2 * (plan.Canvas.Height / 2);
+        Assert.Equal(160 * frameSize, scene.Length);
+        Assert.Equal(scene.Length, rest.Length);
+        int sceneFrames = 0, restFrames = 0;
+        for (int f = 0; f < 160; f++)
+        {
+            int both = 0, s = 0, o = 0;
+            for (int i = f * frameSize; i < (f + 1) * frameSize; i++)
+            {
+                bool a = scene[i] > 6, b = rest[i] > 6;
+                if (a) s++;
+                if (b) o++;
+                if (a && b) both++;
+            }
+            if (s > 100) sceneFrames++;
+            if (o > 100) restFrames++;
+            Assert.True(both == 0, $"frame {f}: {both} pixels are drawn by both the scene card and another overlay");
+        }
+        Assert.True(sceneFrames > 20 && restFrames > 10, $"scene {sceneFrames} / other {restFrames} frames");
+    }
+
     [Fact]
     public void Body_times_map_past_inserts_and_spans_split_around_them()
     {

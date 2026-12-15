@@ -24,13 +24,16 @@ public static partial class AssWriter
 
     /// <summary>A chapter card is shown full size for this long, glides to a top corner, stays there a while, then goes (as on other YouTube videos).</summary>
     const double SceneLargeSec = 5, SceneGlideSec = 0.6, SceneSmallSec = 6, SceneSmallScale = 0.55;
+    /// <summary>A piece left between two other elements that is shorter than this would only flicker, so it is not drawn.</summary>
+    const double SceneMinPieceSec = 0.4;
 
     sealed record ScenePose(double X, double Y, double Scale);
     sealed record SceneContent(List<string> Lines, int TitlePx, string Label, int LabelPx, int Height);
 
     static string SceneNum(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
-    static string AddSceneDescriptions(string ass, EditPlan plan, Preset preset)
+    static string AddSceneDescriptions(string ass, EditPlan plan, Preset preset,
+        IReadOnlyDictionary<string, TelopLayout.Placement> layout, AgendaLayout? agenda)
     {
         if (plan.SceneDescriptions is not { Count: > 0 } chapters) return ass;
         var card = SceneDescriptionArea(plan.Canvas);
@@ -86,23 +89,69 @@ public static partial class AssWriter
             return new(lines, titlePx, label, labelPx, card.Height(lines.Count, label.Length > 0));
         }
 
+        int shadow = Math.Max(1, card.Padding / 3);
+
+        // Everything else drawn over the body (telops, Today's topics) with its final-file spans. The rectangles are grown by the card's
+        // shadow and blur and a small gap, so the card never touches another element on any frame.
+        double clearance = card.Padding / 2.0 + 3 * shadow;
+        TelopLayout.Rect Grow(TelopLayout.Rect r, double dy = 0) =>
+            new(r.Left - clearance, r.Top - clearance - dy, r.Right + clearance, r.Bottom + clearance + dy);
+        var drawn = new List<(TelopLayout.Rect Rect, double Start, double End)>();
+        foreach (var t in plan.Telops.Where(t => t.Enabled))
+        {
+            if (!layout.TryGetValue(t.Id, out var placement) || placement.Bounds is not { } b) continue;
+            if (t.Type == TelopType.Caption && !placement.Positioned) continue;   // the caption band is reserved below
+            // A sound-effect telop is drawn tilted by 8°; its corners leave the unrotated box by up to half its width × sin 8°.
+            double tilt = t.Style == "Sfx" && !placement.Positioned ? (b.Right - b.Left) / 2 * Math.Sin(8 * Math.PI / 180) : 0;
+            var rect = Grow(b, tilt);
+            foreach (var (vs, ve) in TelopLayout.Visible(placement, t.Start, t.End))
+                foreach (var (s, e) in InsertMap.Span(ins, vs, ve)) drawn.Add((rect, s, e));
+        }
+        if (agenda is { } ag)
+            foreach (var page in AgendaPages(ag))
+                foreach (var (s, e) in InsertMap.Span(ins, page.Start, page.End))
+                    drawn.Add((Grow(new(ag.X, page.Top, ag.X + ag.Width, ag.Bottom)), s, e));
+
+        TelopLayout.Rect CardRect(ScenePose q, int height) => new(q.X, q.Y, q.X + card.Width * q.Scale, q.Y + height * q.Scale);
+
+        // Rectangles drawn at any moment of the body-time window [bs, be).
+        List<TelopLayout.Rect> DrawnDuring(double bs, double be)
+        {
+            var spans = InsertMap.Span(ins, bs, be);
+            return drawn.Where(d => spans.Any(x => d.Start < x.End && d.End > x.Start)).Select(d => d.Rect).ToList();
+        }
+
         void Draw(SceneContent c, double start, double end, ScenePose from, ScenePose to, bool fadeIn = false, bool fadeOut = false)
         {
-            // Transition text has exclusive use of its frames, including its animated outline and shadow.
-            foreach (var (s, e) in OutsideInserts(start, end, cardTextSpans))
+            ScenePose At(double t)
             {
-                string shape = RoundedSceneCard(card.Width, c.Height, card.Radius);
-                int shadow = Math.Max(1, card.Padding / 3);
-                Event(9, s, e, Tags(shadow, shadow, from, to, fadeIn, fadeOut, $@"\p1\c&H000000&\1a&H9A&\blur{shadow}"), shape);
-                Event(10, s, e, Tags(0, 0, from, to, fadeIn, fadeOut, @"\p1\c&H242424&\1a&H48&"), shape);
-                int y = card.Padding;
-                if (c.Label.Length > 0)
-                {
-                    Event(11, s, e, Tags(card.Padding, y, from, to, fadeIn, fadeOut, $@"\fs{c.LabelPx}"), c.Label);
-                    y += card.LabelFont * 3 / 2;
-                }
-                Event(12, s, e, Tags(card.Padding, y, from, to, fadeIn, fadeOut, $@"\fs{c.TitlePx}\q2"), string.Join(@"\N", c.Lines));
+                if (from == to || end <= start) return from;
+                double k = Math.Clamp((t - start) / (end - start), 0, 1);
+                return new(from.X + (to.X - from.X) * k, from.Y + (to.Y - from.Y) * k, from.Scale + (to.Scale - from.Scale) * k);
             }
+            // A linear move stays inside the box around its two end rectangles: any element drawn there gets those frames to itself.
+            TelopLayout.Rect a = CardRect(from, c.Height), b = CardRect(to, c.Height);
+            var swept = new TelopLayout.Rect(Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom));
+            var blocked = drawn.Where(d => d.Rect.Intersects(swept)).Select(d => (d.Start, d.End)).ToList();
+            // Transition text has exclusive use of its frames, including its animated outline and shadow.
+            foreach (var (s0, e0) in OutsideInserts(start, end, cardTextSpans))
+                foreach (var (s, e) in Outside(s0, e0, blocked))
+                {
+                    bool cutIn = s > s0, cutOut = e < e0;
+                    if ((cutIn || cutOut) && e - s < SceneMinPieceSec) continue;
+                    ScenePose p0 = At(s), p1 = At(e);
+                    bool fi = fadeIn || cutIn, fo = fadeOut || cutOut;
+                    string shape = RoundedSceneCard(card.Width, c.Height, card.Radius);
+                    Event(9, s, e, Tags(shadow, shadow, p0, p1, fi, fo, $@"\p1\c&H000000&\1a&H9A&\blur{shadow}"), shape);
+                    Event(10, s, e, Tags(0, 0, p0, p1, fi, fo, @"\p1\c&H242424&\1a&H48&"), shape);
+                    int y = card.Padding;
+                    if (c.Label.Length > 0)
+                    {
+                        Event(11, s, e, Tags(card.Padding, y, p0, p1, fi, fo, $@"\fs{c.LabelPx}"), c.Label);
+                        y += card.LabelFont * 3 / 2;
+                    }
+                    Event(12, s, e, Tags(card.Padding, y, p0, p1, fi, fo, $@"\fs{c.TitlePx}\q2"), string.Join(@"\N", c.Lines));
+                }
         }
 
         int w = plan.Canvas.Width, h = plan.Canvas.Height;
@@ -153,8 +202,11 @@ public static partial class AssWriter
             var c = Layout(i + 1, chapters[i].Title);
             double largeEnd = Math.Min(ce, cs + SceneLargeSec), glideEnd = Math.Min(ce, largeEnd + SceneGlideSec);
             double smallEnd = Math.Min(ce, glideEnd + SceneSmallSec);
-            var large = LargePose(c.Height, Obstacles(cs, glideEnd));
-            var small = SmallPose(c.Height, Obstacles(largeEnd, smallEnd));
+            var faceLarge = Obstacles(cs, glideEnd);
+            var large = LargePose(c.Height, [.. faceLarge, .. DrawnDuring(cs, glideEnd)]) ?? LargePose(c.Height, faceLarge);
+            var faceSmall = Obstacles(largeEnd, smallEnd);
+            double smallFrom = large is null ? cs : largeEnd, smallTo = large is null ? Math.Min(ce, cs + SceneLargeSec + SceneGlideSec + SceneSmallSec) : smallEnd;
+            var small = SmallPose(c.Height, [.. faceSmall, .. DrawnDuring(smallFrom, smallTo)]) ?? SmallPose(c.Height, faceSmall);
             if (large is null && small is null) continue;
             if (large is null) { Show(cs, Math.Min(ce, cs + SceneLargeSec + SceneGlideSec + SceneSmallSec), (s, e) => Draw(c, s, e, small!, small!, true, true)); continue; }
             if (small is null) { Show(cs, largeEnd, (s, e) => Draw(c, s, e, large, large, true, true)); continue; }

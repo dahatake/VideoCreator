@@ -250,7 +250,7 @@ public static partial class AssWriter
             plan = plan with { Telops = plan.Telops.SelectMany(t => AgendaTelops(t, agenda.Start, agenda.End)).ToList() };
         var ass = p.Telop.IsShort ? WriteShort(plan, p, layout) : p.Telop.IsVariety ? WriteVariety(plan, p, layout) : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout) : WriteStandard(plan, p, layout);
         ass = AddTicker(ass, plan, p);
-        ass = AddSceneDescriptions(ass, plan, p);
+        ass = AddSceneDescriptions(ass, plan, p, layout, agenda);
         ass = AddAgenda(ass, plan, agenda);
         ass = AddSpeakerIntroductions(ass, plan);
         ass = AddDemo(ass, plan, layout);
@@ -487,15 +487,16 @@ public static partial class AssWriter
     }
 
     static IEnumerable<(double Start, double End)> OutsideInserts(double start, double end,
-        IReadOnlyList<(Insert Insert, double Start, double End)> reserved)
+        IReadOnlyList<(Insert Insert, double Start, double End)> reserved) => Outside(start, end, reserved.Select(r => (r.Start, r.End)));
+
+    /// <summary>[start, end) minus every reserved span (any order, may overlap).</summary>
+    static IEnumerable<(double Start, double End)> Outside(double start, double end, IEnumerable<(double Start, double End)> reserved)
     {
         // Check the final times without the body map's tolerance: rounding to ASS centiseconds can expose a boundary frame.
-        foreach (var (_, from, to) in reserved)
+        foreach (var (from, to) in reserved.Where(r => r.End > start && r.Start < end).OrderBy(r => r.Start))
         {
-            if (to <= start) continue;
-            if (from >= end) break;
             if (from > start) yield return (start, from);
-            start = to;
+            start = Math.Max(start, to);
             if (start >= end) yield break;
         }
         if (start < end) yield return (start, end);
