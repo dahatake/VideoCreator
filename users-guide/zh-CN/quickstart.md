@@ -160,6 +160,8 @@
 2. 双击解压文件夹中的 [run.cmd](../../run.cmd)。首次运行时，[安装脚本](../../scripts/setup.ps1)会安装 .NET SDK 10、FFmpeg、字体、模型和 Azure CLI 中缺少的部分；如果尚未登录，会打开 `az login` 界面。随后构建当前源代码并打开默认浏览器。应用常驻在通知区域，因此可以关闭 run.cmd 窗口。如需添加到“开始”菜单，请改为在仓库文件夹中运行 `.\install.ps1`。
 3. 与发行版相同，可以在 **设置 → AI 连接** 中保存连接目标。若要在启动配置中指定，请修改 [appsettings.json](../../src/VideoCreator.App/appsettings.json) 的 `VideoCreator` 节。以下仅为该节的示例，不用于替换整个文件。
 
+在 VS Code 终端中，从仓库文件夹运行 `.\run.cmd`（命令提示符和 PowerShell 通用）。如果命令提示符提示无法识别 `run.cmd`，请使用 `.\run.cmd`；即使禁用了当前目录的命令搜索，显式路径也可用。也可以在 VS Code 中选择**终端 → 运行任务 → Run VideoCreator (run.cmd)**。
+
 ```json
 {
   "Llm": {

@@ -161,6 +161,8 @@ This is for people who develop or customize the app. You do not need it if you u
 2. Double-click [run.cmd](../../run.cmd) in the extracted folder. On first run, the [setup script](../../scripts/setup.ps1) installs whichever of .NET SDK 10, FFmpeg, fonts, models, and Azure CLI are missing, and opens the `az login` screen if you are not signed in. It then builds the current sources and opens your default browser. The app stays in the notification area, so you can close the run.cmd window. To register the app in the Start menu, run `.\install.ps1` in the repository folder instead.
 3. As with the packaged edition, you can save the connection under **Settings → AI connections**. To specify it in startup settings instead, edit the `VideoCreator` section in [appsettings.json](../../src/VideoCreator.App/appsettings.json). This is a section example, not a replacement for the entire file.
 
+In the VS Code terminal, run `.\run.cmd` from the repository folder (the same in Command Prompt and PowerShell). Use `.\run.cmd` if Command Prompt says `run.cmd` is not recognized: the explicit path works even when current-directory command lookup is disabled. You can also run it from VS Code via **Terminal → Run Task → Run VideoCreator (run.cmd)**.
+
 ```json
 {
   "Llm": {

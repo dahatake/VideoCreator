@@ -160,6 +160,8 @@ SRT와 영상에 삽입된 자막을 동시에 표시하면 게시 대상에 따
 2. 압축을 푼 폴더의 [run.cmd](../../run.cmd)를 더블 클릭합니다. 처음에는 [설정 스크립트](../../scripts/setup.ps1)가 .NET SDK 10, FFmpeg, 글꼴, 모델, Azure CLI 중 부족한 것을 설치하고, 로그인하지 않았다면 `az login` 화면을 엽니다. 이어서 현재 소스를 빌드하고 기본 브라우저를 엽니다. 앱은 알림 영역에 상주하므로 run.cmd 창은 닫아도 됩니다. 시작 메뉴에 등록하려면 대신 저장소 폴더에서 `.\install.ps1`을 실행합니다.
 3. 접속 대상은 배포 버전과 마찬가지로 **설정 → AI 연결**에서 저장할 수 있습니다. 시작 설정으로 지정하려면 [appsettings.json](../../src/VideoCreator.App/appsettings.json)의 `VideoCreator` 섹션을 바꿉니다. 아래는 해당 섹션의 예시이지, 파일 전체를 대체하는 내용이 아닙니다.
 
+VS Code 터미널에서는 저장소 폴더에서 `.\run.cmd`를 입력합니다(명령 프롬프트와 PowerShell 공통). 명령 프롬프트에서 `run.cmd`를 인식하지 못한다고 나오면 `.\run.cmd`를 사용하세요. 현재 폴더의 명령 검색을 비활성화해도 명시적인 경로는 동작합니다. VS Code의 **터미널 → 작업 실행 → Run VideoCreator (run.cmd)**에서도 실행할 수 있습니다.
+
 ```json
 {
   "Llm": {
