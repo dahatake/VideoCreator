@@ -109,6 +109,22 @@ public static partial class PlanEditor
             "delete_sfx_event", target, $"{old.Kind}@{Num(old.T)}", null);
     }
 
+    /// <summary>
+    /// A caption as a shouted retort (§27) or back: the hit at its start comes and goes with it (a sound already within 0.25 s is kept, as SfxPlanner does).
+    /// </summary>
+    static EditPlan SetShout(EditPlan plan, string target, bool on)
+    {
+        var t = plan.Telops.FirstOrDefault(x => x.Id == target) ?? throw new KeyNotFoundException($"telop {target} not found");
+        if (t.Type != TelopType.Caption) throw new ArgumentException("ツッコミの強調にできるのは話者の字幕だけです");
+        if ((t.Style == "Shout") == on) return plan;
+        var sfx = plan.Audio.Sfx;
+        double at = Math.Round(t.Start, 3);
+        if (on && !sfx.Any(e => Math.Abs(e.T - at) < 0.25)) sfx = [.. sfx, new SfxEvent("hit", at, SfxPlanner.ShoutHitDb)];
+        if (!on) sfx = sfx.Where(e => !(e.Kind == "hit" && Math.Abs(e.T - at) < 0.05)).ToList();
+        return Update(plan with { Audio = plan.Audio with { Sfx = sfx.OrderBy(e => e.T).ToList() } }, target,
+            x => x with { Style = on ? "Shout" : "Caption" }, "set_shout", t.Style, on ? "Shout" : "Caption");
+    }
+
     static EditPlan SetDemoTitle(EditPlan plan, string? text)
     {
         var title = ShortText(text, MaxDemoTextLength, "デモのタイトル");

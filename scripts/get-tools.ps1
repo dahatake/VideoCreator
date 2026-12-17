@@ -87,6 +87,15 @@ foreach ($f in 'MPLUS1p-Bold.ttf', 'MPLUS1p-ExtraBold.ttf', 'OFL.txt') {
     }
 }
 
+# display face for shouted retorts in the variety look (docs/IMPLEMENTATION.md §27)
+foreach ($pair in @(@('DelaGothicOne-Regular.ttf', 'DelaGothicOne-Regular.ttf'), @('OFL.txt', 'DelaGothicOne-OFL.txt'))) {
+    $dst = Join-Path $fontDir $pair[1]
+    if ($Force -or -not (Test-Path $dst)) {
+        Write-Host "Downloading $($pair[1])..."
+        Invoke-WebRequest "https://github.com/google/fonts/raw/main/ofl/delagothicone/$($pair[0])" -OutFile $dst -UseBasicParsing
+    }
+}
+
 $cjkFonts = @{
     'NotoSansCJKsc-Bold.otf' = 'SimplifiedChinese'
     'NotoSansCJKkr-Bold.otf' = 'Korean'

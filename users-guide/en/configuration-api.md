@@ -203,6 +203,7 @@ PATCH `/editplans/{id}` with `{"ops":[...]}`. Follow [PlanEditor](../../src/Vide
 | set_chapter_title / set_program_name | The former takes target (`agenda:N` / `scene:N` / `series:N`) and text; the latter text (up to 30 characters) |
 | set_proper_nouns | text (one word per line; up to 100 items, 30 characters each) |
 | set_sfx_event / delete_sfx_event | target = sound effect index (from 0). The former takes value = gain (dB, −30 to +6) |
+| set_shout | target (caption ID), enabled. Makes a variety (P1, P3) caption a retort in the bigger face with a sound effect at its start (off removes them) |
 | approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | News ticker items: target, enabled, text |
 | set_demo_title / set_demo_step | Demo video title / step title with the step number as target (up to 30 characters) |
 | adjust | edge=start/end, delta; UI start+1 = previous sentence, end+1 = next |

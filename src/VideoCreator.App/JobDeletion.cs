@@ -57,21 +57,28 @@ public static class JobDeletion
         return new JobDeletionResult(job.Id, n, renderIds.Count, files);
     }
 
-    /// <summary>Deletes the files a render recorded (the project folder or its pattern folder under the projects folder), then pattern folders left empty.</summary>
+    /// <summary>Deletes the files a render recorded (in the project's Artifacts folder, or a pattern folder under the projects folder from earlier versions),
+    /// then the pattern folders (and the Artifacts folder) left empty.</summary>
     internal static int DeleteRecordedFiles(IEnumerable<Render> renders, Project project)
     {
-        var root = VideoCreator.Pipeline.PipelineRunner.ProjectsRootOf(project);
+        var root = Path.GetFullPath(VideoCreator.Pipeline.PipelineRunner.ProjectsRootOf(project)).TrimEnd(Path.DirectorySeparatorChar);
+        var artifacts = Path.GetFullPath(VideoCreator.Pipeline.PipelineRunner.ArtifactsDirectory(project)).TrimEnd(Path.DirectorySeparatorChar);
         var files = 0;
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in renders.SelectMany(r => new[] { r.Path }.Concat(r.Outputs.Values)).Where(f => IsInside(root, f)))
         {
             if (File.Exists(f)) { File.Delete(f); files++; }
-            if (Path.GetDirectoryName(Path.GetFullPath(f)) is { } d && !string.Equals(d, Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) folders.Add(d);
+            if (Path.GetDirectoryName(Path.GetFullPath(f)) is { } d && !string.Equals(d, root, StringComparison.OrdinalIgnoreCase)) folders.Add(d);
         }
         foreach (var d in folders)
-            if (string.Equals(Path.GetDirectoryName(d), Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
-                && Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any() && !IsProjectFolder(d, project))
+        {
+            var parent = Path.GetDirectoryName(d);
+            if (!string.Equals(parent, root, StringComparison.OrdinalIgnoreCase) && !string.Equals(parent, artifacts, StringComparison.OrdinalIgnoreCase)) continue;
+            if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any() && !IsProjectFolder(d, project))
                 try { Directory.Delete(d); } catch (IOException) { }
+        }
+        if (Directory.Exists(artifacts) && !Directory.EnumerateFileSystemEntries(artifacts).Any())
+            try { Directory.Delete(artifacts); } catch (IOException) { }
         return files;
     }
 

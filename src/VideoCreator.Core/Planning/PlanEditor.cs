@@ -71,6 +71,7 @@ public static partial class PlanEditor
                 "set_proper_nouns" => SetProperNouns(plan, op.Text),
                 "set_sfx_event" => SetSfxEvent(plan, op.Target ?? throw new ArgumentException("target required"), op.Value ?? throw new ArgumentException("value required")),
                 "delete_sfx_event" => DeleteSfxEvent(plan, op.Target ?? throw new ArgumentException("target required")),
+                "set_shout" => SetShout(plan, op.Target ?? throw new ArgumentException("target required"), op.Enabled ?? true),
                 "set_demo_title" => SetDemoTitle(plan, op.Text),
                 "set_demo_step" => SetDemoStep(plan, op.Target ?? throw new ArgumentException("target required"), op.Text),
                 _ => throw new ArgumentException($"unknown op {op.Op}"),

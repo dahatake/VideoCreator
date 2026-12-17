@@ -421,7 +421,7 @@ public sealed class QaEngine(FFmpeg ff)
         foreach (var (name, top, plan, times, total, owners) in groups)
         {
             var ass = Path.Combine(workDir, name + ".ass");
-            await File.WriteAllTextAsync(ass, AssWriter.Write(plan, ctx.Preset, layout), new UTF8Encoding(false), ct);
+            await File.WriteAllTextAsync(ass, AssWriter.Write(plan, ctx.Preset, layout, ShoutFont.Load(ff.FontsDir)), new UTF8Encoding(false), ct);
             int W = canvasW / 2, H = canvasH / 2; const double fps = 10;
             var frames = times.Select(t => (int)Math.Round(t * fps)).Distinct().OrderBy(x => x).ToList();
             var select = FfExpr.Sum(frames.Select(f => $"eq(n,{f})").ToList());

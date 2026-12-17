@@ -1,6 +1,6 @@
 {
   "id": "P3",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "name": "バラエティ・テロップ",
   "genre": "エンタメ（日本）",
   "available": true,
@@ -39,7 +39,8 @@
       "tsukkomi",
       "headline",
       "sfx",
-      "counter"
+      "counter",
+      "shout"
     ],
     "look": "variety",
     "caption": {

@@ -1282,7 +1282,7 @@ public sealed class PipelineRunner(PipelineServices s)
         }
         // a final export is made in a staging folder inside the project and published under its final name only once it passed QA and is recorded
         var file = preview ? Path.Combine(project.Directory, "previews", $"{renderId}.mp4") : Path.Combine(StagingDirectory(project, renderId), StagedStem + ".mp4");
-        if (!preview) EnsureInside(ProjectsRootOf(project), file);
+        if (!preview) EnsureInside(project.Directory, file);
         var encodeStep = preview ? "映像と音声を合成しています" : "映像を書き出し、音量を 2 パスで合わせています";
         var toRender = plan; var notes = new List<string>();
         // plans made before proper nouns were stored on them still keep the project's registered nouns whole on screen (render copy only: the plan hash is unchanged)
@@ -1329,7 +1329,7 @@ public sealed class PipelineRunner(PipelineServices s)
                 for (int i = 0; i < thumbs.Count; i++) outputs[$"thumb{i + 1}"] = thumbs[i];
                 var ass = Path.ChangeExtension(file, ".ass"); if (File.Exists(ass)) outputs["ass"] = ass;
                 if (!File.Exists(ass))
-                    await File.WriteAllTextAsync(ass, AssWriter.Write(shown, preset), new UTF8Encoding(false), ct);
+                    await File.WriteAllTextAsync(ass, AssWriter.Write(shown, preset, shoutFont: ShoutFont.Load(s.Ff.FontsDir)), new UTF8Encoding(false), ct);
                 outputs["ass"] = ass;
                 var sourcePaths = plan.Timeline.Select(c => assets[c.AssetId].Path)
                     .Concat(plan.Timeline.Where(c => c.Pip != null).Select(c => assets[c.Pip!.AssetId].Path))
@@ -1412,10 +1412,11 @@ public sealed class PipelineRunner(PipelineServices s)
 
     /// <summary>
     /// Publishes a staged final export (NFR-REL-01, FR-EXP-05⑥): under the store lock it re-checks the plan, picks a file name no other file in the
-    /// export folder uses (<paramref name="baseName"/>, then <c>_2</c>, <c>_3</c> …), records the render and removes its queue entry in one transaction,
+    /// export folder uses (the short's project/rank/title or <paramref name="baseName"/>, then <c>_2</c>, <c>_3</c> …),
+    /// records the render and removes its queue entry in one transaction,
     /// then moves the files to their final names (never overwriting). A crash after the record is written is finished on the next start (<see cref="RollForwardStaging"/>).
     /// </summary>
-    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null)
+    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null, int? rank = null)
     {
         var project = s.Store.Get<Project>(Kinds.Project, plan.ProjectId) ?? throw new PipelineException("E-NOT-FOUND", "プロジェクトがありません");
         var staging = StagingDirectory(project, staged.Id);
@@ -1424,10 +1425,12 @@ public sealed class PipelineRunner(PipelineServices s)
             return s.Store.Atomic(() =>
             {
                 EnsureCurrentPlan(plan);
-                var dir = ExportDirectory(project, s.Presets[plan.Preset.Id], patternName);
-                EnsureInside(ProjectsRootOf(project), Path.Combine(dir, baseName + ".mp4"));
+                var preset = s.Presets[plan.Preset.Id];
+                var dir = ExportDirectory(project, preset, patternName);
+                var namedBase = preset.Short && plan.Series == null ? ShortExportBaseName(project, plan, rank) : baseName;
+                EnsureInside(ArtifactsDirectory(project), Path.Combine(dir, namedBase + ".mp4"));
                 Directory.CreateDirectory(dir);
-                var stem = UniqueStem(dir, baseName);
+                var stem = UniqueStem(dir, namedBase);
                 var from = Path.Combine(staging, StagedStem);
                 var to = Path.Combine(dir, stem);
                 string Final(string p) => p.StartsWith(from, StringComparison.OrdinalIgnoreCase) ? to + p[from.Length..] : p;
@@ -1504,14 +1507,90 @@ public sealed class PipelineRunner(PipelineServices s)
         if (!p.StartsWith(r, StringComparison.OrdinalIgnoreCase)) throw new PipelineException("E-PATH", "プロジェクトフォルダの外には書き込めません");
     }
 
-    /// <summary>The projects folder: project folders are created directly under it, and so are the pattern folders of the finished videos.</summary>
+    /// <summary>The projects folder: project folders are created directly under it (earlier versions also put the pattern folders of finished videos there).</summary>
     public static string ProjectsRootOf(Project project) =>
         Path.GetDirectoryName(Path.GetFullPath(project.Directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
         ?? throw new PipelineException("E-PATH", "プロジェクトフォルダの場所を特定できません");
 
-    /// <summary>Finished videos go to "&lt;projects folder&gt;/&lt;pattern name as shown on screen&gt;/", all files side by side.
+    public const string ArtifactsFolder = "Artifacts";
+
+    /// <summary>Every finished video of a project lives in its own folder, so removing the project folder removes them too.</summary>
+    public static string ArtifactsDirectory(Project project) => Path.Combine(project.Directory, ArtifactsFolder);
+
+    /// <summary>Finished videos go to "&lt;project folder&gt;/Artifacts/&lt;pattern name as shown on screen&gt;/", all files side by side.
     /// <paramref name="displayName"/> is the name the UI shows in its current language; without it the preset's own name is used.</summary>
-    public static string ExportDirectory(Project project, Preset preset, string? displayName = null) => Path.Combine(ProjectsRootOf(project), PatternFolderName(preset, displayName));
+    public static string ExportDirectory(Project project, Preset preset, string? displayName = null) => Path.Combine(ArtifactsDirectory(project), PatternFolderName(preset, displayName));
+
+    /// <summary>Whether <paramref name="fileName"/> is one of the files of the export whose video has the stem <paramref name="stem"/> (video, sidecars, thumbnails).</summary>
+    static bool IsExportFileOf(string stem, string fileName) =>
+        fileName.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) || fileName.StartsWith(stem + "_thumb", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// On start: moves finished videos that earlier versions wrote to "&lt;projects folder&gt;/&lt;pattern name&gt;/" into
+    /// "&lt;project folder&gt;/Artifacts/&lt;pattern name&gt;/" and re-points their records. Never overwrites; an export whose files cannot all be moved
+    /// (a player holds one, a same-named file is already there) is put back and left where it was, and is tried again on the next start.
+    /// Returns the number of exports moved.
+    /// </summary>
+    public static int MoveLegacyExports(Store store, Action<string, Exception>? warn = null)
+    {
+        var moved = 0;
+        var projects = store.List<Project>(Kinds.Project).Where(p => !string.IsNullOrWhiteSpace(p.Directory)).ToList();
+        var projectDirs = projects.Select(p => StorePaths.Normalize(p.Directory)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var project in projects)
+        {
+            if (!Directory.Exists(project.Directory)) continue;
+            var root = StorePaths.Normalize(ProjectsRootOf(project));
+            foreach (var planId in store.Ids(Kinds.EditPlan, project.Id))
+                foreach (var render in store.List<Render>(Kinds.Render, planId).Where(r => r.Kind == "final" && Path.IsPathFullyQualified(r.Path)))
+                {
+                    var from = Path.GetDirectoryName(StorePaths.Normalize(render.Path));
+                    if (from == null || projectDirs.Contains(from) || !string.Equals(Path.GetDirectoryName(from), root, StringComparison.OrdinalIgnoreCase)) continue;
+                    var to = Path.Combine(ArtifactsDirectory(project), Path.GetFileName(from));
+                    try
+                    {
+                        if (!MoveExportFiles(Path.GetFileNameWithoutExtension(render.Path), from, to)) continue;
+                        string Re(string p) => StorePaths.Reroot(p, from, to) ?? p;
+                        store.Put(Kinds.Render, render.Id, planId, render with
+                        {
+                            Path = Re(render.Path),
+                            Outputs = render.Outputs.ToDictionary(kv => kv.Key, kv => Re(kv.Value)),
+                            Commands = render.Commands.Select(c => c.Replace(from, to, StringComparison.OrdinalIgnoreCase)
+                                .Replace(from.Replace('\\', '/'), to.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)).ToList(),
+                        });
+                        moved++;
+                        if (Directory.Exists(from) && !Directory.EnumerateFileSystemEntries(from).Any()) Directory.Delete(from);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { warn?.Invoke(render.Id, ex); }
+                }
+        }
+        return moved;
+    }
+
+    /// <summary>Moves one export's files from <paramref name="from"/> to <paramref name="to"/> all or nothing. False = nothing to re-point (left as it was).</summary>
+    static bool MoveExportFiles(string stem, string from, string to)
+    {
+        var files = Directory.Exists(from) ? Directory.EnumerateFiles(from).Where(f => IsExportFileOf(stem, Path.GetFileName(f))).ToList() : [];
+        // already moved by a run that stopped before re-pointing the record
+        if (files.Count == 0) return Directory.Exists(to) && Directory.EnumerateFiles(to).Any(f => IsExportFileOf(stem, Path.GetFileName(f)));
+        if (files.Any(f => File.Exists(Path.Combine(to, Path.GetFileName(f))))) return false;
+        Directory.CreateDirectory(to);
+        var done = new List<(string From, string To)>();
+        try
+        {
+            foreach (var f in files)
+            {
+                var target = Path.Combine(to, Path.GetFileName(f));
+                File.Move(f, target);
+                done.Add((f, target));
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            foreach (var (src, dst) in done) try { File.Move(dst, src); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
 
     /// <summary>The video file a final export of <paramref name="plan"/> named <paramref name="exportBaseName"/> is written to (its other files sit next to it with the same stem).</summary>
     public string ExportPath(EditPlan plan, string exportBaseName, string? patternName = null) =>
@@ -1552,13 +1631,45 @@ public sealed class PipelineRunner(PipelineServices s)
     public static bool IsReservedDeviceName(string name) =>
         System.Text.RegularExpressions.Regex.IsMatch(name.Split('.')[0].TrimEnd(), @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-    public static string ExportBaseName(Project project, EditPlan plan, int rank)
+    static string ExportProjectName(Project project)
     {
         var safe = new string(project.Name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) || ch is '.' ? '_' : ch).ToArray()).Trim();
-        if (safe.Length == 0) safe = "video";
+        return safe.Length == 0 ? "video" : safe;
+    }
+
+    public static string ExportBaseName(Project project, EditPlan plan, int rank)
+    {
+        var safe = ExportProjectName(project);
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
         if (plan.Series is { } se) return $"{safe}_{plan.Preset.Id}_{se.Part:D2}{se.Label}_{stamp}";
         return $"{safe}_{plan.Preset.Id}_{rank}_{stamp}";
+    }
+
+    string ShortExportBaseName(Project project, EditPlan plan, int? rank)
+    {
+        var candidate = plan.Provenance.CandidateId is { } id ? s.Store.Get<Candidate>(Kinds.Candidate, id) : null;
+        var prefix = $"{ExportProjectName(project)}-{rank ?? candidate?.Rank ?? 1:D2}-";
+        var title = PostCopy.BodyTitle(plan);
+        if (title.Length == 0 && candidate != null)
+            title = Masking.MaskText(string.IsNullOrWhiteSpace(candidate.Headline) ? candidate.HookText : candidate.Headline, MaskWordsFor(plan));
+        var safe = new string(title.Select(ch => char.IsControl(ch) || "<>:\"/\\|?*".Contains(ch) ? '_' : ch).ToArray()).Trim().TrimEnd('.', ' ');
+        if (safe.Length == 0) safe = VideoLanguages.Text(plan.Language, "タイトルなし", "Untitled", "无标题", "제목 없음");
+        // Leave room for sidecar extensions and collision suffixes within a 255-byte file name.
+        int remaining = 230 - Encoding.UTF8.GetByteCount(prefix);
+        var suffix = new StringBuilder();
+        var elements = System.Globalization.StringInfo.GetTextElementEnumerator(safe);
+        while (elements.MoveNext())
+        {
+            var element = elements.GetTextElement();
+            int bytes = Encoding.UTF8.GetByteCount(element);
+            if (bytes > remaining) break;
+            suffix.Append(element);
+            remaining -= bytes;
+        }
+        var shortened = suffix.ToString().TrimEnd('.', ' ');
+        if (shortened.Length == 0)
+            throw new PipelineException("E-PATH", "タイトルを付けるとファイル名が長すぎます。プロジェクト名を短くしてから書き出してください");
+        return prefix + shortened;
     }
 
     List<string> MaskWordsFor(EditPlan plan) =>

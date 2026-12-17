@@ -203,6 +203,7 @@ QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_ha
 | set_chapter_title / set_program_name | 前者为 target（`agenda:N` / `scene:N` / `series:N`）和 text，后者为 text（最多 30 字） |
 | set_proper_nouns | text（每行一个词，最多 100 条、每条 30 字） |
 | set_sfx_event / delete_sfx_event | target＝音效编号（从 0 开始）。前者 value＝音量（dB，−30～+6） |
+| set_shout | target（字幕 ID）、enabled。将综艺（P1・P3）字幕作为吐槽改为大号字体，并在开头加音效（关闭则移除） |
 | approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | 快讯条项目：target、enabled、text |
 | set_demo_title / set_demo_step | 演示视频的标题／以步骤编号为 target 的标题（最多 30 字） |
 | adjust | edge=start/end、delta。界面中开始 +1＝前一句，结束 +1＝后一句 |

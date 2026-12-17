@@ -196,10 +196,18 @@ try {
     const panelBox = await panel.boundingBox();
     check(panelBox.x + panelBox.width <= width, `Telop panel fits the viewport at ${width}px`);
     const qa = await page.locator('.qa-panel').boundingBox();
-    check(width > 1240 ? qa.x < panelBox.x : qa.y < panelBox.y, `QA actions precede the telop panel at ${width}px`);
+    check(width > 900 ? qa.x < panelBox.x : qa.y < panelBox.y, `QA actions precede the telop panel at ${width}px`);
     const bulkBox = await panel.locator('#approveAll').boundingBox();
     const tableBox = await list.boundingBox();
     check(Math.abs(bulkBox.x - tableBox.x) < 2, `Bulk actions start at the left edge at ${width}px`);
+    const time = list.locator('input.telop-time').first();
+    check(await time.evaluate(input => {
+      const style = getComputedStyle(input);
+      const canvas = document.createElement('canvas').getContext('2d');
+      canvas.font = `${style.fontSize} ${style.fontFamily}`;
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      return input.clientWidth - padding >= canvas.measureText('12.34').width;
+    }), `Time fields have room to display seconds and hundredths at ${width}px`);
     for (const [action, input] of [['[data-approve="t"]', 'input.telop[data-id="t"]'], ['[data-approve-card="card"]', 'input.card-text[data-id="card"]']]) {
       const button = list.locator(action);
       check((await button.boundingBox()).x < (await list.locator(input).boundingBox()).x, `Row action ${action} is left of the editor at ${width}px`);

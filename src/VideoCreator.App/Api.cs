@@ -1959,13 +1959,11 @@ public static class Api
         return r;
     }
 
-    /// <summary>Why <paramref name="name"/> cannot be the folder of project <paramref name="self"/> (null = free): another project, a pattern folder of finished videos or any existing item already has that name.</summary>
+    /// <summary>Why <paramref name="name"/> cannot be the folder of project <paramref name="self"/> (null = free): another project or any existing item already has that name.</summary>
     static string? FolderNameConflict(Runtime rt, string root, string name, string? self)
     {
         var folder = ProjectFolderName(name);
         var target = Path.Combine(root, folder);
-        if (rt.Presets.Values.Any(p => string.Equals(PipelineRunner.PatternFolderName(p), folder, StringComparison.OrdinalIgnoreCase)))
-            return "このプロジェクト名は、書き出した動画のフォルダー名と同じため使えません。別の名前にしてください";
         var other = rt.Store.List<Project>(Kinds.Project).FirstOrDefault(o => o.Id != self && !string.IsNullOrWhiteSpace(o.Directory)
             && string.Equals(StorePaths.Normalize(o.Directory), StorePaths.Normalize(target), StringComparison.OrdinalIgnoreCase));
         if (other != null) return $"同じ名前のフォルダーを使うプロジェクト「{other.Name}」があります。別の名前にしてください";

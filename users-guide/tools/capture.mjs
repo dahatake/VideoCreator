@@ -36,8 +36,8 @@ const titles = {
   'screen-progress': L('手順 2 自動編集の分析（進み具合）', 'Step 2 Automatic edit analysis (progress)', '2단계 자동 편집 분석(진행 상황)', '步骤 2 自动编辑分析（进度）'),
   'screen-candidates': L('手順 3 確認・修正：候補の一覧', 'Step 3 Review and edit: candidate list', '3단계 확인·수정: 후보 목록', '步骤 3 检查与修改：候选列表'),
   'screen-series': L('シリーズの候補（前編・後編）', 'Series candidates (part 1 and part 2)', '시리즈 후보(전편·후편)', '系列候选（上篇与下篇）'),
-  'screen-review': L('確認・修正：モニター・インスペクター・タイムライン', 'Review: monitor, inspector and timeline', '확인·수정: 모니터·인스펙터·타임라인', '检查与修改：监视器、检查器与时间线'),
-  'screen-review-panels': L('確認・修正：音・区間・承認・自動チェック', 'Review: sound, range, approval and automatic check', '확인·수정: 소리·구간·승인·자동 검사', '检查与修改：声音、区间、批准与自动检查'),
+  'screen-review': L('確認・修正：プレビュー・承認・インスペクター・タイムライン', 'Review: preview, approval, inspector and timeline', '확인·수정: 미리 보기·승인·인스펙터·타임라인', '检查与修改：预览、批准、检查器与时间线'),
+  'screen-review-panels': L('確認・修正：タイムライン下の3つのパネル', 'Review: three panels below the timeline', '확인·수정: 타임라인 아래의 세 패널', '检查与修改：时间线下方的三个面板'),
   'screen-telops': L('確認・修正：テロップ・場面転換の表', 'Review: telop and scene-change table', '확인·수정: 자막·장면 전환 표', '检查与修改：字幕与场景转换表'),
   'screen-review-ai': L('確認・修正：AI の分析結果', 'Review: AI analysis results', '확인·수정: AI 분석 결과', '检查与修改：AI 分析结果'),
   'screen-export': L('手順 4 成果物：書き出しの完了画面', 'Step 4 Deliverables: export finished', '4단계 결과물: 내보내기 완료 화면', '步骤 4 成果：导出完成画面'),
@@ -236,15 +236,16 @@ try {
   await page.waitForTimeout(800);
   const timeline = await docBox('section.nle-timeline');
   await shot('screen-review', ['#videoSel', '#nextVideo', '.safe-toggle', '#pv', '.tl-transport', '#repreview', '#inspector',
-    '.tl-tools', '.tl-heads', '.tl-lane.tl-t1', '.tl-lane.tl-v1', '.tl-navigation'],
+    '.tl-tools', '.tl-heads', '.tl-lane.tl-t1', '.tl-lane.tl-v1', '.tl-navigation', '.nle-approval'],
     { clip: { x: 0, y: 160, width: 1440, height: timeline.bottom - 160 + 16 } });
-  const left = await docBox('section.card:has(#approveNext)'), qa = await docBox('section.qa-panel');
-  await shot('screen-review-panels', ['section.card:has(#approveNext) details', '#bgmSel', '#sfxSw', 'section.card:has(#approveNext) details:nth-of-type(2)',
-    '[data-adj]', '#review-approval', '#approveNext', '#approveBack', '#export', '#qaApproveAll', '#qaRepair', 'section.qa-panel details.qa-passed'],
+  const left = await docBox('.audio-panel'), qa = await docBox('.qa-panel');
+  await shot('screen-review-panels', ['.audio-panel > summary', '#bgmSel', '#sfxSw', '.audio-panel > .stack > details:nth-of-type(2)',
+    '[data-adj]', '.audio-panel > .stack > details:first-of-type', '.qa-panel > summary', '#qaApproveAll', '#qaRepair',
+    '.qa-panel .qa-passed', '.telop-panel > summary'],
     { clip: { x: 0, y: left.y - 16, width: 1440, height: Math.max(left.bottom, qa.bottom) - left.y + 32 } });
-  const telop = await docBox('section.telop-panel'), opt = await docBox('section.opt-panel');
-  await shot('screen-telops', ['section.telop-panel .telop-bulk', 'section.telop-panel table.list thead', 'section.telop-panel table.list tbody tr fluent-switch',
-    'section.telop-panel table.list tbody tr input[type="number"]', 'input.telop', '.evidence-select', 'section.telop-panel .telop-search'],
+  const telop = await docBox('.telop-panel'), opt = await docBox('section.opt-panel');
+  await shot('screen-telops', ['.telop-panel .telop-bulk', '.telop-panel table.list thead', '.telop-panel table.list tbody tr fluent-switch',
+    '.telop-panel table.list tbody tr input[type="number"]', 'input.telop', '.evidence-select', '.telop-panel .telop-search'],
     { clip: { x: telop.x - 16, y: telop.y - 16, width: telop.width + 32, height: Math.min(opt.y - telop.y + 8, 1100) } });
   await shot('screen-review-ai', ['#opt-title', 'section.opt-panel > * fluent-button, section.opt-panel fluent-button', '#opt-scenes', '.clip-tr', '#opt-names', '#properNouns', '#opt-sfx'],
     { clip: { x: opt.x - 16, y: opt.y - 16, width: opt.width + 32, height: opt.height + 32 } });

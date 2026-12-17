@@ -196,6 +196,9 @@ public static class TsukkomiService
 /// <summary>① SFX placement and BGM mutes derived from the final telops/timeline (FR-AUD-05..07).</summary>
 public static class SfxPlanner
 {
+    /// <summary>Gain of the hit on a shouted retort (the same sound and level as the editor's tsukkomi).</summary>
+    public const double ShoutHitDb = -3;
+
     public static (List<SfxEvent> Sfx, List<Interval> Mutes) Plan(IReadOnlyList<Clip> clips, IReadOnlyList<Telop> telops, string level, double total)
     {
         var ev = new List<SfxEvent>(); var mutes = new List<Interval>();
@@ -212,6 +215,7 @@ public static class SfxPlanner
                 case TelopType.Emphasis: Add("pop", t.Start, -2); break;
                 case TelopType.Counter: Add("ding", t.Start, -3); break;
                 case TelopType.Tsukkomi when heavy: Add("hit", t.Start, -3); break;
+                case TelopType.Caption when t.Style == "Shout": Add("hit", t.Start, ShoutHitDb); break;
                 case TelopType.Sfx when t.Text == "ドーン": Add("boom", t.Start, -3); mutes.Add(new Interval(Math.Max(0, t.Start - 0.4), t.Start + 0.25)); break;
             }
         }

@@ -2725,7 +2725,8 @@ async function review(epId) {
   const projAssets = (await api(`/api/projects/${plan.project_id}`)).assets;
   const assetName = (aid) => (projAssets.find(a => a.id === aid)?.path ?? aid).split(/[\\/]/).pop();
   let tr = await api(`/api/assets/${plan.audio.master}/transcript`);
-  const capStyle = (await api('/api/presets')).find(x => x.id === plan.preset.id)?.telop?.caption ?? {};
+  const presetTelop = (await api('/api/presets')).find(x => x.id === plan.preset.id)?.telop ?? {};
+  const capStyle = presetTelop.caption ?? {};
   if (gone()) return;
   const pendingWrites = new Set();
   const writeReview = action => {
@@ -2821,8 +2822,7 @@ async function review(epId) {
   const bgmPanel = () => {
     const a = plan.audio, cues = a.bgm_cues ?? [];
     const sfxSw = field(trUi('m526'), `<fluent-switch slot="input" id="sfxSw" ${a.sfx_enabled ? 'checked' : ''}></fluent-switch>`);
-    if (!cues.length) return `<h3>${trUi('m178')}</h3>
-          <div class="row"><label class="caption">BGM <select class="native" id="bgmSel">
+    if (!cues.length) return `<div class="row"><label class="caption">BGM <select class="native" id="bgmSel">
             <option value="none" ${!a.bgm ? 'selected' : ''}>${trUi('m041')}</option>${bgmList.map(b => `<option value="${esc(b.id)}" ${a.bgm === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
             ${sfxSw}</div>
           <p class="caption">${trUi('m528', [a.sfx?.length ?? 0, a.bgm ? ` · BGM ${a.duck ? trUi('m527') : trUi('m330')}` : ''])}</p>`;
@@ -2832,8 +2832,7 @@ async function review(epId) {
     const usable = usableBgm();
     const s15 = qa.map(localizeQa).find(q => q.check_id === 'S-15');
     const depths = (a.duck_spans ?? []).map(d => d.db);
-    return `<h3 id="h-bgm">${trUi('m558')}</h3>
-      <div class="row"><label class="caption">BGM <select class="native" id="bgmSel" ${beat ? 'disabled' : ''}>
+    return `<div class="row"><label class="caption">BGM <select class="native" id="bgmSel" ${beat ? 'disabled' : ''}>
         <option value="none" ${!on ? 'selected' : ''}>${trUi('m041')}</option>
         <option value="scene" ${on && !single ? 'selected' : ''}>${trUi('m559')}</option>
         ${usable.map(b => `<option value="${esc(b.id)}" ${on && single && cues[0].track === b.id ? 'selected' : ''}>${trUi('m530', [esc(b.name)])}</option>`).join('')}</select></label>
@@ -2862,7 +2861,7 @@ async function review(epId) {
       <p class="caption">${trUi('m560', [a.sfx?.length ?? 0])}</p>`;
   };
 
-  // ---- 自動チェック panel (right column): findings on the rendered-file timeline, recommended fix, Copilot auto-repair ----
+  // ---- 自動チェック panel: findings on the rendered-file timeline, recommended fix, Copilot auto-repair ----
   const totalDur = () => plan.timeline.reduce((a, c) => a + (c.src_out - c.src_in) / (c.speed || 1), 0) + active().reduce((a, i) => a + i.duration, 0);
   const tc = (x) => `${Math.floor(x / 60)}:${(x % 60).toFixed(1).padStart(4, '0')}`;
   const statusName = { pass: trUi('m027'), fail: trUi('m028'), warn: trUi('m030'), not_run: trUi('m029') };
@@ -2906,7 +2905,7 @@ async function review(epId) {
         <details><summary class="caption">${trUi('m576', [r.skipped.length])}</summary><ul class="qa-changes">${r.skipped.map(s => `<li>${seekBtn(s, s.check_id)}<span><b>${esc(s.check_id)}</b> ${esc(s.target)} <span class="caption">${esc(serverText(s.reason))}</span></span></li>`).join('')}</ul></details>` : ''}
       <p class="caption">${trUi('m577')}</p></div>`;
   };
-  const qaPanel = () => {
+  const qaPanel = (open) => {
     const displayQa = qa.map(localizeQa);
     const reviewed = qa.filter(q => q.status !== 'not_run' && q.review_hash);
     const pending = reviewed.filter(q => !q.review_approval);
@@ -2943,9 +2942,9 @@ async function review(epId) {
     };
     const r = lastRepair;
     const result = !r || issues.some(q => q.check_id === r.scope) ? '' : resultBlock(r);
-    return `<section class="card qa-panel" aria-labelledby="qa-title">
-      <div class="row" style="justify-content:space-between"><h2 id="qa-title">${trUi('m596')}</h2>
-        <div class="row"><span class="qa-count fail">${trUi('m033', [fails])}</span><span class="qa-count warnc">${trUi('m036', [warns])}</span><span class="qa-count pass">${trUi('m597', [passed.filter(q => q.status === 'pass').length])}</span></div></div>
+    return `<details class="card review-panel qa-panel" ${open}>
+      <summary><h2>${trUi('m596')}</h2></summary>
+      <div class="row"><span class="qa-count fail">${trUi('m033', [fails])}</span><span class="qa-count warnc">${trUi('m036', [warns])}</span><span class="qa-count pass">${trUi('m597', [passed.filter(q => q.status === 'pass').length])}</span></div>
       <div class="qa-review">
         <div class="row"><fluent-button id="qaApproveAll" ${reviewed.length && (pending.length || pendingContent) && !approvingQa && !repairing ? '' : 'disabled'}>${trUi('m598', [pending.length ? trUi('m587', [pending.length]) : ''])}</fluent-button>
           <span class="caption" id="qaApprovalCount">${trUi('m599', [reviewed.length - pending.length, reviewed.length])}</span></div>
@@ -2960,14 +2959,17 @@ async function review(epId) {
       <div id="qaRepairMsg">${result}</div>
       ${issues.length ? `<ul class="qa-issues">${issues.map(issueCard).join('')}</ul>` : ''}
       ${passed.length ? `<details class="qa-passed"><summary class="caption">${trUi('m595', [passed.length])}</summary>${passed.map(q => `<div data-check="${esc(q.check_id)}">${qaList([q])}${approvalControl(q)}</div>`).join('')}</details>` : ''}
-    </section>`;
+    </details>`;
   };
   const focusTarget = (target, kind, scroll = true) => {
     $$('tr.qa-hit').forEach(tr => tr.classList.remove('qa-hit'));
     const row = kind === 'telop' ? $(`tr[data-telop="${CSS.escape(target)}"]`) : kind === 'insert' ? $(`tr[data-insert="${CSS.escape(target)}"]`) : null;
     if (!row) return;
     row.classList.add('qa-hit');
-    if (scroll) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (scroll) {
+      row.closest('.telop-panel').open = true;
+      row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
   };
   // the timeline block of a finding / table row (telop, insert or clip)
   const keyOf = (kind, target) => ({
@@ -2991,7 +2993,7 @@ async function review(epId) {
       lastRepair = { ...r.repair, scope: checkIds ? checkIds[0] : null };
     } catch (e) { lastRepair = null; repairing = false; draw(); $('#qaRepairMsg').innerHTML = errorBar(e); return; }
     repairing = false; draw();
-    const res = $('.qa-panel .qa-result');
+    const res = $('.qa-panel[open] .qa-result');
     if (res) { res.scrollIntoView({ block: 'nearest' }); res.focus({ preventScroll: true }); }
   };
   const wireQaPanel = () => {
@@ -3120,7 +3122,7 @@ async function review(epId) {
       lastOpt = { ...r.repair, section }; lastRepair = null;
     } catch (e) { lastOpt = null; optimizing = null; draw(); $('#optMsg').innerHTML = errorBar(e); return; }
     optimizing = null; draw();
-    const res = $('#optMsg .qa-result');
+    const res = $('.telop-panel[open] #optMsg .qa-result');
     if (res) { res.scrollIntoView({ block: 'nearest' }); res.focus({ preventScroll: true }); }
   };
 
@@ -3260,6 +3262,7 @@ async function review(epId) {
         <label class="insp-field"><span class="caption">${trUi('insp.bodyEnd')}</span><input type="number" class="native insp-time" value="${t.end.toFixed(2)}" min="0" step="0.1"></label></div>
       <div class="row">${t.approved ? '' : `<fluent-button size="small" appearance="primary" id="inspApprove">${trUi('m524')}</fluent-button>`}
         ${field(trUi('m646'), `<fluent-switch slot="input" id="inspEnabled" ${t.enabled ? 'checked' : ''}></fluent-switch>`)}</div>
+      ${t.type === 'caption' && ((presetTelop.types ?? []).includes('shout') || t.style === 'Shout') ? `<div class="row">${field(trUi('insp.shout'), `<fluent-switch slot="input" id="inspShout" ${t.style === 'Shout' ? 'checked' : ''}></fluent-switch>`)}</div><p class="caption">${trUi('insp.shoutHint')}</p>` : ''}
       <p class="caption"><span class="${w > limit && t.type !== 'headline' ? 'warn' : ''}">${trUi('insp.chars', [w, limit])}</span>${t.type === 'caption' ? ` · <span class="${cps > maxCps ? 'warn' : ''}">${trUi('insp.cps', [cps.toFixed(1), maxCps])}</span>` : ''}</p>
       ${evidence ? `<p class="caption evidence">${esc(evidence)}</p>` : ''}
       ${findingsBlock('telop', t.id)}
@@ -3330,6 +3333,7 @@ async function review(epId) {
     times.forEach(inp => inp.addEventListener('change', () => patch([{ op: 'set_telop_time', target: id, value: Number(times[0].value), value2: Number(times[1].value) }], msg)));
     on('#inspApprove', 'click', () => patch([{ op: 'approve', target: id }], msg));
     on('#inspEnabled', 'change', (e) => patch([{ op: 'set_enabled', target: id, enabled: e.target.checked }], msg));
+    on('#inspShout', 'change', (e) => patch([{ op: 'set_shout', target: id, enabled: e.target.checked }], msg));
     on('.insp-card', 'change', (e) => { stale = true; patch([{ op: 'replace_card_text', target: id, text: e.target.value }], msg); });
     on('#inspApproveCard', 'click', () => patch([{ op: 'approve_card', target: id }], msg));
     on('#inspInsEnabled', 'change', (e) => { stale = true; patch([{ op: 'set_insert_enabled', target: id, enabled: e.target.checked }], msg); });
@@ -3359,6 +3363,7 @@ async function review(epId) {
     const focusedKey = document.activeElement?.closest?.('.nle-timeline .tl-item')?.dataset.key;
     const tlModel = buildTimeline(plan, tlContext());
     // Snapshot the current view at redraw time, not when the save starts.
+    const panelOpen = (selector) => !tl || $(selector, main)?.open !== false ? 'open' : '';
     const listSelector = '.telop-panel > .scroll';
     const oldList = tl && $(listSelector, main);
     const scroll = oldList ? { pageTop: window.scrollY, listTop: oldList.scrollTop } : null;
@@ -3379,37 +3384,46 @@ async function review(epId) {
             <div class="row nle-monitor-actions"><fluent-button id="repreview" ${stale ? 'appearance="primary"' : ''}>${trUi('m648')}</fluent-button></div>
             <div id="pvMsg"></div>
           </section>
-          <section class="card nle-inspector" id="inspector" aria-labelledby="insp-title">${inspectorHtml()}</section>
+          <div class="nle-side">
+            <section class="card stack nle-approval" aria-labelledby="nle-approval-title">
+              <h2 id="nle-approval-title">${trUi('review.approval')}</h2>
+              <div id="review-approval">${approvalBadge(approval)}</div>
+              ${finalStale ? info(trUi('m626'), 'warning') : ''}
+              ${multi ? `<fluent-button appearance="primary" id="approveNext" ${dis}>${nextTodo ? trUi('m627', [esc(videoName(nextTodo))]) : trUi('m628')}</fluent-button>
+              <fluent-button id="approveBack" ${dis}>${trUi('m629')}</fluent-button>
+              <fluent-button appearance="subtle" id="export" ${dis}>${trUi('m630')}</fluent-button>
+              <p class="caption">${trUi('m631')}</p>`
+              : `<fluent-button appearance="primary" id="export" ${dis}>${trUi('m633')}</fluent-button>
+              ${me ? `<fluent-button id="approveBack" ${dis}>${trUi('m632')}</fluent-button>` : ''}`}
+              ${hardFail ? `<span class="caption fail">${trUi('m634')}</span>` : ''}
+              <div id="reviewActionMsg"></div>
+            </section>
+            <section class="card nle-inspector" id="inspector" aria-labelledby="insp-title">${inspectorHtml()}</section>
+          </div>
         </div>
         ${timelineHtml(tlModel, tlState)}
       </div>
-      <div class="grid cols-review with-qa" style="align-items:start">
-        <section class="card stack">
-          <p class="caption">${trUi('m649', [plan.series ? `${esc(plan.series.label)}（${plan.series.part}/${plan.series.parts}）· ` : '', (() => { const d = plan.timeline.reduce((a, c) => a + (c.src_out - c.src_in) / (c.speed || 1), 0); const all = d + active().reduce((a, i) => a + i.duration, 0); const f = (x) => x >= 180 ? fmt(x) : trUi('m519', [x.toFixed(1)]); return all - d > 0.01 ? trUi('m611', [f(d), f(all)]) : f(d); })(), plan.timeline.length, plan.telops.filter(t => t.enabled).length])}</p>
-          ${plan.series?.chapters?.length ? `<details><summary class="caption">${trUi('m612', [plan.series.chapters.length])}</summary><ul class="notes">${plan.series.chapters.map(ch => `<li>${fmt(ch.start)} ${esc(ch.title)}</li>`).join('')}</ul></details>` : ''}
-          <details><summary class="caption">${trUi('m650')}</summary>
-            <ul class="notes">${plan.timeline.map(c => `<li>${trUi('m618', [esc(c.clip_id), esc(assetName(c.asset_id)), c.role !== 'body' ? `（${esc(roleName[c.role] ?? c.role)}）` : '', ((c.src_out - c.src_in) / (c.speed || 1)).toFixed(1), c.speed && c.speed !== 1 ? trUi('m613', [c.speed]) : '', c.reframe?.mode === 'face' ? trUi('m614') : '', c.reframe?.mode === 'screen' ? (c.reframe.crop_w ? trUi('m615') : trUi('m616')) : '', c.pip ? trUi('m617', [esc(assetName(c.pip.asset_id))]) : ''])}</li>`).join('')}</ul></details>
-          ${bgmPanel()}
-          <details><summary class="caption">${trUi('m651')}</summary>
-            <p class="caption">${trUi('m652')}</p>
-            <div class="words">${tr.words.filter(w => plan.timeline.some(c => (w.t0 + w.t1) / 2 >= (c.audio_in ?? c.src_in) && (w.t0 + w.t1) / 2 <= (c.audio_in ?? c.src_in) + (c.src_out - c.src_in))).map(w => `<input class="native wd" data-id="${esc(w.id)}" value="${esc(w.text)}" size="${Math.max(2, [...w.text].length + 1)}" maxlength="30" aria-label="${trUi('m619', [esc(w.text)])}">`).join('')}</div></details>
-          ${plan.series ? `<p class="caption">${trUi('m620')}</p>` : `<h3>${trUi('m621')}</h3>
-          <div class="row"><fluent-button size="small" data-adj="start:1">${trUi('m622')}</fluent-button><fluent-button size="small" data-adj="start:-1">${trUi('m623')}</fluent-button></div>
-          <div class="row"><fluent-button size="small" data-adj="end:-1">${trUi('m624')}</fluent-button><fluent-button size="small" data-adj="end:1">${trUi('m625')}</fluent-button></div>`}
-          <div id="review-approval">${approvalBadge(approval)}</div>
-          ${finalStale ? info(trUi('m626'), 'warning') : ''}
-          ${multi ? `<fluent-button appearance="primary" id="approveNext" ${dis}>${nextTodo ? trUi('m627', [esc(videoName(nextTodo))]) : trUi('m628')}</fluent-button>
-          <fluent-button id="approveBack" ${dis}>${trUi('m629')}</fluent-button>
-          <fluent-button appearance="subtle" id="export" ${dis}>${trUi('m630')}</fluent-button>
-          <p class="caption">${trUi('m631')}</p>`
-          : `<fluent-button appearance="primary" id="export" ${dis}>${trUi('m633')}</fluent-button>
-          ${me ? `<fluent-button id="approveBack" ${dis}>${trUi('m632')}</fluent-button>` : ''}`}
-          ${hardFail ? `<span class="caption fail">${trUi('m634')}</span>` : ''}
-          <div id="msg"></div>
-        </section>
-        ${qaPanel()}
-        <section class="card telop-panel" aria-labelledby="telop-title">
-          <h2 id="telop-title">${trUi('m653')}</h2>
+      <div id="msg" class="review-edit-message"></div>
+      <div class="grid cols-review">
+        <details class="card review-panel audio-panel" ${panelOpen('.audio-panel')}>
+          <summary><h2 id="h-bgm">${trUi('m558')}</h2></summary>
+          <div class="stack">
+            <p class="caption">${trUi('m649', [plan.series ? `${esc(plan.series.label)}（${plan.series.part}/${plan.series.parts}）· ` : '', (() => { const d = plan.timeline.reduce((a, c) => a + (c.src_out - c.src_in) / (c.speed || 1), 0); const all = d + active().reduce((a, i) => a + i.duration, 0); const f = (x) => x >= 180 ? fmt(x) : trUi('m519', [x.toFixed(1)]); return all - d > 0.01 ? trUi('m611', [f(d), f(all)]) : f(d); })(), plan.timeline.length, plan.telops.filter(t => t.enabled).length])}</p>
+            ${plan.series?.chapters?.length ? `<details><summary class="caption">${trUi('m612', [plan.series.chapters.length])}</summary><ul class="notes">${plan.series.chapters.map(ch => `<li>${fmt(ch.start)} ${esc(ch.title)}</li>`).join('')}</ul></details>` : ''}
+            <details><summary class="caption">${trUi('m650')}</summary>
+              <ul class="notes">${plan.timeline.map(c => `<li>${trUi('m618', [esc(c.clip_id), esc(assetName(c.asset_id)), c.role !== 'body' ? `（${esc(roleName[c.role] ?? c.role)}）` : '', ((c.src_out - c.src_in) / (c.speed || 1)).toFixed(1), c.speed && c.speed !== 1 ? trUi('m613', [c.speed]) : '', c.reframe?.mode === 'face' ? trUi('m614') : '', c.reframe?.mode === 'screen' ? (c.reframe.crop_w ? trUi('m615') : trUi('m616')) : '', c.pip ? trUi('m617', [esc(assetName(c.pip.asset_id))]) : ''])}</li>`).join('')}</ul></details>
+            ${bgmPanel()}
+            <details><summary class="caption">${trUi('m651')}</summary>
+              <p class="caption">${trUi('m652')}</p>
+              <div class="words">${tr.words.filter(w => plan.timeline.some(c => (w.t0 + w.t1) / 2 >= (c.audio_in ?? c.src_in) && (w.t0 + w.t1) / 2 <= (c.audio_in ?? c.src_in) + (c.src_out - c.src_in))).map(w => `<input class="native wd" data-id="${esc(w.id)}" value="${esc(w.text)}" size="${Math.max(2, [...w.text].length + 1)}" maxlength="30" aria-label="${trUi('m619', [esc(w.text)])}">`).join('')}</div></details>
+            ${plan.series ? `<p class="caption">${trUi('m620')}</p>` : `<h3>${trUi('m621')}</h3>
+            <div class="row"><fluent-button size="small" data-adj="start:1">${trUi('m622')}</fluent-button><fluent-button size="small" data-adj="start:-1">${trUi('m623')}</fluent-button></div>
+            <div class="row"><fluent-button size="small" data-adj="end:-1">${trUi('m624')}</fluent-button><fluent-button size="small" data-adj="end:1">${trUi('m625')}</fluent-button></div>`}
+          </div>
+        </details>
+        ${qaPanel(panelOpen('.qa-panel'))}
+        <details class="card review-panel telop-panel" ${panelOpen('.telop-panel')}>
+          <summary><h2>${trUi('m653')}</h2></summary>
           <div class="row telop-bulk">${plan.telops.some(t => t.type === 'tsukkomi' && !t.approved) || (plan.inserts ?? []).some(i => isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveAll">${trUi('m635')}</fluent-button>` : ''}${(plan.inserts ?? []).some(i => i.kind === 'card' && !isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveCards">${trUi('m636')}</fluent-button>` : ''}${optBtn('telops')}</div>
           ${textSearchMarkup()}
           <div class="row">${filterTypes.filter(t => itemsOf(t).length || ['caption', 'emphasis', 'headline'].includes(t)).map(t => field(typeLabel[t], `<fluent-switch slot="input" data-type="${t}" ${itemsOf(t).some(x => x.enabled) || !itemsOf(t).length ? 'checked' : ''}></fluent-switch>`)).join('')}</div>
@@ -3443,11 +3457,13 @@ async function review(epId) {
           </tbody></table></div>
           ${tickerPanel()}
           ${analysisPanel()}
-        </section>
+        </details>
       </div>`;
     main.onkeydown = (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && event.target.closest?.('.telop-panel')) {
+      const panel = event.target.closest?.('.telop-panel');
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && panel) {
         event.preventDefault();
+        panel.open = true;
         $('#telopFind')?.focus();
         $('#telopFind')?.select();
       }
@@ -3541,7 +3557,7 @@ async function review(epId) {
     const approveThen = async (go) => {
       const btns = ['#approveNext', '#approveBack', '#export'].map(s => $(s)).filter(Boolean);
       btns.forEach(b => b.setAttribute('disabled', ''));
-      $('#msg').innerHTML = '';
+      $('#reviewActionMsg').innerHTML = '';
       try {
         // approval is bound to the current plan hash; re-approving an up-to-date approval is skipped
         if (!approval || approval.stale) {
@@ -3550,7 +3566,11 @@ async function review(epId) {
         }
         await go();
       }
-      catch (e) { $('#msg').innerHTML = errorBar(e) + (e.detail ? qaList(e.detail) : ''); btns.forEach(b => b.removeAttribute('disabled')); }
+      catch (e) {
+        if (gone()) return;
+        $('#reviewActionMsg').innerHTML = errorBar(e) + (e.detail ? qaList(e.detail) : '');
+        btns.forEach(b => b.removeAttribute('disabled'));
+      }
     };
     $('#videoSel')?.addEventListener('change', (e) => { location.hash = `#/ep/${e.target.value}`; });
     // re-read the queue after approving: other videos may have been approved since this screen opened

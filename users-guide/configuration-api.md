@@ -201,6 +201,7 @@ PATCH `/editplans/{id}` に `{"ops":[...]}` を送ります。[PlanEditor](../sr
 | set_chapter_title / set_program_name | 前者はtarget（`agenda:N` / `scene:N` / `series:N`）とtext、後者はtext（30文字まで） |
 | set_proper_nouns | text（1行に1語、100件・1件30文字まで） |
 | set_sfx_event / delete_sfx_event | target＝効果音の番号（0始まり）。前者はvalue＝音量（dB、−30〜+6） |
+| set_shout | target（字幕 ID）、enabled。バラエティ（P1・P3）の字幕をツッコミとして大きな書体にし、始まりに効果音を付ける（オフで外す） |
 | approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | 速報帯の項目。target、enabled、text |
 | set_demo_title / set_demo_step | デモ動画のタイトル／ステップ番号をtargetにした題（30文字まで） |
 | adjust | edge=start/end、delta。画面では開始+1＝前の文、終了+1＝後の文 |
