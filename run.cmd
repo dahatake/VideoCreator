@@ -7,6 +7,7 @@ rem   options: --with-copilot (also install GitHub Copilot CLI)  --assign-roles 
 rem            --with-audio-repair (prepare the GPU/CPU audio-repair environment)
 rem            --provision-azure [--azure-location southeastasia] [--azure-env videocreator]  (create the Azure resources with azd)
 rem            --skip-azure  --non-interactive  --no-start
+rem   From Command Prompt or PowerShell: .\run.cmd (also works when current-directory command lookup is disabled).
 setlocal EnableExtensions
 cd /d "%~dp0"
 
@@ -104,7 +105,11 @@ exit /b %RC%
 
 :help
 echo Usage: run.cmd [--setup ^| --check] [--with-copilot] [--with-audio-repair] [--assign-roles] [--provision-azure [--azure-location ^<region^>] [--azure-env ^<name^>]] [--skip-azure] [--non-interactive] [--no-start]
+echo From Command Prompt or PowerShell, run: .\run.cmd
+echo Use the explicit .\ path if cmd does not recognize run.cmd in the current folder.
 exit /b 0
 :help_fail
 echo Usage: run.cmd [--setup ^| --check] [--with-copilot] [--with-audio-repair] [--assign-roles] [--provision-azure [--azure-location ^<region^>] [--azure-env ^<name^>]] [--skip-azure] [--non-interactive] [--no-start]
+echo From Command Prompt or PowerShell, run: .\run.cmd
+echo Use the explicit .\ path if cmd does not recognize run.cmd in the current folder.
 exit /b 2

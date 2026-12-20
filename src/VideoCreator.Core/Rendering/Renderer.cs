@@ -797,7 +797,7 @@ public sealed partial class Renderer(FFmpeg ff)
         if (hasText)
         {
             ass = Path.ChangeExtension(outFile, ".ass");
-            await File.WriteAllTextAsync(ass, AssWriter.Write(plan, preset), new UTF8Encoding(false), ct);
+            await File.WriteAllTextAsync(ass, AssWriter.Write(plan, preset, shoutFont: ShoutFont.Load(ff.FontsDir)), new UTF8Encoding(false), ct);
         }
         var inArgs = inp.Flat.ToList();
         var scratch = new List<string>(inp.Scratch);

@@ -92,7 +92,7 @@ try {
     $ffmpeg = Join-Path $root $ffmpegFile
     foreach ($file in @($natives) + @($ffmpegFile,
         'tools/models/ultraface.onnx', 'tools/models/realesr-animevideov3.onnx',
-        'tools/fonts/MPLUS1p-ExtraBold.ttf', 'tools/fonts/NotoSansCJKsc-Bold.otf',
+        'tools/fonts/MPLUS1p-ExtraBold.ttf', 'tools/fonts/DelaGothicOne-Regular.ttf', 'tools/fonts/NotoSansCJKsc-Bold.otf',
         'tools/fonts/NotoSansCJKkr-Bold.otf', 'tools/models/UltraFace-LICENSE.txt',
         'tools/models/Real-ESRGAN-LICENSE.txt', 'tools/ffmpeg/LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
         'audio-repair/vcrepair/__main__.py', 'audio-repair/requirements.txt',

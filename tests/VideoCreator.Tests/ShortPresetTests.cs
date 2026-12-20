@@ -9,6 +9,7 @@ using VideoCreator.App;
 using VideoCreator.Faces;
 using VideoCreator.Media;
 using VideoCreator.Models;
+using VideoCreator.Pipeline;
 using VideoCreator.Planning;
 using VideoCreator.Presets;
 using VideoCreator.Storage;
@@ -71,6 +72,121 @@ public sealed class ShortPresetTests : IAsyncLifetime
 
     Task<HttpResponseMessage> Start(string[] presets, object options) =>
         _http.PostAsJsonAsync($"/api/projects/{_id}/jobs", new { preset_ids = presets, options }, Ct);
+
+    EditPlan ExportPlan(string presetId = "P12") => new()
+    {
+        EditplanId = "ep-short-export", ProjectId = _id, Preset = Fixtures.Presets[presetId].Ref,
+        Audio = new AudioSpec { Master = "a1" },
+        Provenance = new Provenance { JobId = "j-short-export", CandidateId = "c-short-export" },
+    };
+
+    Render PublishExport(EditPlan plan, int rank = 1)
+    {
+        Rt.Store.Put(Kinds.EditPlan, plan.EditplanId, _id, plan);
+        var project = Rt.Store.Get<Project>(Kinds.Project, _id)!;
+        var id = "r_" + Guid.NewGuid().ToString("N")[..8];
+        var dir = PipelineRunner.StagingDirectory(project, id);
+        Directory.CreateDirectory(dir);
+        var outputs = new Dictionary<string, string>();
+        foreach (var (key, suffix) in new[] { ("mp4", ".mp4"), ("srt", ".srt"), ("editplan", ".editplan.json"),
+            ("metadata", ".metadata.md"), ("thumb1", "_thumb1.png") })
+        {
+            var file = Path.Combine(dir, PipelineRunner.StagedStem + suffix);
+            File.WriteAllText(file, key);
+            outputs[key] = file;
+        }
+        var staged = new Render
+        {
+            Id = id, EditplanId = plan.EditplanId, Kind = "final", Path = outputs["mp4"],
+            PlanHash = EditPlanFingerprint.Of(plan), Outputs = outputs, Commands = [$"ffmpeg -i x {outputs["mp4"]}"],
+        };
+        var baseName = PipelineRunner.ExportBaseName(project, plan, rank);
+        return Rt.CreateRunner().CommitExport(staged, plan, baseName, null, rank: rank);
+    }
+
+    [Theory]
+    [InlineData(1, "修正後のタイトル", "ショート-01-修正後のタイトル")]
+    [InlineData(2, "話題<>:\"/\\|?*\n次の話題", "ショート-02-話題__________次の話題")]
+    [InlineData(12, "  タイトル.  ", "ショート-12-タイトル")]
+    [InlineData(1, "", "ショート-01-冒頭の言葉")]
+    [InlineData(1, " \r\n ", "ショート-01-冒頭の言葉")]
+    public void Short_export_filename_uses_project_two_digit_rank_and_safe_current_title(int rank, string title, string stem)
+    {
+        var plan = ExportPlan() with
+        {
+            Telops = [new() { Id = "hook", Type = TelopType.Hook, Text = "冒頭の言葉" },
+                new() { Id = "headline", Type = TelopType.Headline, Text = title }],
+        };
+        Rt.Store.Put(Kinds.Candidate, "c-short-export", "j-short-export", new Candidate
+        {
+            Id = "c-short-export", Rank = rank, Segments = [], Headline = "変更前のタイトル",
+        });
+        var render = PublishExport(plan, rank);
+        Assert.Equal(stem + ".mp4", Path.GetFileName(render.Path));
+        Assert.Equal(render.Path, Rt.Store.Get<Render>(Kinds.Render, render.Id)!.Path);
+        foreach (var (key, path) in render.Outputs)
+        {
+            Assert.StartsWith(stem, Path.GetFileName(path));
+            Assert.Equal(key, File.ReadAllText(path));
+        }
+        Assert.Contains(render.Path, render.Commands[0]);
+    }
+
+    [Theory]
+    [InlineData("秘密の見どころ", "", "●●の見どころ")]
+    [InlineData("", "候補の冒頭", "候補の冒頭")]
+    [InlineData("", "", "タイトルなし")]
+    public void Short_export_without_a_shown_title_uses_the_masked_candidate_or_placeholder(string headline, string hook, string title)
+    {
+        var plan = ExportPlan() with
+        {
+            Telops = [new() { Id = "disabled", Type = TelopType.Headline, Text = "使わないタイトル", Enabled = false }],
+        };
+        Rt.Store.Put(Kinds.Job, "j-short-export", _id, new Job
+        {
+            Id = "j-short-export", ProjectId = _id, PresetIds = ["P12"], Options = new() { MaskWords = ["秘密"] },
+        });
+        Rt.Store.Put(Kinds.Candidate, "c-short-export", "j-short-export", new Candidate
+        {
+            Id = "c-short-export", Rank = 1, Segments = [], Headline = headline, HookText = hook,
+        });
+        var render = PublishExport(plan);
+        Assert.Equal($"ショート-01-{title}.mp4", Path.GetFileName(render.Path));
+    }
+
+    [Theory]
+    [InlineData("P4", false)]
+    [InlineData("P12", true)]
+    public void Short_export_naming_leaves_regular_and_series_filenames_unchanged(string presetId, bool series)
+    {
+        var plan = ExportPlan(presetId) with
+        {
+            Telops = [new() { Id = "headline", Type = TelopType.Headline, Text = "付加しないタイトル" }],
+            Series = series ? new() { Part = 1, Label = "前編", Body = new(0, 30) } : null,
+        };
+        var render = PublishExport(plan);
+        var prefix = series ? "ショート_P12_01前編_" : "ショート_P4_1_";
+        Assert.Matches($"^{prefix}[0-9]{{8}}-[0-9]{{6}}\\.mp4$", Path.GetFileName(render.Path));
+    }
+
+    [Fact]
+    public void Short_export_with_a_long_unicode_title_keeps_both_exports_and_their_sidecars()
+    {
+        var plan = ExportPlan() with
+        {
+            Telops = [new() { Id = "headline", Type = TelopType.Headline, Text = string.Concat(Enumerable.Repeat("見どころ😀", 80)) }],
+        };
+        var first = PublishExport(plan);
+        var second = PublishExport(plan);
+        var stem = Path.GetFileNameWithoutExtension(first.Path);
+        Assert.StartsWith("ショート-01-見どころ😀", stem);
+        Assert.DoesNotContain('\uFFFD', System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(stem)));
+        Assert.Equal(stem + "_2.mp4", Path.GetFileName(second.Path));
+        Assert.Equal(stem + "_2_thumb1.png", Path.GetFileName(second.Outputs["thumb1"]));
+        Assert.All(first.Outputs.Values.Concat(second.Outputs.Values), path => Assert.True(File.Exists(path), path));
+        Assert.All(first.Outputs.Values.Concat(second.Outputs.Values),
+            path => Assert.True(System.Text.Encoding.UTF8.GetByteCount(Path.GetFileName(path)) <= 255, path));
+    }
 
     [Fact]
     public void A_short_preset_must_be_vertical_and_at_most_sixty_seconds()

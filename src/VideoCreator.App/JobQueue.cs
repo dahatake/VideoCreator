@@ -266,7 +266,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 if (request.IncludeTitle && fileTitle == null)
                     log.LogWarning("export {Render} has no usable content title", renderId);
                 // the record and the removal of the queue entry are one transaction: a crash never leaves a finished export queued (it would render again)
-                render = runner.CommitExport(render, plan, baseName, patternName, renderId, fileTitle);
+                render = runner.CommitExport(render, plan, baseName, patternName, renderId, fileTitle: fileTitle, rank: rank);
                 kept = true;
                 Exports[renderId] = Exports[renderId] with { State = "done", Message = "書き出しが完了しました", Progress = 1, Step = null };
             }
@@ -531,6 +531,8 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         }
         try { PipelineRunner.RollForwardStaging(store); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.LogWarning(ex, "could not finish publishing interrupted exports"); }
+        var movedExports = PipelineRunner.MoveLegacyExports(store, (id, ex) => log.LogWarning(ex, "could not move export {Render} into its project's Artifacts folder", id));
+        if (movedExports > 0) log.LogInformation("moved {Count} exports into their projects' Artifacts folders", movedExports);
         ResumeExports();
         await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
         {

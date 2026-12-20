@@ -127,7 +127,9 @@ Choose either:
 
 Both approval and export happen in step Review & edit. Check exported videos in step Deliverables (**View deliverables** in the candidate list); the Deliverables screen never starts an export.
 
-Finished files are saved in a **folder named after the pattern** (the pattern name shown on screen; with the English UI, e.g. `Highlight clip (long → 30 s)`) inside the project storage location (default `Videos\VideoCreator`). In the deliverables list, play/seek each completed final file. Inspect its absolute path; **Copy path** or **Open folder** opens storage. Individual completion screens offer the same operations and final QA.
+Finished files are saved in the **`Artifacts` folder** inside the project's folder (default `Videos\VideoCreator\<project name>`), in a **folder named after the pattern** (the pattern name shown on screen; with the English UI, e.g. `Artifacts\Highlight clip (long → 30 s)`). Deleting the project deletes its finished files too. Videos that earlier versions exported to pattern folders directly under the storage location are moved into each project's `Artifacts` at startup. In the deliverables list, play/seek each completed final file. Inspect its absolute path; **Copy path** or **Open folder** opens storage. Individual completion screens offer the same operations and final QA.
+
+Short-video (P12) filenames use `project-two-digit candidate number-title.mp4` (e.g. `Project-01-Today's highlights.mp4`). The headline edited in Review & edit takes priority, followed by the opening telop and the candidate title. If none is available, the title is “Untitled.” Characters forbidden in filenames become `_`, and long titles are shortened. Regular-video and series naming is unchanged. Sidecars such as subtitles share the same stem; duplicate names get `_2`, etc., to prevent overwrites.
 
 ![Real export-completion screen](images/screen-export.svg)
 
@@ -160,6 +162,8 @@ This is for people who develop or customize the app. You do not need it if you u
 1. Download/extract the repository. Without Git, use GitHub “Code → Download ZIP”; open the extracted folder, not the ZIP.
 2. Double-click [run.cmd](../../run.cmd) in the extracted folder. On first run, the [setup script](../../scripts/setup.ps1) installs whichever of .NET SDK 10, FFmpeg, fonts, models, and Azure CLI are missing, and opens the `az login` screen if you are not signed in. It then builds the current sources and opens your default browser. The app stays in the notification area, so you can close the run.cmd window. To register the app in the Start menu, run `.\install.ps1` in the repository folder instead.
 3. As with the packaged edition, you can save the connection under **Settings → AI connections**. To specify it in startup settings instead, edit the `VideoCreator` section in [appsettings.json](../../src/VideoCreator.App/appsettings.json). This is a section example, not a replacement for the entire file.
+
+In the VS Code terminal, run `.\run.cmd` from the repository folder (the same in Command Prompt and PowerShell). Use `.\run.cmd` if Command Prompt says `run.cmd` is not recognized: the explicit path works even when current-directory command lookup is disabled. You can also run it from VS Code via **Terminal → Run Task → Run VideoCreator (run.cmd)**.
 
 ```json
 {

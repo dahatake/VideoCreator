@@ -66,9 +66,10 @@ public static partial class PostCopy
         return list.OrderBy(c => c.Start).Select(c => c with { Start = Math.Round(c.Start, 3), Title = Masking.MaskText(OneLine(c.Title), mask) }).ToList();
     }
 
-    static string BodyTitle(EditPlan plan)
+    internal static string BodyTitle(EditPlan plan)
     {
-        var t = plan.Telops.FirstOrDefault(x => x.Enabled && x.Type == TelopType.Headline) ?? plan.Telops.FirstOrDefault(x => x.Enabled && x.Type == TelopType.Hook);
+        var t = plan.Telops.FirstOrDefault(x => x.Enabled && x.Type == TelopType.Headline && !string.IsNullOrWhiteSpace(x.Text))
+            ?? plan.Telops.FirstOrDefault(x => x.Enabled && x.Type == TelopType.Hook && !string.IsNullOrWhiteSpace(x.Text));
         return t?.Text.Trim() ?? "";
     }
 

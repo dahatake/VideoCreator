@@ -25,7 +25,8 @@ $exe = if ($windows) { '.exe' } else { '' }
 $required = @(
     "tools/ffmpeg/bin/ffmpeg$exe", "tools/ffmpeg/bin/ffprobe$exe",
     'tools/ffmpeg/LICENSE.txt', 'tools/fonts/MPLUS1p-Bold.ttf',
-    'tools/fonts/MPLUS1p-ExtraBold.ttf', 'tools/fonts/NotoSansCJKsc-Bold.otf',
+    'tools/fonts/MPLUS1p-ExtraBold.ttf', 'tools/fonts/DelaGothicOne-Regular.ttf',
+    'tools/fonts/DelaGothicOne-OFL.txt', 'tools/fonts/NotoSansCJKsc-Bold.otf',
     'tools/fonts/NotoSansCJKkr-Bold.otf', 'tools/fonts/OFL.txt',
     'tools/fonts/NotoSansCJK-LICENSE.txt', 'tools/models/ultraface.onnx',
     'tools/models/realesr-animevideov3.onnx',

@@ -44,7 +44,7 @@ public static class ProjectDeletion
         var owned = projectsRoots.Any(r => OwnsFolder(p, r));
         if (owned)
         {
-            // finished videos live in pattern folders beside the project folder
+            // finished videos live in the project's Artifacts folder (earlier versions: in pattern folders beside the project folder)
             try { JobDeletion.DeleteRecordedFiles(renders, p); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

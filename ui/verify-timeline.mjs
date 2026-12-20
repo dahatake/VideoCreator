@@ -210,7 +210,7 @@ try {
           const b = rect(el); return b.top < r.top || b.bottom > r.bottom + 0.5;
         })) failures.push(`${lane.className}: block outside track`);
       });
-      disjoint(document.querySelectorAll('.nle-top > *'), 'monitor/inspector');
+      disjoint(document.querySelectorAll('.nle-top > *'), 'top panels');
       disjoint([...document.querySelectorAll('.tl-tick:not(.minor)')].filter(el => el.textContent), 'ruler labels');
       disjoint(document.querySelectorAll('.appbar > *'), 'app bar controls');
       disjoint(document.querySelectorAll('.tl-toolbar > *'), 'toolbar');
@@ -218,7 +218,7 @@ try {
       disjoint(document.querySelectorAll('.tl-navigation > *'), 'navigator');
       const navTimes = [...document.querySelectorAll('.tl-navigation .tl-nav-time')];
       disjoint([...navTimes, document.querySelector('.tl-overview')], 'navigator endpoint timecodes');
-      const tl = rect(document.querySelector('.nle-timeline')), qa = rect(document.querySelector('.cols-review.with-qa'));
+      const tl = rect(document.querySelector('.nle-timeline')), qa = rect(document.querySelector('.cols-review'));
       if (overlap(tl, qa)) failures.push('timeline/detail panels');
       const heads = [...document.querySelectorAll('.tl-head')];
       document.querySelectorAll('.tl-lane').forEach((el, n) => {
@@ -229,9 +229,11 @@ try {
     });
     check(violations.length === 0, `${name}: no overlapping blocks, controls or panels; track headers aligned (${violations.join('; ')})`);
   };
-  const [mon, insp, tlb, qaPanel] = [await box('.nle-monitor'), await box('#inspector'), await box('.nle-timeline'), await box('.qa-panel')];
-  check(mon.x < insp.x && Math.abs(mon.y - insp.y) < 2, 'Monitor and inspector sit side by side');
-  check(tlb.y > mon.y + mon.height - 1 && tlb.width > 1300, 'The timeline spans the full width under the monitor');
+  const [mon, actions, insp, tlb, qaPanel] = await Promise.all(['.nle-monitor', '.nle-approval', '#inspector', '.nle-timeline', '.qa-panel'].map(box));
+  check(mon.x < actions.x && Math.abs(mon.y - actions.y) < 2 && actions.y + actions.height <= insp.y,
+    'Approval and inspector are stacked beside the monitor');
+  check(tlb.y > Math.max(mon.y + mon.height, insp.y + insp.height) - 1 && tlb.width > 1300,
+    'The timeline spans the full width under the top panels');
   check(qaPanel.y > tlb.y + tlb.height - 1, 'The detailed panels follow the timeline');
   const heads = await page.locator('.tl-head b').allTextContents();
   check(JSON.stringify(heads) === JSON.stringify(['M', 'T2', 'T1', 'V2', 'V1', 'A1', 'A2', 'A3']), `Tracks in NLE order: ${heads.join(' ')}`);

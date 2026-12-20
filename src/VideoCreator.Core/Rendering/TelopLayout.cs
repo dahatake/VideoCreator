@@ -32,6 +32,8 @@ public static class TelopLayout
             var band = AssWriter.Band(t.Type, p, plan.Canvas);
             double height = fit * 1.5 + 2 * outline + 12;
             double top = band?.Top ?? (t.Type == TelopType.Sfx ? geo.SfxY - height / 2 : geo.HeadlineMarginV);
+            // a shout (§27) is one bottom-anchored line taller than the caption band
+            if (t.Type == TelopType.Caption && t.Style == "Shout" && band is { } cb) top = Math.Min(top, cb.Bottom - (fit * 1.3 + 2 * outline));
             double LeftEdge(int px) => p.Telop.IsVariety && t.Type == TelopType.Tsukkomi ? NarrowLeft(t, px, outline, scaleX, w, geo, plan.Language) : geo.MarginL;
             var original = new Rect(LeftEdge(fit), top, w - geo.MarginR, band?.Bottom ?? top + height);
             if (t.Type == TelopType.Caption && p.Telop.Caption.AvoidFaces && plan.TelopFaces != null)

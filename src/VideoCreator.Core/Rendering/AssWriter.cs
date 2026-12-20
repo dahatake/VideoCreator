@@ -118,6 +118,11 @@ public static partial class AssWriter
         /// <summary>&amp;HBBGGRR: red for emphasis words inside captions; red tsukkomi box; light-cyan headline bar with navy text.</summary>
         public const string KeywordRed = "&H2A2AE8&", BoxRed = "&H001C1CE6", BarCyan = "&H00F5E6A0", BarNavy = "&H00803010";
         public const int LayerHalo = 0, LayerCaption = 1, LayerPunchUnder = 2, LayerPunch = 3, LayerTop = 4, LayerCard = 5;
+        /// <summary>
+        /// Shouted retort (§27): the speaker's caption ≈ 1.29 × (the measured ratio of variety retort telops to captions, §25), one line.
+        /// In Dela Gothic One the size is 192 px: libass draws its glyphs as tall as M PLUS 1p at 160 px (measured 「国」 83 vs 103 px at 160 px).
+        /// </summary>
+        public const int ShoutPx = 160, ShoutFontPx = 192;
     }
 
     /// <summary>
@@ -160,6 +165,7 @@ public static partial class AssWriter
             {
                 "Emph" => (Variety.EmphPx, Variety.EmphOutline, 100), "Hook" => (84, 18, 100), "Headline" => (Variety.HeadlinePx, Variety.HeadlinePad, 100),
                 "Counter" => (96, 10, 100), "Sfx" => (Variety.SfxPx, Variety.SfxOutline, 100), "Tsukkomi" => (Variety.TsukkomiPx, Variety.TsukkomiPad, 100),
+                "Shout" => (Variety.ShoutPx, Variety.CaptionOutline, Variety.CaptionScaleX),
                 _ => (c.FontPx, Variety.CaptionOutline, Variety.CaptionScaleX),
             };
         if (p.Telop.IsCorporate)
@@ -236,8 +242,12 @@ public static partial class AssWriter
         return sb.ToString();
     }
 
-    public static string Write(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement>? layout = null)
+    /// <param name="shoutFont">The display face for shouted retorts (§27); null = they stay in the caption face, only bigger.</param>
+    public static string Write(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement>? layout = null, ShoutFont? shoutFont = null)
     {
+        // a shout is a variety caption; any other look draws it as a plain caption
+        if (!p.Telop.IsVariety && plan.Telops.Any(t => t.Style == "Shout"))
+            plan = plan with { Telops = plan.Telops.Select(t => t.Style == "Shout" ? t with { Style = "Caption" } : t).ToList() };
         layout ??= TelopLayout.Resolve(plan, p);
         // kinsoku outranks everything else: every shown string (captions, telops, cards) is cleaned at its edges before any writer lays it out
         plan = plan with
@@ -248,7 +258,7 @@ public static partial class AssWriter
         var agenda = BuildAgenda(plan, p, layout);
         if (agenda is not null)
             plan = plan with { Telops = plan.Telops.SelectMany(t => AgendaTelops(t, agenda.Start, agenda.End)).ToList() };
-        var ass = p.Telop.IsShort ? WriteShort(plan, p, layout) : p.Telop.IsVariety ? WriteVariety(plan, p, layout) : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout) : WriteStandard(plan, p, layout);
+        var ass = p.Telop.IsShort ? WriteShort(plan, p, layout) : p.Telop.IsVariety ? WriteVariety(plan, p, layout, shoutFont) : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout) : WriteStandard(plan, p, layout);
         ass = AddTicker(ass, plan, p);
         ass = AddSceneDescriptions(ass, plan, p, layout, agenda);
         ass = AddAgenda(ass, plan, agenda);
@@ -259,7 +269,7 @@ public static partial class AssWriter
             ? line.Replace("," + FontName + ",", "," + font + ",", StringComparison.Ordinal) : line));
     }
 
-    static string WriteVariety(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout)
+    static string WriteVariety(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, ShoutFont? shoutFont)
     {
         var c = p.Telop.Caption; int sx = Variety.CaptionScaleX; var g = Geo(p, plan.Canvas);
         var sb = new StringBuilder();
@@ -290,15 +300,17 @@ public static partial class AssWriter
         {
             var placement = layout[t.Id];
             if (placement.Bounds == null) continue;
-            bool caption = t.Type == TelopType.Caption;
+            bool caption = t.Type == TelopType.Caption, shout = caption && t.Style == "Shout";
             var layer = t.Type is TelopType.Hook or TelopType.Headline ? Variety.LayerTop : caption ? Variety.LayerCaption : Variety.LayerPunch;
-            var style = t.Style;
+            var style = shout ? "Caption" : t.Style;
             if (caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
-            var (size, outline, scaleX) = Metrics(style, p);
-            var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
+            var (size, outline, scaleX) = Metrics(shout ? "Shout" : style, p);
+            var lines = caption && !shout ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL, t.SummarySource != null ? 1 : 24));
             if (placement.Positioned && t.Type != TelopType.Caption) fit = placement.FontSize;   // a moved caption keeps its per-line size
-            var fx = Fx(t with { Animation = null }, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY, t.Type == TelopType.Tsukkomi ? Variety.TsukkomiPad : -1);
+            // a shout keeps the speaker's colours and red keywords; only face and size change (the style's size is the caption's, so it is always set)
+            var fs = shout ? ShoutFace(t.Text, plan, g, fit, shoutFont) : fit < size ? $@"\fs{fit}" : "";
+            var fx = Fx(t with { Animation = null }, plan, fs, placement, g.SfxY, t.Type == TelopType.Tsukkomi ? Variety.TsukkomiPad : -1);
             var text = caption ? string.Join(@"\N", lines.Select(l => Colorize(l, keywords))) : Escape(t.Text);
             string? under = style switch { "Emph" => "EmphUnder", "Sfx" => "SfxUnder", "Tsukkomi" => "TsukkomiUnder", _ => null };
             foreach (var (s, e) in ins.Count == 0 ? [(t.Start, t.End)] : Planning.InsertMap.Span(ins, t.Start, t.End))
@@ -311,6 +323,14 @@ public static partial class AssWriter
         }
         CardEvents(sb, plan, g, Variety.LayerCard, p);
         return sb.ToString();
+    }
+
+    /// <summary>Override tags of a shouted retort: Dela Gothic One when the file is there and has every character (Japanese only), else the caption face.</summary>
+    static string ShoutFace(string text, EditPlan plan, Geometry g, int fit, ShoutFont? font)
+    {
+        if (font == null || plan.Language != "ja-JP" || !font.Covers(text)) return $@"\fs{fit}";
+        int px = FitFontSize(text, Variety.ShoutFontPx, Variety.CaptionOutline, plan.Canvas.Width, g.MarginR, Variety.CaptionScaleX, plan.Language, g.MarginL);
+        return $@"\fn{ShoutFont.Family}\fs{px}";
     }
 
     /// <summary>

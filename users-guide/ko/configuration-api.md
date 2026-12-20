@@ -203,6 +203,7 @@ PATCH `/editplans/{id}`에 `{"ops":[...]}`를 보냅니다. [PlanEditor](../../s
 | set_chapter_title / set_program_name | 전자는 target(`agenda:N` / `scene:N` / `series:N`)과 text, 후자는 text(30자까지) |
 | set_proper_nouns | text(한 줄에 한 단어, 100건·1건 30자까지) |
 | set_sfx_event / delete_sfx_event | target=효과음 번호(0부터). 전자는 value=음량(dB, −30~+6) |
+| set_shout | target(자막 ID), enabled. 버라이어티(P1・P3) 자막을 츳코미로 큰 서체로 하고 시작에 효과음을 붙인다(끄면 제거) |
 | approve_ticker / set_ticker_enabled / replace_ticker_text / approve_all_ticker | 속보 띠의 항목. target, enabled, text |
 | set_demo_title / set_demo_step | 데모 영상의 제목/스텝 번호를 target으로 한 제목(30자까지) |
 | adjust | edge=start/end, delta. 화면에서 시작+1=앞 문장, 종료+1=뒤 문장 |

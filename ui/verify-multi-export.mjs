@@ -8,6 +8,7 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1440, height: 1100 } });
 const errors = [], approvals = [], workflow = [];
 let exportBody = null, polls = 0, count = 0, refused = false;
+let sfxEnabled = false;
 page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(() => localStorage.setItem('vc.help.tourSeen', '1')); // the first-run tour would send the page home
 const check = (ok, name) => { assert.ok(ok, name); count++; console.log(`PASS ${name}`); };
@@ -16,7 +17,7 @@ const approved = new Map();
 const plan = (n) => ({
   editplan_id: `ep-${n}`, project_id: 'p-m', preset: { id: 'P4', version: '1.0' },
   timeline: [{ clip_id: 'c', asset_id: 'a', src_in: 0, src_out: 30, speed: 1, role: 'body', reframe: {} }],
-  audio: { master: 'a', sfx_enabled: false, sfx: [] }, inserts: [],
+  audio: { master: 'a', sfx_enabled: sfxEnabled, sfx: [] }, inserts: [],
   telops: [{ id: 't', type: 'caption', start: 1, end: 3, text: `動画${n}の字幕`, enabled: true, approved: true, source_word_ids: [] }],
   provenance: { job_id: 'job-m', candidate_id: `c-${n}` },
 });
@@ -55,7 +56,15 @@ try {
       return route.fulfill({ status: 202, json: { exports: exportBody.candidate_ids.map(c => ({ candidate_id: c, render_id: `r-${c.slice(2)}` })) } });
     }
     m = path.match(/^\/api\/editplans\/ep-(\d)$/);
-    if (m) { const n = Number(m[1]); return route.fulfill({ json: { plan: plan(n), plan_hash: `h${n}`, qa: [], approval: approvalOf(n), final_render_stale: false, preview_stale: false } }); }
+    if (m) {
+      const n = Number(m[1]);
+      if (request.method() === 'PATCH') {
+        const [op] = request.postDataJSON().ops;
+        assert.equal(op.op, 'set_sfx');
+        sfxEnabled = op.enabled;
+      }
+      return route.fulfill({ json: { plan: plan(n), plan_hash: `h${n}`, qa: [], approval: approvalOf(n), final_render_stale: false, preview_stale: false } });
+    }
     if (path === '/api/projects/p-m') return route.fulfill({ json: { assets: [{ id: 'a', path: 'source.mp4' }] } });
     if (path === '/api/projects/p-m/workflow-state') { workflow.push(request.postDataJSON()); return route.fulfill({ json: {} }); }
     if (path === '/api/assets/a/transcript') return route.fulfill({ json: { words: [], sentences: [] } });
@@ -80,6 +89,63 @@ try {
   check((await page.locator('.video-nav').textContent()).includes('動画 1 / 3'), 'Review shows which video is being reviewed');
   check((await page.locator('#approveNext').textContent()).includes('候補 #2'), 'Primary action names the next video to review');
   check((await page.locator('#export').textContent()).includes('この1本だけ'), 'Immediate single export is a secondary action');
+
+  const approvalCard = page.getByRole('region', { name: '承認・書き出し' });
+  const inspector = page.locator('#inspector');
+  check(await approvalCard.locator('#approveNext, #approveBack, #export').count() === 3,
+    'All three approval and export actions are in one separate, named card');
+  const panels = page.locator('.cols-review > details');
+  for (const width of [1440, 1045, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const actions = await approvalCard.boundingBox(), insp = await inspector.boundingBox();
+    check(actions.y + actions.height <= insp.y && Math.abs(actions.x - insp.x) < 1 && Math.abs(actions.width - insp.width) < 1,
+      `Approval card is directly above and aligned with the inspector at ${width}px`);
+    const boxes = await panels.evaluateAll(els => els.map(el => {
+      const { x, y, width, bottom, right } = el.getBoundingClientRect();
+      return { x, y, width, bottom, right };
+    }));
+    check(boxes.length === 3 && boxes.every(b => Math.abs(b.width - boxes[0].width) < 1 && b.right <= width),
+      `All three panel widths match within 1px and fit at ${width}px`);
+    check(boxes.slice(1).every((b, i) => width > 900 ? b.x > boxes[i].right && Math.abs(b.y - boxes[i].y) < 1 : b.y > boxes[i].bottom),
+      `The detail panels are side by side on desktop and stacked at narrow widths (${width}px)`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const audio = page.locator('.audio-panel'), qa = page.locator('.qa-panel'), telops = page.locator('.telop-panel');
+  const openStates = () => panels.evaluateAll(els => els.map(el => el.open));
+  const qaToggle = qa.locator(':scope > summary'), telopToggle = telops.locator(':scope > summary');
+  const expandedQa = await qa.boundingBox();
+  const chevron = () => qaToggle.evaluate(el => getComputedStyle(el, '::before').transform);
+  const expandedChevron = await chevron();
+  await qaToggle.focus();
+  await page.keyboard.press('Enter');
+  const collapsedQa = await qa.boundingBox();
+  assert.deepEqual(await openStates(), [true, false, true], 'Enter collapses only the focused panel');
+  check(collapsedQa.height < expandedQa.height && collapsedQa.width === expandedQa.width
+    && !(await qa.locator('#qaApproveAll').isVisible()) && await qaToggle.isVisible(),
+    'Collapsed QA keeps its width and header but hides its actions');
+  check(expandedChevron !== 'none' && await chevron() !== expandedChevron, 'The chevron changes with the panel state');
+  await page.keyboard.press('Space');
+  assert.deepEqual(await openStates(), [true, true, true], 'Space restores the focused panel');
+
+  const query = telops.locator('#telopFind');
+  await query.fill('動画1');
+  await telopToggle.click();
+  await qaToggle.click();
+  const oldAudio = await audio.elementHandle();
+  await audio.locator('#sfxSw').click();
+  await page.waitForFunction(el => !el.isConnected, oldAudio);
+  await oldAudio.dispose();
+  assert.deepEqual(await openStates(), [true, false, false], 'An edit redraw preserves both collapsed panels');
+  await audio.locator(':scope > summary').click();
+  assert.deepEqual(await openStates(), [false, false, false], 'All three panels can be minimized independently');
+  await audio.locator(':scope > summary').click();
+  check(await audio.locator('#sfxSw').getAttribute('checked') !== null, 'Restoring audio keeps the edited setting');
+  await page.locator('.tl-item[data-key="telop:t"]').click();
+  await inspector.locator('#inspRow').click();
+  assert.deepEqual(await openStates(), [true, false, true], 'Show in the list reopens the telop panel only');
+  check(await telops.locator('tr.qa-hit[data-telop="t"]').isVisible() && await query.inputValue() === '動画1',
+    'Restoring telops reveals the selected row and keeps the search input');
+
   await page.locator('#approveNext').click();
   await page.waitForURL(/#\/ep\/ep-2$/);
   check(approvals.length === 1 && approvals[0].n === 1 && approvals[0].approved, 'Approve-and-next approves only the reviewed video');
@@ -142,6 +208,16 @@ try {
   check(await page.locator('#batchExport, #pickAll, .appr-btn, .exp-pick').count() === 0, 'Deliverables never offer approving or exporting');
   check(workflow.some(w => w.step === 'exports' && w.job_id === 'job-m'), 'Deliverables are saved as the resume point');
   check((await page.locator('#steps [aria-current="step"]').textContent()).includes('成果物'), 'Step bar marks 成果物 as current');
+
+  await page.route('**/api/editplans/ep-1/render', route => route.fulfill({
+    status: 500, json: { error: { code: 'E-TEST-RENDER', message: 'Fixture render failed' } },
+  }));
+  await page.goto(`${base}/#/ep/ep-1`);
+  await approvalCard.locator('#export').click();
+  await approvalCard.getByText(/E-TEST-RENDER/).waitFor();
+  check(await approvalCard.locator('#export').getAttribute('disabled') === null && approvals.length === 3,
+    'Immediate export errors appear next to the re-enabled action without duplicating approval');
+
   check(errors.length === 0, `No browser errors: ${errors.join('; ')}`);
   console.log(`${count}/${count} UI checks passed (mock API fixtures; backend batch export tested separately)`);
 } finally {

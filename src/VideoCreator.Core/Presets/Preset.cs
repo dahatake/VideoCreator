@@ -225,7 +225,8 @@ public static class PresetStore
         Req(p.Cut.SpeedUp is null || p.Cut.SpeedUp.MaxFactor is >= 1 and <= 64, "speed_up.max_factor 1..64");
         Req(p.Audio.Loudnorm.I == -14, "loudnorm.I must be -14 (C-5)");
         Req(p.Audio.Loudnorm.TP <= -1.0, "loudnorm.TP <= -1.0 (C-5)");
-        var known = new HashSet<string> { "caption", "emphasis", "tsukkomi", "headline", "sfx", "counter", "ticker" };
+        var known = new HashSet<string> { "caption", "emphasis", "tsukkomi", "headline", "sfx", "counter", "ticker", "shout" };
         Req(p.Telop.Types.All(known.Contains), "unknown telop type");
+        Req(!p.Telop.Types.Contains("shout") || p.Telop.IsVariety, "telop type shout needs telop.look variety (§27)");
     }
 }

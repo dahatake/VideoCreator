@@ -400,8 +400,9 @@ What each numbered callout does:
 | 10 | T1 captions | Caption blocks. Drag an edge to change duration, the middle to move |
 | 11 | V1 video | Cuts, opening, cards, closing (cut points cannot be moved) |
 | 12 | Overview bar | Drag the middle to move the visible range, the edges to zoom |
+| 13 | Approval and export | Check approval status, approve and go to the next video or back to the list, or export this video |
 
-The screen uses the same layout as video editing apps: the monitor (preview) and the inspector on top, a full-width timeline below them, and the detailed lists (Audio/BGM, automatic checks, captions and transitions, AI analysis results) further down.
+At the top, **Approval and export** sits just above the **Inspector**, beside the preview monitor. The full-width timeline and detail panels follow below.
 
 Long timelines initially show about 60 seconds (short videos fit entirely). Choose 10 / 30 / 60 / 300 seconds or Fit in “View span”; − / +, the slider and Ctrl+wheel also zoom. Within the timeline, `+` / `-` zoom and `\` fits the full length. Zoom anchors on the visible playhead; Ctrl+wheel anchors on the pointer. Drag the center of the bottom overview bar to pan the view without seeking, or its edges to zoom. You can also click the bar, focus it and use ←→ / Home / End, or focus either edge and use ←→. Shift+wheel and horizontal scrolling pan too. The visible start/end timecodes appear above the tracks. Dense captions, findings and sound effects occupy separate rows based on their actual displayed widths. Extra rows scroll vertically inside the timeline; track names stay fixed when panning horizontally.
 
@@ -427,7 +428,7 @@ Long timelines initially show about 60 seconds (short videos fit entirely). Choo
 | Approve and export this content | Single video; approve current then export (size follows the output orientation) |
 | Approve only and return to the list | Single video; save approval, back to candidate list |
 
-With ≥2 same-pattern videos, heading controls change:
+With two or more videos in the same pattern, you can switch videos beside the heading and use these **Approval and export** actions:
 
 | Component | Meaning/action |
 |---|---|
@@ -443,26 +444,25 @@ Individual check approval records review. Bulk approval actually approves captio
 
 Series boundaries cannot change here. Transcript UI currently replans, potentially producing a series restriction error. Correct series subtitles in caption rows; for underlying transcript correction, use a short workflow and inspect [API restrictions](configuration-api.md#editing-operations).
 
-Below the timeline are, from left to right, the audio/range/approval panel, Automatic checks, and Captions & scene changes.
+Below the timeline, **Audio & BGM**, **Automatic checks**, and **Captions & scene changes** have equal widths (they stack on narrow screens). The chevron at the right of each heading points down when expanded and right when collapsed. Click a heading or use Tab and Enter/Space to collapse or expand just that panel. Collapsing a panel does not change your edits.
 
-![Review: audio, range, approval, automatic checks](images/screen-review-panels.svg)
+![Review: three panels below the timeline](images/screen-review-panels.svg)
 
 What each numbered callout does:
 
 | No. | Where | What you can do |
 |---|---|---|
-| 1 | Cut list (video/speed) | Check the source, length, speed and framing of each cut |
+| 1 | Audio & BGM heading | Collapse or expand the audio panel |
 | 2 | BGM | None / per scene / this track throughout |
 | 3 | Sound effects | Turn sound effects on or off |
 | 4 | Fix transcript | Correct misrecognized words and rebuild captions (timing unchanged) |
 | 5 | Range adjustment (by sentence) | Move start/end one sentence earlier or later |
-| 6 | Approval status | Unapproved / approved / edited after approval |
-| 7 | Approve and go to the next video | Approve, then open the next unapproved video |
-| 8 | Approve and return to the list | Approve and return to the candidate list |
-| 9 | Export just this one now | Approve and export only this video |
-| 10 | Approve all | Approve completed checks and all captions, cards and news items at once (read them first) |
-| 11 | Auto-repair with Copilot | With an AI connection, AI also fixes findings rules cannot. Without one, only rule-fixable items |
-| 12 | Passed / not run | Open to see passed checks and items checked at export |
+| 6 | Cut list (video/speed) | Check the source, length, speed and framing of each cut |
+| 7 | Automatic checks heading | Collapse or expand the checks panel |
+| 8 | Approve all | Approve completed checks and all captions, cards and news items at once (read them first) |
+| 9 | Auto-repair with Copilot | With an AI connection, AI also fixes findings rules cannot. Without one, only rule-fixable items |
+| 10 | Passed / not run | Open to see passed checks and items checked at export |
+| 11 | Captions & scene changes heading | Collapse or expand the captions and transitions panel |
 
 ### Caption table
 

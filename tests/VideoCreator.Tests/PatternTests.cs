@@ -35,7 +35,7 @@ public sealed class PatternTests : IDisposable
         store.Put(Kinds.Candidate, "c_" + tag, job.Id, new Candidate { Id = "c_" + tag, Segments = [new Interval(0, 30)], EditPlanId = plan.EditplanId, Approval = new CandidateApproval(DateTimeOffset.Now, "me", "h") });
         var preview = Path.Combine(p.Directory, "previews", $"r_prev_{tag}.mp4");
         var final = tag == "bbb"
-            ? Path.Combine(Path.GetDirectoryName(p.Directory)!, PipelineRunner.PatternFolderName(Fixtures.Presets[preset]), "out_bbb.mp4")
+            ? Path.Combine(PipelineRunner.ExportDirectory(p, Fixtures.Presets[preset]), "out_bbb.mp4")
             : Path.Combine(p.Directory, "Artifact", "r_fin_" + tag, "out.mp4");
         Touch(preview); Touch(final); Touch(Path.ChangeExtension(final, ".srt"));
         if (tag == "aaa") Touch(Path.Combine(p.Directory, "exports", "r_fin_aaa", "legacy.mp4"));
@@ -107,12 +107,77 @@ public sealed class PatternTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await http.DeleteAsync($"/api/jobs/{a.Job.Id}", ct)).StatusCode);
         Assert.Single((await http.GetFromJsonAsync<JsonElement>($"/api/projects/{id}/patterns", ct)).EnumerateArray());
 
-        // finished videos live in "<projects folder>/<pattern name>/": deleting the pattern removes them and the then-empty folder
+        // finished videos live in "<project folder>/Artifacts/<pattern name>/": deleting the pattern removes them and the then-empty folders
         var patternFolder = Path.GetDirectoryName(b.Final)!;
-        Assert.Equal(Projects, Path.GetDirectoryName(patternFolder));
+        Assert.Equal(Path.Combine(p.Directory, PipelineRunner.ArtifactsFolder), Path.GetDirectoryName(patternFolder));
         Assert.Equal(HttpStatusCode.OK, (await http.DeleteAsync($"/api/jobs/{b.Job.Id}", ct)).StatusCode);
         Assert.False(Directory.Exists(patternFolder));
+        Assert.False(Directory.Exists(PipelineRunner.ArtifactsDirectory(p)));
         Assert.True(Directory.Exists(p.Directory));
+    }
+
+    [Fact]
+    public void Exports_of_earlier_versions_move_into_their_projects_Artifacts_folder()
+    {
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var pa = new Project { Id = "p_aaaaaaaaaa", Name = "a", Directory = Path.Combine(Projects, "a") };
+        var pb = new Project { Id = "p_bbbbbbbbbb", Name = "b", Directory = Path.Combine(Projects, "b") };
+        foreach (var p in new[] { pa, pb }) { store.Put(Kinds.Project, p.Id, null, p); Directory.CreateDirectory(p.Directory); }
+        var legacy = Path.Combine(Projects, "切り抜き（長尺→30秒）");
+        Render Legacy(Project p, string id, string stem)
+        {
+            store.Put(Kinds.EditPlan, "ep_" + id, p.Id, new EditPlan { EditplanId = "ep_" + id, ProjectId = p.Id, Preset = Fixtures.Presets["P4"].Ref, Audio = new AudioSpec { Master = "a" } });
+            var video = Path.Combine(legacy, stem + ".mp4");
+            foreach (var f in new[] { video, Path.ChangeExtension(video, ".srt"), Path.Combine(legacy, stem + "_thumb1.png"), Path.ChangeExtension(video, ".post.json") }) Touch(f);
+            var r = new Render
+            {
+                Id = id, EditplanId = "ep_" + id, Kind = "final", Path = video,
+                Outputs = new() { ["srt"] = Path.ChangeExtension(video, ".srt"), ["thumb1"] = Path.Combine(legacy, stem + "_thumb1.png") },
+                Commands = [$"ffmpeg -i x \"{video}\""],
+            };
+            store.Put(Kinds.Render, id, r.EditplanId, r);
+            return r;
+        }
+        var ra = Legacy(pa, "r_a", "a_P4_1");
+        var rb = Legacy(pb, "r_b", "b_P4_1");
+        var rLocked = Legacy(pa, "r_locked", "a_P4_2");
+        Touch(Path.Combine(legacy, "not-recorded.txt"));
+
+        int moved;
+        using (new FileStream(rLocked.Path, FileMode.Open, FileAccess.Read, FileShare.None)) moved = PipelineRunner.MoveLegacyExports(store);
+
+        Assert.Equal(2, moved);
+        var target = Path.Combine(pa.Directory, PipelineRunner.ArtifactsFolder, "切り抜き（長尺→30秒）");
+        var a = store.Get<Render>(Kinds.Render, "r_a")!;
+        Assert.Equal(Path.Combine(target, "a_P4_1.mp4"), a.Path);
+        Assert.Equal(Path.Combine(target, "a_P4_1_thumb1.png"), a.Outputs["thumb1"]);
+        Assert.Contains(a.Path, a.Commands[0]);
+        Assert.All(new[] { a.Path, a.Outputs["srt"], a.Outputs["thumb1"], Path.Combine(target, "a_P4_1.post.json") }, f => Assert.True(File.Exists(f), f));
+        Assert.StartsWith(Path.Combine(pb.Directory, PipelineRunner.ArtifactsFolder), store.Get<Render>(Kinds.Render, "r_b")!.Path);
+        // a file held open: none of that export's files moved, its record unchanged; the folder and unrecorded files stay
+        Assert.Equal(rLocked.Path, store.Get<Render>(Kinds.Render, "r_locked")!.Path);
+        Assert.True(File.Exists(rLocked.Outputs["srt"]) && File.Exists(rLocked.Outputs["thumb1"]));
+        Assert.False(File.Exists(Path.Combine(target, "a_P4_2.srt")));
+        Assert.True(File.Exists(Path.Combine(legacy, "not-recorded.txt")));
+
+        // next start: the released export moves too, the moved ones are left as they are
+        Assert.Equal(1, PipelineRunner.MoveLegacyExports(store));
+        Assert.Equal(Path.Combine(target, "a_P4_2.mp4"), store.Get<Render>(Kinds.Render, "r_locked")!.Path);
+        Assert.Equal(0, PipelineRunner.MoveLegacyExports(store));
+
+        // a same-named file already in the Artifacts folder is never overwritten
+        var rc = Legacy(pb, "r_clash", "b_P4_1");
+        Assert.Equal(0, PipelineRunner.MoveLegacyExports(store));
+        Assert.Equal(rc.Path, store.Get<Render>(Kinds.Render, "r_clash")!.Path);
+        Assert.True(File.Exists(rc.Path));
+
+        // stopped after the files were moved but before the record was re-pointed
+        File.Delete(Path.Combine(legacy, "not-recorded.txt"));
+        var rd = Legacy(pb, "r_half", "b_P4_3");
+        var bTarget = Path.Combine(pb.Directory, PipelineRunner.ArtifactsFolder, "切り抜き（長尺→30秒）");
+        foreach (var f in Directory.GetFiles(legacy, "b_P4_3*")) File.Move(f, Path.Combine(bTarget, Path.GetFileName(f)));
+        Assert.Equal(1, PipelineRunner.MoveLegacyExports(store));
+        Assert.Equal(Path.Combine(bTarget, "b_P4_3.mp4"), store.Get<Render>(Kinds.Render, "r_half")!.Path);
     }
 
     [Fact]

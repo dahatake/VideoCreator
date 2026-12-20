@@ -131,7 +131,7 @@ if ($sdk) {
 # ---------------------------------------------------------------- 2. FFmpeg / fonts / face model
 Step 'FFmpeg, fonts, face model (tools\)'
 # Keep in sync with the quick health check in run.cmd.
-$needed = 'ffmpeg\bin\ffmpeg.exe', 'ffmpeg\bin\ffprobe.exe', 'fonts\MPLUS1p-Bold.ttf', 'fonts\MPLUS1p-ExtraBold.ttf', 'fonts\NotoSansCJKsc-Bold.otf', 'fonts\NotoSansCJKkr-Bold.otf', 'fonts\NotoSansCJK-LICENSE.txt', 'models\ultraface.onnx', 'models\realesr-animevideov3.onnx'
+$needed = 'ffmpeg\bin\ffmpeg.exe', 'ffmpeg\bin\ffprobe.exe', 'fonts\MPLUS1p-Bold.ttf', 'fonts\MPLUS1p-ExtraBold.ttf', 'fonts\DelaGothicOne-Regular.ttf', 'fonts\NotoSansCJKsc-Bold.otf', 'fonts\NotoSansCJKkr-Bold.otf', 'fonts\NotoSansCJK-LICENSE.txt', 'models\ultraface.onnx', 'models\realesr-animevideov3.onnx'
 $missing = @($needed | Where-Object { -not (Test-Path (Join-Path $tools $_)) })
 if ($missing.Count -and -not $CheckOnly) {
     try { & (Join-Path $PSScriptRoot 'get-tools.ps1') | Out-Host } catch { Write-Host "  get-tools.ps1 failed: $_" -ForegroundColor Red }
@@ -148,7 +148,7 @@ else {
     $ffv = $ffOut | Select-Object -First 1
     if ($ffCode -ne 0 -or -not $ffv) { Add-Result 'FFmpeg' FAIL "ffmpeg.exe does not run (exit $ffCode)" }
     else { Add-Result 'FFmpeg' $(if ($fresh) { 'INSTALLED' } else { 'OK' }) ($ffv -replace '^ffmpeg version (\S+).*', '$1') }
-    Add-Result 'Fonts + face model' $(if ($fresh) { 'INSTALLED' } else { 'OK' }) 'M PLUS 1p, Noto Sans CJK SC/KR (OFL), ultraface.onnx, realesr-animevideov3.onnx'
+    Add-Result 'Fonts + face model' $(if ($fresh) { 'INSTALLED' } else { 'OK' }) 'M PLUS 1p, Dela Gothic One, Noto Sans CJK SC/KR (OFL), ultraface.onnx, realesr-animevideov3.onnx'
 }
 
 if ($WithAudioRepair) {
