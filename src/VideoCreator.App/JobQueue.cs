@@ -44,7 +44,10 @@ public sealed record PreviewProgress(bool Running, double Progress, string? Step
 /// <summary>The persisted request of a queued or rendering export: the plan snapshot it was queued with, so a restart renders exactly that.
 /// <paramref name="OutputPath"/> is the video file of the run that started rendering: if the app was killed meanwhile, its unchecked files are removed before the export runs again.
 /// <paramref name="Paused"/> keeps the request waiting for the user (also across restarts) instead of resuming it on the next start.</summary>
-public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, string? PatternName, DateTimeOffset QueuedAt, string? OutputPath = null, bool Paused = false);
+public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, string? PatternName, DateTimeOffset QueuedAt, string? OutputPath = null, bool Paused = false)
+{
+    public bool IncludeTitle { get; init; }
+}
 
 /// <summary>Single worker: generation jobs and final exports run one at a time (predictable CPU, deterministic output).
 /// Pausing is a checkpoint, not a freeze: the work stops (releasing the worker, the CPU and its files) and resuming queues it again;
@@ -213,8 +216,8 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         foreach (var r in renderIds) { Exports.TryRemove(r, out _); ForgetQueued(r); }
     }
 
-    public void EnqueueExport(string renderId, EditPlan plan, int rank, string? patternName = null) =>
-        EnqueueExport(new QueuedExport(renderId, plan, rank, patternName, DateTimeOffset.UtcNow), "待機中");
+    public void EnqueueExport(string renderId, EditPlan plan, int rank, string? patternName = null, bool includeTitle = false) =>
+        EnqueueExport(new QueuedExport(renderId, plan, rank, patternName, DateTimeOffset.UtcNow) { IncludeTitle = includeTitle }, "待機中");
 
     void EnqueueExport(QueuedExport request, string message)
     {
@@ -246,10 +249,12 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 // the video and every other file are made in the export's staging folder and published together by CommitExport
                 render = await runner.RenderAsync(plan, preview: false, ct, baseName, renderId, report, patternName);
                 var cand = plan.Provenance.CandidateId is string cid ? store.Get<Candidate>(Kinds.Candidate, cid) : null;
+                string? fileTitle = null;
                 if (cand != null)
                 {
                     Exports[renderId] = Exports[renderId] with { Progress = 0.95, Step = "投稿用のタイトル・説明文の案を作っています" };
-                    var md = await runner.MetadataAsync(cand, plan, ct);
+                    var (md, title) = await runner.MetadataAsync(cand, plan, ct, request.IncludeTitle);
+                    fileTitle = title;
                     var post = await runner.PostKitAsync(cand, plan, ct);
                     Exports[renderId] = Exports[renderId] with { Progress = 0.97, Step = "投稿用の成果物を作っています（設定時は Viva Engage 画像も生成します）" };
                     render = await runner.EngageImageAsync(render, plan, post, ct);
@@ -258,8 +263,10 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     render = await PipelineRunner.WritePostFilesAsync(render, post, ct);
                     render.Outputs["metadata"] = mdFile;
                 }
+                if (request.IncludeTitle && fileTitle == null)
+                    log.LogWarning("export {Render} has no usable content title", renderId);
                 // the record and the removal of the queue entry are one transaction: a crash never leaves a finished export queued (it would render again)
-                render = runner.CommitExport(render, plan, baseName, patternName, renderId);
+                render = runner.CommitExport(render, plan, baseName, patternName, renderId, fileTitle);
                 kept = true;
                 Exports[renderId] = Exports[renderId] with { State = "done", Message = "書き出しが完了しました", Progress = 1, Step = null };
             }

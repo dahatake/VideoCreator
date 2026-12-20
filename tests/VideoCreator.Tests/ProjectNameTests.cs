@@ -37,6 +37,24 @@ public class ProjectNameTests
     }
 
     [Fact]
+    public void Export_title_uses_the_current_parts_content_and_is_safe_for_a_filename()
+    {
+        var plan = new EditPlan
+        {
+            EditplanId = "e", ProjectId = "p", Preset = new("P4", "1"), Audio = new AudioSpec { Master = "a" },
+            Series = new() { Label = "前編", Body = new(10, 20), SeriesTitle = "全体の見出し", Chapters = [new(0, "確認: 保存/操作? 社外秘")] },
+            Timeline = [new() { ClipId = "teaser", AssetId = "a", SrcIn = 0, SrcOut = 5, Role = "teaser" },
+                new() { ClipId = "body", AssetId = "a", SrcIn = 10, SrcOut = 20 }],
+        };
+        var tr = new Transcript { Provider = "fixture", Words = [new("w1", 1, 2, "Microsoft", 0), new("w2", 12, 13, "保存操作", 0)] };
+        var candidate = new Candidate { Id = "c", Segments = [new(10, 20)], Headline = "全体の見出し" };
+        Assert.Equal("確認 保存 操作 ●●●", PipelineRunner.ExportTitle(plan, candidate, tr, ["Microsoft の話"], ["社外秘"], []));
+        Assert.Equal("保存操作", PipelineRunner.ExportTitle(plan, candidate, tr, ["Microsoft の話", "保存操作"], [], []));
+        var longTitle = new string('詳', 39);
+        Assert.Equal(longTitle, PipelineRunner.ExportTitle(plan with { Series = null }, candidate with { Headline = longTitle + "😀題" }, tr, [], [], []));
+    }
+
+    [Fact]
     public void Rename_keeps_directory_and_new_exports_use_the_new_name()
     {
         var dir = Path.Combine(Path.GetTempPath(), "vc-name-" + Guid.NewGuid().ToString("N")[..8]);

@@ -135,6 +135,7 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         while (Q.Exports[rid].State is "queued" or "rendering" && DateTime.UtcNow < until) await Task.Delay(200, Ct);
         Assert.True(Q.Exports[rid].State == "done", Q.Exports[rid].Message);
         var render = Rt.Store.Get<Render>(Kinds.Render, rid)!;
+        Assert.Matches(@"^appr_P4_1_\d{8}-\d{6}\.mp4$", Path.GetFileName(render.Path));
         var post = Json.Deserialize<PostKit>(await File.ReadAllTextAsync(render.Outputs["post"], Ct));
         Assert.StartsWith(post.Engage + "\n\n" + EngageImage.Scene, Assert.Single(_images.Prompts));
         var provenance = Json.Deserialize<EngageImageProvenance>(await File.ReadAllTextAsync(render.Outputs["engage_image_prompt"], Ct));
@@ -304,6 +305,9 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.Equal(["ep1", "ep2"], renders.Select(r => r.EditplanId));
         foreach (var (render, index) in renders.Select((render, index) => (render, index)))
         {
+            Assert.EndsWith($"_候補{index + 1}の見どころ.mp4", render.Path);
+            using var download = await _http.GetAsync($"/api/renders/{render.Id}/files/mp4", HttpCompletionOption.ResponseHeadersRead, Ct);
+            Assert.Equal(HttpStatusCode.OK, download.StatusCode);
             var post = await _http.GetFromJsonAsync<PostKit>($"/api/renders/{render.Id}/post", Ct);
             Assert.NotNull(post);
             foreach (var (key, text) in new[] { ("youtube", post.Youtube), ("engage", post.Engage) })
@@ -628,22 +632,24 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.False(Q.Previews.ContainsKey("ep_x"));
     }
 
-    [Fact]
-    public void Two_exports_with_the_same_name_keep_both_files_and_record_and_dequeue_together()
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("操作のコツ", "_操作のコツ")]
+    public void Two_exports_with_the_same_name_keep_both_files_and_record_and_dequeue_together(string? title, string suffix)
     {
         var runner = Rt.CreateRunner();
         var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
         Rt.Store.Put(Kinds.ExportQueue, "r_same1", _project, new QueuedExport("r_same1", plan, 1, null, DateTimeOffset.UtcNow));
         // the name carries the time to the second only: a second export within the same second gets the same base name
-        var first = runner.CommitExport(Staged("r_same1", "ep1"), plan, "appr_P4_1_20261201-000000", null, "r_same1");
-        var second = runner.CommitExport(Staged("r_same2", "ep1"), plan, "appr_P4_1_20261201-000000", null);
+        var first = runner.CommitExport(Staged("r_same1", "ep1"), plan, "appr_P4_1_20261201-000000", null, "r_same1", title);
+        var second = runner.CommitExport(Staged("r_same2", "ep1"), plan, "appr_P4_1_20261201-000000", null, fileTitle: title);
 
         Assert.NotEqual(first.Path, second.Path);
-        Assert.EndsWith("appr_P4_1_20261201-000000_2.mp4", second.Path);
+        Assert.EndsWith($"appr_P4_1_20261201-000000_2{suffix}.mp4", second.Path);
         Assert.Equal("r_same1", File.ReadAllText(first.Path));
         Assert.Equal("r_same2", File.ReadAllText(second.Path));
         Assert.Equal("r_same1", File.ReadAllText(first.Outputs["thumb1"]));
-        Assert.EndsWith("appr_P4_1_20261201-000000_2_thumb1.png", second.Outputs["thumb1"]);
+        Assert.EndsWith($"appr_P4_1_20261201-000000_2{suffix}_thumb1.png", second.Outputs["thumb1"]);
         Assert.Contains(second.Path, second.Commands[0]);
         Assert.Null(Rt.Store.Get<QueuedExport>(Kinds.ExportQueue, "r_same1"));
         Assert.Equal(first.Path, Rt.Store.Get<Render>(Kinds.Render, "r_same1")!.Path);

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using VideoCreator.Asr;
@@ -1412,10 +1413,10 @@ public sealed class PipelineRunner(PipelineServices s)
 
     /// <summary>
     /// Publishes a staged final export (NFR-REL-01, FR-EXP-05⑥): under the store lock it re-checks the plan, picks a file name no other file in the
-    /// export folder uses (<paramref name="baseName"/>, then <c>_2</c>, <c>_3</c> …), records the render and removes its queue entry in one transaction,
+    /// export folder uses (<paramref name="baseName"/>, then <c>_2</c>, <c>_3</c> …, with the optional title last), records the render and removes its queue entry in one transaction,
     /// then moves the files to their final names (never overwriting). A crash after the record is written is finished on the next start (<see cref="RollForwardStaging"/>).
     /// </summary>
-    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null)
+    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null, string? fileTitle = null)
     {
         var project = s.Store.Get<Project>(Kinds.Project, plan.ProjectId) ?? throw new PipelineException("E-NOT-FOUND", "プロジェクトがありません");
         var staging = StagingDirectory(project, staged.Id);
@@ -1427,8 +1428,15 @@ public sealed class PipelineRunner(PipelineServices s)
                 var dir = ExportDirectory(project, s.Presets[plan.Preset.Id], patternName);
                 EnsureInside(ProjectsRootOf(project), Path.Combine(dir, baseName + ".mp4"));
                 Directory.CreateDirectory(dir);
-                var stem = UniqueStem(dir, baseName);
                 var from = Path.Combine(staging, StagedStem);
+                if (fileTitle != null)
+                {
+                    var extensionLength = staged.Outputs.Values.Append(staged.Path)
+                        .Where(p => p.StartsWith(from, StringComparison.OrdinalIgnoreCase)).Max(p => p.Length - from.Length);
+                    // Reserve room for both separators and the largest collision counter.
+                    fileTitle = FitExportTitle(fileTitle, 255 - baseName.Length - extensionLength - 12);
+                }
+                var stem = UniqueStem(dir, baseName, fileTitle);
                 var to = Path.Combine(dir, stem);
                 string Final(string p) => p.StartsWith(from, StringComparison.OrdinalIgnoreCase) ? to + p[from.Length..] : p;
                 var final = staged with
@@ -1448,12 +1456,13 @@ public sealed class PipelineRunner(PipelineServices s)
     }
 
     /// <summary>The first of <paramref name="baseName"/>, <c>_2</c>, <c>_3</c> … that no file in <paramref name="dir"/> uses as its stem.</summary>
-    public static string UniqueStem(string dir, string baseName)
+    public static string UniqueStem(string dir, string baseName, string? fileTitle = null)
     {
+        var suffix = fileTitle == null ? "" : "_" + fileTitle;
         var names = Directory.Exists(dir) ? Directory.EnumerateFiles(dir).Select(Path.GetFileName).ToList() : [];
         for (var n = 1; ; n++)
         {
-            var stem = n == 1 ? baseName : $"{baseName}_{n}";
+            var stem = n == 1 ? baseName + suffix : $"{baseName}_{n}{suffix}";
             if (!names.Any(f => f!.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) || f.StartsWith(stem + "_thumb", StringComparison.OrdinalIgnoreCase))) return stem;
         }
     }
@@ -1611,11 +1620,14 @@ public sealed class PipelineRunner(PipelineServices s)
     }
 
     /// <summary>FR-EXP-03: posting metadata suggestions (LLM when available, otherwise a template).</summary>
-    public async Task<string> MetadataAsync(Candidate c, EditPlan plan, CancellationToken ct)
+    public async Task<(string Markdown, string? FileTitle)> MetadataAsync(Candidate c, EditPlan plan, CancellationToken ct, bool includeFileTitle = false)
     {
         var main = s.Store.Assets(plan.ProjectId).First(a => a.Id == plan.Audio.Master);
-        var text = CandidateValidator.TextOf(Masking.Apply(LoadTranscript(main, plan.Language), MaskWordsFor(plan)).Masked, plan.Timeline.Select(x => new Interval(x.MasterIn, x.MasterOut)));
+        var mask = MaskWordsFor(plan);
+        var transcript = Masking.Apply(LoadTranscript(main, plan.Language), mask).Masked;
+        var text = CandidateValidator.TextOf(transcript, plan.Timeline.Select(x => new Interval(x.MasterIn, x.MasterOut)));
         string titles = "", desc = "", tags = "";
+        string?[] suggestions = [];
         if (s.Llm != null && text.Length > 0)
         {
             try
@@ -1623,16 +1635,19 @@ public sealed class PipelineRunner(PipelineServices s)
                 const string schema = """{"type":"object","additionalProperties":false,"required":["titles","description","hashtags"],"properties":{"titles":{"type":"array","items":{"type":"string"}},"description":{"type":"string"},"hashtags":{"type":"array","items":{"type":"string"}}}}""";
                 var json = await s.Llm.CompleteJsonAsync("あなたはショート動画の投稿担当です。書き起こしの内容だけに基づき、誇張や事実にない内容を書かずに、タイトル案3件（各40字以内）、説明文（200字以内）、ハッシュタグ5件以内を作ってください。" + VideoLanguages.Prompt(plan.Language), text, "post_metadata", schema, ct);
                 using var d = JsonDocument.Parse(json);
-                titles = string.Join("\n", d.RootElement.GetProperty("titles").EnumerateArray().Select((t, i) => $"{i + 1}. {t.GetString()}"));
+                var generated = d.RootElement.GetProperty("titles").EnumerateArray().Select(t => t.GetString()).ToArray();
                 desc = d.RootElement.GetProperty("description").GetString() ?? "";
                 tags = string.Join(" ", d.RootElement.GetProperty("hashtags").EnumerateArray().Select(t => { var x = t.GetString() ?? ""; return x.StartsWith('#') ? x : "#" + x; }));
+                titles = string.Join("\n", generated.Select((t, i) => $"{i + 1}. {t}"));
+                suggestions = generated;
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { s.Log("metadata generation failed: " + ex.Message); }
         }
         if (titles.Length == 0) titles = $"1. {(c.Headline.Length > 0 ? c.Headline : c.HookText)}";
-        if (plan.Series is { } se) return SeriesMetadata(se, plan, titles, desc, tags);
-        if (plan.Language != "ja-JP") return LocalizedMetadata(plan, titles, desc, tags + " #Shorts");
-        return $"""
+        var fileTitle = includeFileTitle ? ExportTitle(plan, c, transcript, suggestions, mask, DictionaryFor(plan.ProjectId)) : null;
+        if (plan.Series is { } se) return (SeriesMetadata(se, plan, titles, desc, tags), fileTitle);
+        if (plan.Language != "ja-JP") return (LocalizedMetadata(plan, titles, desc, tags + " #Shorts"), fileTitle);
+        return ($"""
 # 投稿用メタデータ案（AI による提案。投稿前に内容を確認してください）
 
 ## タイトル候補
@@ -1649,7 +1664,42 @@ public sealed class PipelineRunner(PipelineServices s)
 ## AI 利用の開示（C-6 / FR-EXP-04）
 この動画は既存の映像を切り出して字幕を付けたもので、AI による写実的な映像・音声の生成や改変は含みません。
 YouTube の「AI use」は通常「いいえ」で問題ありません（YouTube ヘルプ「Disclosing use of GenAI content」）。
-""";
+""", fileTitle);
+    }
+
+    internal static string? ExportTitle(EditPlan plan, Candidate candidate, Transcript transcript, IEnumerable<string?> suggestions, IReadOnlyList<string> mask, IReadOnlyList<string> dictionary)
+    {
+        const int max = 40;
+        var clips = plan.Timeline.Where(c => c.Role is not ("teaser" or "recap" or "next")).ToList();
+        var speech = VideoLanguages.JoinWords(clips.SelectMany(c => transcript.Words.Where(w => w.T0 >= c.MasterIn && w.T1 <= c.MasterOut))
+            .Select(w => w.Text), transcript.Language);
+        var ai = speech.Length == 0 ? Enumerable.Empty<string>() : suggestions.OfType<string>().Where(t => PostCopy.Check(t, max, speech, mask, dictionary).Ok);
+        var headings = plan.Telops.Where(t => t.Enabled && t.Type == TelopType.Headline).Select(t => t.Text);
+        var fallback = plan.Series is { } series ? series.Chapters.Select(c => c.Title)
+            : headings.Concat([plan.Demo?.Title, candidate.Headline, candidate.HookText]);
+        foreach (var raw in ai.Concat(fallback).Append(speech))
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var masked = Masking.MaskText(raw, mask);
+            var clean = string.Join(" ", new string(masked.Select(ch => ch is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*' or '.' || char.IsControl(ch) ? ' ' : ch).ToArray())
+                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (FitExportTitle(Masking.MaskText(clean, mask), max) is { } title) return title;
+        }
+        return null;
+    }
+
+    static string? FitExportTitle(string text, int max)
+    {
+        var elements = StringInfo.GetTextElementEnumerator(text);
+        int end = 0;
+        while (elements.MoveNext())
+        {
+            var next = elements.ElementIndex + elements.GetTextElement().Length;
+            if (next > max) break;
+            end = next;
+        }
+        var title = text[..end].TrimEnd();
+        return title.EnumerateRunes().Any(Rune.IsLetterOrDigit) ? title : null;
     }
 
     /// <summary>Series parts: label-prefixed titles, YouTube chapters (validated against YouTube's rules), links between parts, no #Shorts (vertical videos over 3 min are regular videos on YouTube).</summary>

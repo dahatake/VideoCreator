@@ -1218,7 +1218,7 @@ public static class Api
             {
                 var renderId = "r_" + Guid.NewGuid().ToString("N")[..12];
                 // the approved snapshot is what gets rendered, even if it is edited while waiting in the queue
-                q.EnqueueExport(renderId, plan, c.Rank, req.PatternNames?.GetValueOrDefault(plan.Preset.Id));
+                q.EnqueueExport(renderId, plan, c.Rank, req.PatternNames?.GetValueOrDefault(plan.Preset.Id), includeTitle: picked.Count > 1);
                 started.Add(new(c.Id, renderId));
             }
             ctx.Response.Headers.Location = $"/api/jobs/{Uri.EscapeDataString(jobId)}/candidates";
