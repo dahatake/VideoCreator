@@ -1161,6 +1161,7 @@ public static class Api
                 var hash = c.EditPlanId is string ep ? PlanHash(rt, ep) : null;
                 var preview = c.PreviewRenderId is string r ? rt.Store.Get<Render>(Kinds.Render, r) : null;
                 var finals = hash == null ? [] : rt.Store.List<Render>(Kinds.Render, c.EditPlanId!, "kind", "final");
+                var shown = finals.FirstOrDefault(x => !RenderValidity.IsStale(x, hash));
                 return new
                 {
                     candidate = c,
@@ -1170,8 +1171,10 @@ public static class Api
                     approval = ApprovalView(c, hash),
                     // newest export of this plan in this session (queued / rendering / failed / cancelled / done)
                     export = hash == null ? null : q.LatestExport(c.EditPlanId!),
-                    final_render_id = finals.FirstOrDefault(x => !RenderValidity.IsStale(x, hash))?.Id,
+                    final_render_id = shown?.Id,
                     final_render_stale = finals.FirstOrDefault() is { } latest && RenderValidity.IsStale(latest, hash),
+                    // the same brief summary as the exported file name's {subtitle}
+                    subtitle = shown == null ? null : shown.Subtitle ?? ExportFileName.SubtitleFrom(SavedExportFileName(rt.Store), shown.Path),
                 };
             });
             return Results.Json(cands, Json.Options);

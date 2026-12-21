@@ -101,6 +101,16 @@ public class ProjectNameTests
         Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(stem), 200, 220);
     }
 
+    [Fact]
+    public void Subtitle_is_read_back_from_an_exported_file_name()
+    {
+        Assert.Equal("Java中心からAI CTOへ！寺田さんの新たな挑戦", ExportFileName.SubtitleFrom(ExportFileName.Default,
+            @"C:\p\Artifacts\x\Episode 024 寺田さん - SMECのお客様とSoftwareEngineerの未来 01編 - Java中心からAI CTOへ！寺田さんの新たな挑戦.mp4"));
+        Assert.Equal("概要 - 続き", ExportFileName.SubtitleFrom(ExportFileName.Default, "Episode 001 名前 02編 - 概要 - 続き_2.mp4"));
+        Assert.Null(ExportFileName.SubtitleFrom(ExportFileName.Default, "appr_P4_1_20261221-145900.mp4"));
+        Assert.Null(ExportFileName.SubtitleFrom("{main_title}.mp4", "名前.mp4"));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("video.mkv")]

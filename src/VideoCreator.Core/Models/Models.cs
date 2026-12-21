@@ -1083,6 +1083,8 @@ public sealed record Render
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public List<QaResult> Qa { get; init; } = [];
     public Dictionary<string, string> Outputs { get; init; } = [];
+    /// <summary>Final exports: the video's brief summary chosen at export; the file name's {subtitle} and the deliverables screen both show it.</summary>
+    public string? Subtitle { get; init; }
     /// <summary>Render-time decisions worth telling the user (e.g. whether small screen content was super-resolved).</summary>
     public List<string> Notes { get; init; } = [];
 }

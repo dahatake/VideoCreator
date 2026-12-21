@@ -2523,6 +2523,8 @@ function seriesView(j, list) {
 // ---------------- approval & export of one or more candidates (review list / series), and their results (deliverables) ----------------
 // One job can yield several videos: each is reviewed, approved and exported in step 3; step 4 only shows what was exported.
 function videoName(x) { return x.candidate.series?.label ?? trUi('m435', [x.candidate.rank]); }
+// once exported, the summary in the file name ({subtitle}); before that, the candidate's headline
+function deliverableTitle(x) { return x.subtitle || x.candidate.headline || x.candidate.hook_text || trUi('m427'); }
 function videoStatus(x) {
   const e = x.export;
   if (e && (e.state === 'queued' || e.state === 'rendering')) return { key: 'exporting', label: trUi('m462'), color: 'informative' };
@@ -2616,6 +2618,8 @@ function wireApprovals(j, list, deliverables = false) {
   };
   const show = (x) => {
     const el = block(x.candidate.id); if (!el) return;
+    const headline = deliverables && el.closest('.export-item')?.querySelector('.headline');
+    if (headline && headline.textContent !== deliverableTitle(x)) headline.textContent = deliverableTitle(x);
     setHtml(el.querySelector('.appr-badge'), approvalBadge(x.approval));
     const btn = el.querySelector('.appr-btn'), pick = el.querySelector('.exp-pick');
     if (btn) {
@@ -3657,7 +3661,7 @@ async function exportsView(jobId) {
         <article class="card export-item" aria-label="${esc(videoName(x))}">
           <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
             <div class="stack" style="gap:2px"><b>${esc(videoName(x))}</b>
-              <span class="headline">${esc(x.candidate.headline || x.candidate.hook_text || trUi('m427'))}</span>
+              <span class="headline">${esc(deliverableTitle(x))}</span>
               <span class="caption">${fmt(dur(x))}${x.preview_stale ? trUi('m661') : ''}</span></div>
             <div class="row"><span class="badges">${x.preview_stale ? '' : qaBadges(x.preview?.qa)}</span>
               <fluent-anchor-button size="small" href="#/ep/${esc(x.candidate.edit_plan_id)}">${trUi('m008')}</fluent-anchor-button></div>

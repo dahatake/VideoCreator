@@ -137,6 +137,11 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         var render = Rt.Store.Get<Render>(Kinds.Render, rid)!;
         Assert.Equal("Episode 000 appr 01編 - 候補1の見どころ.mp4", Path.GetFileName(render.Path));
         Assert.True(File.Exists(render.Path));
+        Assert.Equal("候補1の見どころ", render.Subtitle);
+        // the deliverables screen shows the file name's summary even when the candidate's headline says something else
+        var c1 = Rt.Store.Get<Candidate>(Kinds.Candidate, "c1")!;
+        Rt.Store.Put(Kinds.Candidate, c1.Id, JobId, c1 with { Headline = "別の見出し" });
+        Assert.Equal("候補1の見どころ", (await ListAsync())["c1"].GetProperty("subtitle").GetString());
         var post = Json.Deserialize<PostKit>(await File.ReadAllTextAsync(render.Outputs["post"], Ct));
         Assert.StartsWith(post.Engage + "\n\n" + EngageImage.Scene, Assert.Single(_images.Prompts));
         var provenance = Json.Deserialize<EngageImageProvenance>(await File.ReadAllTextAsync(render.Outputs["engage_image_prompt"], Ct));

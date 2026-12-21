@@ -28,6 +28,28 @@ public static class ExportFileName
 
     public static string Example(string template) => Format(template, "018", "VideoCreator", 2, "Microsoft Ignite") + ".mp4";
 
+    /// <summary>The {subtitle} part of a file name made with <paramref name="template"/> (exports from before the subtitle was recorded); null when it does not match.</summary>
+    public static string? SubtitleFrom(string template, string fileName)
+    {
+        if (Validate(template) != null || !template.Contains("{subtitle}", StringComparison.Ordinal)) return null;
+        var pattern = new StringBuilder("^");
+        var seen = false;
+        foreach (var part in Regex.Split(template[..^4], @"(\{(?:episode|main_title|part|subtitle)\})"))
+        {
+            pattern.Append(part switch
+            {
+                "{episode}" or "{part}" => "[0-9]+",
+                "{main_title}" => ".+?",
+                "{subtitle}" when seen => @"\k<s>",
+                "{subtitle}" => "(?<s>.+?)",
+                _ => Regex.Escape(part),
+            });
+            seen |= part == "{subtitle}";
+        }
+        var match = Regex.Match(Path.GetFileNameWithoutExtension(fileName), pattern + "(?:_[0-9]+)?$", RegexOptions.CultureInvariant);
+        return match.Success && match.Groups["s"].Value.Trim() is { Length: > 0 } subtitle ? subtitle : null;
+    }
+
     public static string Stem(string template, Project project, EditPlan plan, string? contentTitle)
     {
         var name = project.Name.Trim();

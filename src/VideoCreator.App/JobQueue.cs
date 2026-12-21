@@ -258,8 +258,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 if (cand != null)
                 {
                     Exports[renderId] = Exports[renderId] with { Progress = 0.95, Step = "投稿用のタイトル・説明文の案を作っています" };
-                    var (md, title) = await runner.MetadataAsync(cand, plan, ct, request.FileNameTemplate is { } template
-                        ? template.Contains("{subtitle}", StringComparison.Ordinal) : request.IncludeTitle);
+                    var (md, title) = await runner.MetadataAsync(cand, plan, ct, includeFileTitle: true);
                     fileTitle = title;
                     var post = await runner.PostKitAsync(cand, plan, ct);
                     Exports[renderId] = Exports[renderId] with { Progress = 0.97, Step = "投稿用の成果物を作っています（設定時は Viva Engage 画像も生成します）" };
@@ -272,9 +271,10 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 if (request.FileNameTemplate == null && request.IncludeTitle && fileTitle == null)
                     log.LogWarning("export {Render} has no usable content title", renderId);
                 var formattedStem = request.FileNameTemplate is { } format ? ExportFileName.Stem(format, project, plan, fileTitle) : null;
+                render = render with { Subtitle = fileTitle };
                 // the record and the removal of the queue entry are one transaction: a crash never leaves a finished export queued (it would render again)
                 render = runner.CommitExport(render, plan, formattedStem ?? baseName ?? renderId, patternName, renderId,
-                    fileTitle: formattedStem == null ? fileTitle : null, rank: rank, useTemplate: formattedStem != null);
+                    fileTitle: formattedStem == null && request.IncludeTitle ? fileTitle : null, rank: rank, useTemplate: formattedStem != null);
                 kept = true;
                 Exports[renderId] = Exports[renderId] with { State = "done", Message = "書き出しが完了しました", Progress = 1, Step = null };
             }
