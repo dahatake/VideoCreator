@@ -296,6 +296,10 @@ export const serverMessages = [
 
 // Anchored diagnostic grammars. Captures such as filenames and quoted media words are not translated.
 export const serverPatterns = [
+  [/^([\w-]+): 自動修復で (\d+) 件の変更を適用しました$/, ['{0}: 自動修復で {1} 件の変更を適用しました', '{0}: Applied {1} automatic repair edits.', '{0}：已应用 {1} 项自动修复更改。', '{0}: 자동 복구로 {1}건을 수정했습니다.']],
+  [/^([\w-]+): 内容の確認・承認待ち (\d+) 件。自動修復の失敗ではありません$/, ['{0}: 内容の確認・承認待ち {1} 件。自動修復の失敗ではありません', '{0}: {1} items await review and approval. These are not repair failures.', '{0}：{1} 项等待内容检查及批准，并非自动修复失败。', '{0}: 내용 확인·승인 대기 {1}건. 자동 복구 실패가 아닙니다.']],
+  [/^([\w-]+): 素材・設定などの確認が必要な指摘 (\d+) 件（(.+)）。推奨修正は「自動チェック」を確認してください$/, ['{0}: 素材・設定などの確認が必要な指摘 {1} 件（{2}）。推奨修正は「自動チェック」を確認してください', '{0}: {1} findings require a check of media, settings or other inputs ({2}). See Automatic checks for recommended fixes.', '{0}：{1} 项需核对素材、设置等（{2}）。请在“自动检查”查看建议修正。', '{0}: 소재·설정 등을 확인해야 하는 지적 {1}건({2}). 권장 수정은 「자동 검사」에서 확인하세요.']],
+  [/^([\w-]+): 自動修復の対象で残った指摘 (\d+) 件（(.+)）。「自動チェック」で該当箇所を確認してください$/, ['{0}: 自動修復の対象で残った指摘 {1} 件（{2}）。「自動チェック」で該当箇所を確認してください', '{0}: {1} findings remain after automatic repair ({2}). See the affected items in Automatic checks.', '{0}：自动修复后仍有 {1} 项问题（{2}）。请在“自动检查”查看对应项。', '{0}: 자동 복구 후 남은 지적 {1}건({2}). 「자동 검사」에서 해당 항목을 확인하세요.']],
   [/^シーン (\d+) の概要文は全角換算([\d.]+)字で標準の(\d+)字を超えたため、文字を小さくして全文を表示します$/, ['シーン {0} の概要文は全角換算{1}字で標準の{2}字を超えたため、文字を小さくして全文を表示します', 'The summary of scene {0} is {1} full-width characters, over the standard {2}, so it is shown in full at a smaller size.', '场景 {0} 的概要句为全角换算 {1} 字，超过标准的 {2} 字，因此缩小字号完整显示。', '장면 {0}의 요약문은 전각 기준 {1}자로 표준 {2}자를 넘어, 글자를 줄여 전문을 표시합니다.']],
   [/^全角換算(\d+)字以内で文全体を書き直してください$/, ['全角換算{0}字以内で文全体を書き直してください', 'Rewrite the complete sentence within {0} full-width characters.', '请将完整句子改写为不超过 {0} 个全角字符。', '문장 전체를 전각 기준 {0}자 이내로 다시 작성하세요.']],
   [/^根拠発話にない数字・固有名詞を含んでいます（(.+)）$/, ['根拠発話にない数字・固有名詞を含んでいます（{0}）', 'Contains numbers or proper names absent from the source speech ({0}).', '包含依据发言中没有的数字或专有名词（{0}）。', '근거 발화에 없는 숫자 또는 고유명사가 포함되어 있습니다({0}).']],

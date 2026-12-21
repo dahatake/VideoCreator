@@ -302,20 +302,30 @@ public static partial class JapaneseText
         ProperToken().Matches(text.Normalize(NormalizationForm.FormKC)).Select(m => m.Value).Where(v => v.Length >= 2 && v.Any(c => c != 'ー')).Distinct().ToList();
 
     /// <summary>Returns the claims in <paramref name="telop"/> that are not grounded in <paramref name="source"/> or the user dictionary.</summary>
-    public static List<string> UngroundedClaims(string telop, string source, IEnumerable<string>? dictionary = null)
+    public static List<string> UngroundedClaims(string telop, string source, IEnumerable<string>? dictionary = null) =>
+        new ClaimSource(source, dictionary).Ungrounded(telop);
+
+    internal sealed class ClaimSource(string source, IEnumerable<string>? dictionary = null)
     {
-        var problems = new List<string>();
-        var srcNumbers = NumberValues(source).ToHashSet();
-        foreach (Match m in NumberToken().Matches(Fold(telop)))
-            if (ParseNumber(m.Value) is long v && !srcNumbers.Contains(v)) problems.Add(m.Value);
-        var normSrc = source.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
-        var dict = (dictionary ?? []).Select(d => d.Normalize(NormalizationForm.FormKC).ToLowerInvariant()).ToList();
-        foreach (var tok in ProperTokens(telop))
+        readonly HashSet<long> numbers = NumberValues(source).ToHashSet();
+        readonly string normalized = NormalizeClaim(source);
+        readonly List<string> names = (dictionary ?? []).Select(NormalizeClaim).ToList();
+
+        static string NormalizeClaim(string text) => text.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+
+        internal List<string> Ungrounded(string telop, IEnumerable<string>? additionalNames = null)
         {
-            var t = tok.ToLowerInvariant();
-            if (!normSrc.Contains(t) && !dict.Any(d => d.Contains(t))) problems.Add(tok);
+            var problems = new List<string>();
+            foreach (Match m in NumberToken().Matches(Fold(telop)))
+                if (ParseNumber(m.Value) is long v && !numbers.Contains(v)) problems.Add(m.Value);
+            foreach (var tok in ProperTokens(telop))
+            {
+                var t = tok.ToLowerInvariant();
+                if (!normalized.Contains(t) && !names.Any(d => d.Contains(t))
+                    && (additionalNames == null || !additionalNames.Any(d => NormalizeClaim(d).Contains(t)))) problems.Add(tok);
+            }
+            return problems;
         }
-        return problems;
     }
 
     /// <summary>

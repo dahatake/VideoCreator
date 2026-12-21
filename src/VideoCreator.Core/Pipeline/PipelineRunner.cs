@@ -870,14 +870,24 @@ public sealed class PipelineRunner(PipelineServices s)
                 warnings.Add("速報帯: AI 接続が未設定のため、Web 検索による速報帯は付けません");
             Stage(JobStatus.Planning, 0.6 + 0.05 * candidates.Count / outcome.Candidates.Count,
                 "自動チェックの修正をしています", stepLabel: "自動チェックの修正をしています");
-            var repair = await QaRepair.RunAsync(QaContextFor(plan), null, s.Llm, ct);
+            var repair = await QaRepair.RunAsync(QaContextFor(plan), null, s.Llm, ct, deferAiOverflow: false);
             plan = repair.Plan;
             if (repair.Changes.Count > 0)
-                warnings.Add($"{c0.Id}: 自動修復で {repair.Changes.Count} 件を修正しました。内容を「確認・修正」で確認してください");
-            if (repair.Skipped.Count > 0)
-                warnings.Add($"{c0.Id}: 自動修復で {repair.Skipped.Count} 件を修正できませんでした。自動チェックに理由が表示されます");
-            if (repair.Changes.Count > 0 || repair.Skipped.Count > 0)
-                s.Log($"[{job.Id}] auto-repair {c0.Id}: {repair.Changes.Count} fixed, {repair.Skipped.Count} remaining");
+                notes.Add($"{c0.Id}: 自動修復で {repair.Changes.Count} 件の変更を適用しました");
+            var pending = repair.After.FirstOrDefault(q => q.CheckId == "H-08")?.Items?.Count ?? 0;
+            if (pending > 0)
+                warnings.Add($"{c0.Id}: 内容の確認・承認待ち {pending} 件。自動修復の失敗ではありません");
+            var manual = repair.After.Where(q => q.CheckId != "H-08" && q.Status is QaStatus.Fail or QaStatus.Warn)
+                .Select(q => (q.CheckId, Count: q.Items is { Count: > 0 } items
+                    ? items.Count(i => QaRepair.RequiresManual(q.CheckId, i))
+                    : QaAdvisor.IsRepairable(q.CheckId) ? 0 : 1)).Where(x => x.Count > 0).ToList();
+            if (manual.Count > 0)
+                warnings.Add($"{c0.Id}: 素材・設定などの確認が必要な指摘 {manual.Sum(x => x.Count)} 件（{string.Join(" / ", manual.Select(x => $"{x.CheckId}: {x.Count}"))}）。推奨修正は「自動チェック」を確認してください");
+            var remaining = repair.Skipped.GroupBy(x => x.CheckId).ToList();
+            if (remaining.Count > 0)
+                warnings.Add($"{c0.Id}: 自動修復の対象で残った指摘 {remaining.Sum(g => g.Count())} 件（{string.Join(" / ", remaining.Select(g => $"{g.Key}: {g.Count()}"))}）。「自動チェック」で該当箇所を確認してください");
+            if (repair.Changes.Count > 0 || repair.Skipped.Count > 0 || pending > 0 || manual.Count > 0)
+                s.Log($"[{job.Id}] auto-repair {c0.Id}: {repair.Changes.Count} edits, {pending} to approve, {manual.Sum(x => x.Count)} manual, {repair.Skipped.Count} unresolved");
             s.Store.Put(Kinds.EditPlan, plan.EditplanId, project.Id, plan);
             var cand = c0 with { Id = cid, Rank = candidates.Count + 1, Segments = segments, EditPlanId = plan.EditplanId, Notes = [.. c0.Notes, .. notes], Series = plan.Series };
             candidates.Add(cand);

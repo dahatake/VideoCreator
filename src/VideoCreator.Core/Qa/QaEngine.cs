@@ -104,12 +104,13 @@ public sealed class QaEngine(FFmpeg ff)
         var src = plan.Series is { } se
             ? tr.FullText + string.Concat(se.Labels)
             : string.Concat(tr.Sentences.Where(s => plan.Timeline.Any(c => s.T1 > c.MasterIn && s.T0 < c.MasterOut)).Select(s => s.Text));
+        var claimsSource = new JapaneseText.ClaimSource(src, ctx.Dictionary);
         var ungroundedHits = plan.Telops.Where(t => t.Enabled && t.Type is TelopType.Emphasis or TelopType.Hook or TelopType.Headline or TelopType.Counter or TelopType.Tsukkomi)
             .Select(t => (id: t.Id, claims: TelopGrounding.IsSeriesStructure(t, plan.Series) ? new List<string>()
-                : JapaneseText.UngroundedClaims(t.Text, src, t.Type == TelopType.Tsukkomi ? ctx.Dictionary.Concat(TsukkomiService.ReactionWords) : ctx.Dictionary), item: (Func<string, QaItem>)(d => TelopItem(t, d))))
+                : claimsSource.Ungrounded(t.Text, t.Type == TelopType.Tsukkomi ? TsukkomiService.ReactionWords : null), item: (Func<string, QaItem>)(d => TelopItem(t, d))))
             .Concat(plan.Inserts.Where(i => i.Enabled && i.Kind == "card" && i.Text.Length > 0).Select(i => (id: i.Id, claims:
                 i.TextSource == "fixed" && Enumerable.Range(0, 4).Any(k => i.Text == InsertPlanner.FixedPhrase(plan.Language, k)) ? new List<string>()
-                : JapaneseText.UngroundedClaims(i.Text, src, ctx.Dictionary.Concat(TsukkomiService.ReactionWords)), item: (Func<string, QaItem>)(d => InsertItem(i, d)))))
+                : claimsSource.Ungrounded(i.Text, TsukkomiService.ReactionWords), item: (Func<string, QaItem>)(d => InsertItem(i, d)))))
             .Where(x => x.claims.Count > 0).ToList();
         var ungrounded = ungroundedHits.SelectMany(x => x.claims.Select(c => $"{x.id}:{c}")).ToList();
         res.Add(new("H-07", ungrounded.Count == 0 ? QaStatus.Pass : QaStatus.Fail, ungrounded.Count == 0 ? "0" : string.Join(", ", ungrounded), "0 ungrounded claims", "テロップの未出現語（内容の忠実性は別途確認）")
@@ -171,11 +172,8 @@ public sealed class QaEngine(FFmpeg ff)
 
         // S-08 禁則: every displayed caption line (incl. hand edits) obeys JIS X 4051 line-start/line-end rules, and a caption never starts with a particle/auxiliary of the previous caption
         var kinsoku = caps.Select(t => (t, why: cc.Kinsoku(t, caps))).Where(x => x.why != null).ToList();
-        // the same rule for every other shown string (telops, cards) and for the stored text of captions: the renderer cleans edges, but the stored text should be right too
-        string? EdgeWhy(string s) => s.Length == 0 || JapaneseText.KinsokuSafe(s) == s.Trim(' ', '　') ? null : JapaneseText.KinsokuViolations([s]).FirstOrDefault() ?? "行頭・行末の記号";
-        var otherKinsoku = plan.Telops.Where(t => t.Enabled && t.Type != TelopType.Caption).Select(t => (t, why: EdgeWhy(t.Text))).Where(x => x.why != null)
-            .Concat(caps.Where(t => kinsoku.All(k => k.t.Id != t.Id)).Select(t => (t, why: EdgeWhy(t.Text)))).Where(x => x.why != null).ToList();
-        var cardKinsoku = plan.Inserts.Where(i => i.Enabled && i.Kind == "card").Select(i => (i, why: EdgeWhy(i.Text))).Where(x => x.why != null).ToList();
+        var otherKinsoku = plan.Telops.Where(t => t.Enabled && t.Type != TelopType.Caption).Select(t => (t, why: CaptionChecks.EdgeKinsoku(t.Text))).Where(x => x.why != null).ToList();
+        var cardKinsoku = plan.Inserts.Where(i => i.Enabled && i.Kind == "card").Select(i => (i, why: CaptionChecks.EdgeKinsoku(i.Text))).Where(x => x.why != null).ToList();
         int kinsokuCount = kinsoku.Count + otherKinsoku.Count + cardKinsoku.Count;
         res.Add(new("S-08", kinsokuCount == 0 ? QaStatus.Pass : QaStatus.Warn, kinsokuCount == 0 ? "ok" : string.Join(", ", kinsoku.Select(x => $"{x.t.Id} {x.why}").Concat(otherKinsoku.Select(x => $"{x.t.Id} {x.why}")).Concat(cardKinsoku.Select(x => $"{x.i.Id} {x.why}")).Take(3)), "行頭・行末の禁則を守る", "字幕の禁則")
             { Items = kinsoku.Select(x => TelopItem(x.t, x.why!)).Concat(otherKinsoku.Select(x => TelopItem(x.t, x.why!))).Concat(cardKinsoku.Select(x => InsertItem(x.i, x.why!))).ToList() });

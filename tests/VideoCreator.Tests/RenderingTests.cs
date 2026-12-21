@@ -167,6 +167,24 @@ public class RenderingTests : IAsyncLifetime
         Assert.True(rms > -50, $"30 kHz content lost: {rms:F1} dB above 26 kHz");
     }
 
+    [Fact] // H-04 regression: after a stall fell back to the two-loop coder, its +2.5 dBTP overshoot of the limiter blocked the export; correction uses the default coder
+    public async Task Loudness_correction_meets_true_peak_after_a_two_loop_render()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_dir, "pulse.mp4");
+        await Ff.RunFfmpegCheckedAsync(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=s=320x240:r=30:d=20",
+            "-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t*120,1),0.04),1,-0.04)|if(lt(mod(t*120,1),0.04),1,-0.04)':s=48000:d=20",
+            "-c:v", "libx264", "-preset", "ultrafast", .. Renderer.AacEncoder, "-b:a", "256k", "-shortest", file], ct);
+        var cmds = new List<string>();
+
+        var (i, tp) = await new Renderer(Ff).CorrectLoudnessAsync(file, -14, -1.5, new Renderer.AudioFormat(false, 48000, 256) { TwoLoop = true }, 20, cmds, ct);
+
+        Assert.InRange(i, -14.5, -13.5);
+        Assert.True(tp <= -1.0, $"true peak {tp}");
+        Assert.NotEmpty(cmds);
+        Assert.DoesNotContain(cmds, c => c.Contains("twoloop"));
+    }
+
     [Fact]
     public async Task Preview_marks_final_only_checks_as_not_run_and_binds_plan_checks_to_the_plan()
     {

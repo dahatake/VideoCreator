@@ -37,7 +37,11 @@ public sealed class CaptionChecks
 
     /// <summary>S-08: a line breaks a JIS X 4051 rule, or the caption starts with a particle/auxiliary left over from the previous caption.</summary>
     public string? Kinsoku(Telop t, IEnumerable<Telop> caps) =>
-        JapaneseText.KinsokuViolations(AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language, keep)).FirstOrDefault() ?? (tr.Language == "ja-JP" ? DetachedHead(t, caps) : null);
+        JapaneseText.KinsokuViolations(AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language, keep)).FirstOrDefault()
+        ?? (tr.Language == "ja-JP" ? DetachedHead(t, caps) : null) ?? EdgeKinsoku(t.Text);
+
+    internal static string? EdgeKinsoku(string text) => text.Length == 0 || JapaneseText.KinsokuSafe(text) == text.Trim(' ', '　')
+        ? null : JapaneseText.KinsokuViolations([text]).FirstOrDefault() ?? "行頭・行末の記号";
 
     /// <summary>A silence at least this long (seconds) before a caption's first word starts a new utterance (the same 0.6 s the resegmenter never spans).</summary>
     public const double NewUtteranceGap = 0.6;

@@ -86,6 +86,8 @@ Setup `--check` also makes connectivity requests. Obtain data-use authorization 
 
 Pass counts are not fixed: H-01/H-05 can appear in both plan/final rows; masking and other checks are conditional. **Passing hard QA means passing those automatic tests, not guaranteed fidelity, rights, privacy, popularity, or platform approval.**
 
+During generation, automatic repair looks for usable display time around each part's captions and repairs summaries using the speech from their entire source range. Findings still present after the recheck, content awaiting review and approval (H-08), and findings requiring a check of media or settings (such as S-12) are shown separately. In Review & edit, compare AI rewrites with the source before approving. For the other findings, see the check ID and recommendation in Automatic checks.
+
 Failed final MP4s may move to project `rejected`; do not treat them as successful publishable files.
 
 ## Repairing distorted or dropped audio automatically

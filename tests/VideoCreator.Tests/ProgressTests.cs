@@ -2,16 +2,19 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using VideoCreator.App;
 using VideoCreator.Asr;
 using VideoCreator.Media;
 using VideoCreator.Models;
 using VideoCreator.Pipeline;
 using VideoCreator.Planning;
+using VideoCreator.Rendering;
 using VideoCreator.Storage;
 
 namespace VideoCreator.Tests;
@@ -42,6 +45,49 @@ public sealed class ProgressTests : IDisposable
             m.Line(l);
         // 0.1 → (0.1001 below the 1% step) → (0.05 backwards ignored) → 0.5 → capped 0.999 until progress=end → 1 once
         Assert.Equal([0.1, 0.5, 0.999, 1.0], rec.Values);
+    }
+
+    [Fact]
+    public void Meter_idle_time_starts_at_the_first_report_and_resets_only_when_output_time_advances()
+    {
+        var m = new FFmpeg.ProgressMeter(new Recorder<double>(), 10);
+        m.Line("out_time_us=N/A", 0);
+        Assert.Null(m.Idle(60_000));
+        m.Line("progress=continue", 1_000);
+        m.Line("out_time_us=2000000", 2_000);
+        m.Line("progress=continue", 2_000);
+        m.Line("out_time_us=2000000", 9_000);
+        m.Line("progress=continue", 9_000);
+        Assert.Equal(TimeSpan.FromSeconds(8), m.Idle(10_000));
+        m.Line("out_time_us=2500000", 10_000);
+        Assert.Equal(TimeSpan.Zero, m.Idle(10_000));
+    }
+
+    [Fact]
+    public async Task Ffmpeg_whose_output_time_stops_advancing_is_killed_and_reported_as_stalled()
+    {
+        var ff = new FFmpeg(Path.GetDirectoryName(Ff.FfmpegPath)!, Ff.FontsDir) { StallTimeout = TimeSpan.FromSeconds(2) };
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        // arealtime at 1/10000 speed: the first audio frame passes, the next one would take minutes while ffmpeg keeps reporting the same out_time
+        var e = await Assert.ThrowsAsync<FFmpegException>(() => ff.RunFfmpegAsync(["-hide_banner", "-f", "lavfi", "-i", "sine=d=600", "-af", "arealtime=speed=0.0001", "-f", "null", "-"],
+            Ct, progress: new Recorder<double>(), duration: 600));
+        Assert.True(e.Stalled);
+        Assert.InRange(sw.Elapsed.TotalSeconds, 2, 60);
+    }
+
+    [Fact]
+    public async Task Noise_floor_keeps_digital_silence_from_reaching_the_encoder_inaudibly_and_reproducibly()
+    {
+        var ff = new FFmpeg(Path.GetDirectoryName(Ff.FfmpegPath)!, Ff.FontsDir);
+        string[] Graph(string tail) => ["-hide_banner", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=3",
+            "-filter_complex", $"[0:a]anull[x];{Renderer.NoiseFloor("x", 48000, "y")};[y]{tail}", "-f", "null", "-"];
+        var stats = await ff.RunFfmpegAsync(Graph("astats=measure_perchannel=none:measure_overall=Peak_level+Zero_crossings"), Ct);
+        var peak = double.Parse(Regex.Match(stats.StdErr, @"Peak level dB: (\S+)").Groups[1].Value, CultureInfo.InvariantCulture);
+        Assert.InRange(peak, -125, -119);
+        var a = await ff.RunFfmpegAsync([.. Graph("anull")[..^3], "-f", "md5", "-"], Ct);
+        var b = await ff.RunFfmpegAsync([.. Graph("anull")[..^3], "-f", "md5", "-"], Ct);
+        Assert.Matches("MD5=", a.StdOut);
+        Assert.Equal(a.StdOut, b.StdOut);
     }
 
     sealed class FixtureAsr : ITranscriber

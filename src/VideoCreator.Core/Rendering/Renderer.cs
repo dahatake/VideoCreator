@@ -625,8 +625,17 @@ public sealed partial class Renderer(FFmpeg ff)
         return new BgmMixReport(Math.Round(speechI, 1), Math.Round(ld, 1), Math.Round(p10, 1), gapLu, sp.Count, plan.Audio.BgmSpeechLd, plan.Audio.BgmGapLu);
     }
 
+    /// <summary>
+    /// White noise at −120 dBFS (inaudible; below 16-bit resolution) added to audio before it is AAC-encoded. FFmpeg master's default AAC coder ("nmr")
+    /// loops forever where sound resumes after exact digital silence (a 17-minute part with a 1.1 s cut-to-silence stopped at 13:40 at every bit rate
+    /// from 256 to 320 kb/s); with this floor the encoder never sees exact zeros and the same mix finishes. Seeded, so renders stay reproducible.
+    /// </summary>
+    public static string NoiseFloor(string input, int sampleRate, string output) =>
+        $"anoisesrc=a=0.000001:c=white:r={sampleRate}:seed=1,aformat=sample_fmts=fltp:channel_layouts=stereo[nf];[{input}][nf]amix=inputs=2:duration=first:normalize=0[{output}]";
+
     /// <summary>Video+audio filtergraph. Each clip is reframed to the canvas individually so mixed sources concat cleanly; inserts play between clips.</summary>
-    public static string BuildGraph(EditPlan plan, Inputs inp, string? assFile, string fontsDir, bool preview, string? loudnorm)
+    /// <param name="noiseFloor">Adds <see cref="NoiseFloor"/> to the audio output (AAC renders).</param>
+    public static string BuildGraph(EditPlan plan, Inputs inp, string? assFile, string fontsDir, bool preview, string? loudnorm, bool noiseFloor = false)
     {
         int W = plan.Canvas.Width, H = plan.Canvas.Height, fps = plan.Canvas.Fps;
         // long series previews are composed directly at half size (4x fewer pixels to blur); ASS PlayRes keeps the 1080x1920 layout and libass scales it
@@ -691,7 +700,8 @@ public sealed partial class Renderer(FFmpeg ff)
         if (assFile != null) g.Append($"subtitles={FFmpeg.FilterPath(assFile)}:fontsdir={FFmpeg.FilterPath(fontsDir)},");
         if (preview && !half) g.Append($"scale={W / 2}:{H / 2},");
         g.Append("format=yuv420p[vout];");
-        g.Append($"[ca]{loudnorm ?? $"loudnorm=I={F(plan.Audio.TargetLufs)}:TP={F(plan.Audio.TruePeak)}:LRA={F(plan.Audio.Lra)}"},aresample={plan.Audio.SampleRate}[aout]");
+        g.Append($"[ca]{loudnorm ?? $"loudnorm=I={F(plan.Audio.TargetLufs)}:TP={F(plan.Audio.TruePeak)}:LRA={F(plan.Audio.Lra)}"},aresample={plan.Audio.SampleRate}");
+        g.Append(noiseFloor ? "[an];" + NoiseFloor("an", plan.Audio.SampleRate, "aout") : "[aout]");
         return plan.Series != null ? ShareInputs(g.ToString()) : g.ToString();
     }
 
@@ -737,7 +747,10 @@ public sealed partial class Renderer(FFmpeg ff)
     /// <summary>
     /// FFmpeg's native AAC encoder with the two-loop coder, its long-standing default, for previews. FFmpeg master (N-128532, 2026-11) made the new "nmr"
     /// coder the default, and it never finishes (one core at 100 %) on some low-rate inputs, e.g. 16 kHz mono that starts silent; the unpinned Windows build
-    /// picks that up. Final renders (48 kHz stereo, ≥ 256 kb/s) keep the default: its constant bit rate delivers the promised kb/s, which two-loop undershoots.
+    /// picks that up. Final renders (48 kHz stereo, ≥ 256 kb/s) start with the default: its constant bit rate delivers the promised kb/s, which two-loop
+    /// undershoots on simple sound. It still hangs where sound resumes after exact digital silence in a long mix (a 17-minute part stopped at 13:40), so
+    /// AAC audio gets <see cref="NoiseFloor"/>; a final render whose encode stalls anyway (<see cref="FFmpeg.StallTimeout"/>) is encoded again with this
+    /// coder, which can lift speech peaks by ~2 dB (QA H-04 may then fail) but never hangs.
     /// </summary>
     public static readonly string[] AacEncoder = ["-c:a", "aac", "-aac_coder", "twoloop"];
 
@@ -785,6 +798,18 @@ public sealed partial class Renderer(FFmpeg ff)
         var dir = Path.GetDirectoryName(outFile)!; Directory.CreateDirectory(dir);
         var inp = ResolveInputs(plan, assets, outFile + ".bgmenv.wav");
         var audio = preview ? AudioFormat.Preview : FinalAudioFormat(assets.TryGetValue(plan.Audio.Master, out var master) ? master.Media : null);
+        // The default AAC coder ("nmr" in FFmpeg master) can loop forever mid-file despite the noise floor; the stall watchdog kills it and the same pass
+        // is encoded again with the two-loop coder, which the rest of this full render keeps (the loudness correction tries the default again: CorrectLoudnessAsync).
+        async Task<ProcessResult> EncodeAsync(Func<AudioFormat, Task<ProcessResult>> run)
+        {
+            try { return await run(audio); }
+            catch (FFmpegException e) when (e.Stalled && !audio.Lossless && !audio.TwoLoop && !ct.IsCancellationRequested)
+            {
+                ff.Log?.Invoke("AAC encoding stalled; encoding again with -aac_coder twoloop");
+                audio = audio with { TwoLoop = true };
+                return await run(audio);
+            }
+        }
         plan = plan with { Audio = plan.Audio with { SampleRate = audio.SampleRate } };
         var cmds = new List<string>();
         var finalDur = InsertMap.ToFinal(plan, plan.Duration, end: true);
@@ -837,7 +862,7 @@ public sealed partial class Renderer(FFmpeg ff)
                     ln = $"loudnorm=I={F(plan.Audio.TargetLufs)}:TP={F(plan.Audio.TruePeak)}:LRA={F(plan.Audio.Lra)}:measured_I={J("input_i")}:measured_TP={J("input_tp")}:measured_LRA={J("input_lra")}:measured_thresh={J("input_thresh")}:offset={J("target_offset")}:linear=true";
             }
             var tmp = outFile + ".part.mp4";
-            var r = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", .. inArgs, .. GraphArgs(BuildGraph(plan, inp, ass, ff.FontsDir, preview, ln), outFile + ".graph.txt", scratch), .. EncodeArgs(preview, tmp, audio)], ct, progress: progress.Slice(measureEnd, encodeEnd), duration: finalDur);
+            var r = await EncodeAsync(a => ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", .. inArgs, .. GraphArgs(BuildGraph(plan, inp, ass, ff.FontsDir, preview, ln, noiseFloor: !audio.Lossless), outFile + ".graph.txt", scratch), .. EncodeArgs(preview, tmp, a)], ct, progress: progress.Slice(measureEnd, encodeEnd), duration: finalDur));
             cmds.Add(r.CommandLine);
             if (r.ExitCode != 0) throw new FFmpegException("レンダリングに失敗しました: " + FFmpeg.Tail(r.StdErr));
             File.Move(tmp, outFile, true);
@@ -853,22 +878,58 @@ public sealed partial class Renderer(FFmpeg ff)
         finally { foreach (var f in scratch) try { File.Delete(f); } catch (IOException) { } }
         if (preview) { progress?.Report(1); return new RenderOutput(outFile, cmds, double.NaN, double.NaN) { Bgm = report }; }
 
-        // loudnorm can silently fall back to dynamic mode; correct with gain + oversampled limiter (audio only, video copied)
-        var (I, TP) = await MeasureLoudnessAsync(outFile, ct);
-        for (int pass = 0; pass < 3 && !double.IsNaN(I) && (Math.Abs(I - plan.Audio.TargetLufs) > 0.5 || TP > -1.0); pass++)
-        {
-            var gain = F(plan.Audio.TargetLufs - I);
-            var fix = outFile + $".fix{pass}.mp4";
-            var rr = await ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", "-i", outFile, "-map", "0", "-c:v", "copy",
-                "-af", $"aresample=192000,volume={gain}dB,alimiter=limit=0.79:level=false:attack=1:release=50,aresample={audio.SampleRate}",
-                .. audio.Args, "-movflags", "+faststart", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", fix], ct);
-            cmds.Add(rr.CommandLine);
-            if (rr.ExitCode != 0) break;
-            File.Move(fix, outFile, true);
-            (I, TP) = await MeasureLoudnessAsync(outFile, ct);
-        }
+        var (I, TP) = await CorrectLoudnessAsync(outFile, plan.Audio.TargetLufs, plan.Audio.TruePeak, audio, finalDur, cmds, ct);
         progress?.Report(1);
         return new RenderOutput(outFile, cmds, I, TP) { Bgm = report };
+    }
+
+    /// <summary>Limiter ceiling of the first loudness-correction pass (0.79 ≈ −2.05 dBFS, oversampled at 192 kHz).</summary>
+    public const double LimiterCeilingDb = -2.05;
+    /// <summary>Lowest ceiling a correction lowers to when the AAC coder keeps overshooting the limiter.</summary>
+    public const double MinLimiterCeilingDb = -9;
+
+    /// <summary>
+    /// loudnorm can silently fall back to dynamic mode and the AAC coder adds peaks on top of the limited signal, so the file is corrected with gain + an
+    /// oversampled limiter (audio only, video copied) until it measures ±0.5 LU of <paramref name="targetI"/> and ≤ −1.0 dBTP (H-03/H-04).
+    /// Each correction starts with FFmpeg's default AAC coder even when the full render fell back to two-loop (<see cref="AacEncoder"/>): on a dense
+    /// 17-minute mix two-loop overshot the −2.05 dBFS limiter by 2.5–3.4 dB (+0.5 dBTP after three passes, export blocked by H-04) where the default
+    /// coder stayed within 0.3 dB, and this audio-only pass did not stall. A pass that still stalls falls back to two-loop, and whatever the codec added
+    /// above <paramref name="targetTp"/> is taken off the next pass's ceiling.
+    /// </summary>
+    public async Task<(double I, double TP)> CorrectLoudnessAsync(string file, double targetI, double targetTp, AudioFormat audio, double duration, List<string> cmds, CancellationToken ct)
+    {
+        var (I, TP) = await MeasureLoudnessAsync(file, ct);
+        var format = audio with { TwoLoop = false };
+        var ceiling = LimiterCeilingDb;
+        for (int pass = 0; pass < 4 && !double.IsNaN(I) && (Math.Abs(I - targetI) > 0.5 || TP > -1.0); pass++)
+        {
+            var gain = F(targetI - I);
+            var limit = F(Math.Round(Math.Pow(10, ceiling / 20), 4));
+            var fix = file + $".fix{pass}.mp4";
+            Task<ProcessResult> Run(AudioFormat a)
+            {
+                var chain = $"aresample=192000,volume={gain}dB,alimiter=limit={limit}:level=false:attack=1:release=50,aresample={a.SampleRate}";
+                // the decoded AAC is exactly zero wherever the mix was silent, so the noise floor goes back in before encoding again
+                string[] audioFilter = a.Lossless ? ["-map", "0", "-af", chain] : ["-filter_complex", $"[0:a]{chain}[fx];{NoiseFloor("fx", a.SampleRate, "fa")}", "-map", "0:v", "-map", "[fa]"];
+                return ff.RunFfmpegAsync(["-hide_banner", "-loglevel", "error", "-y", "-i", file, .. audioFilter, "-c:v", "copy",
+                    .. a.Args, "-movflags", "+faststart", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", fix], ct,
+                    progress: new SyncProgress<double>(_ => { }), duration: duration);
+            }
+            ProcessResult rr;
+            try { rr = await Run(format); }
+            catch (FFmpegException e) when (e.Stalled && !format.Lossless && !format.TwoLoop && !ct.IsCancellationRequested)
+            {
+                ff.Log?.Invoke("AAC encoding stalled during loudness correction; encoding again with -aac_coder twoloop");
+                format = format with { TwoLoop = true };
+                rr = await Run(format);
+            }
+            cmds.Add(rr.CommandLine);
+            if (rr.ExitCode != 0) break;
+            File.Move(fix, file, true);
+            (I, TP) = await MeasureLoudnessAsync(file, ct);
+            if (TP > -1.0) ceiling = Math.Max(MinLimiterCeilingDb, ceiling - (TP - targetTp));
+        }
+        return (I, TP);
     }
 
     /// <summary>Windows limits a command line to 32,767 characters; long graphs (series parts have hundreds of jump cuts) are passed as a file (FFmpeg 7+: -/option file).</summary>

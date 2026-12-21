@@ -46,7 +46,7 @@ public sealed class QaRepairTests
     }
 
     /// <summary>Answers every requested id with fixed text and records the prompt.</summary>
-    sealed class RepairLlm(Func<string, string> answer) : IHighlightSelector
+    sealed class RepairLlm(Func<string, string?> answer) : IHighlightSelector
     {
         public List<string> Prompts { get; } = [];
         public string Name => "fake";
@@ -56,7 +56,7 @@ public sealed class QaRepairTests
         {
             lock (Prompts) Prompts.Add(user);
             var ids = user.Split('\n').Where(l => l.StartsWith("id: ")).Select(l => l[4..].Trim());
-            return Task.FromResult(JsonSerializer.Serialize(new { items = ids.Select(id => new { id, text = answer(id) }) }));
+            return Task.FromResult(JsonSerializer.Serialize(new { items = ids.Select(id => new { id, text = answer(id) }).Where(x => x.text != null) }));
         }
     }
 
@@ -124,6 +124,32 @@ public sealed class QaRepairTests
         Assert.Equal(answer, Assert.Single(r.Plan.Telops).Text);
         Assert.Equal(QaStatus.Pass, r.After.Single(q => q.CheckId == "S-09").Status);
         Assert.Equal(QaStatus.Pass, r.After.Single(q => q.CheckId == "H-11").Status);
+    }
+
+    [Fact]
+    public async Task Summary_repair_uses_the_full_source_range_and_retries_an_omitted_answer()
+    {
+        var tr = TranscriptOf(("範囲の外です。", 1), ("対策を検討します。", 1), ("費用は増えません。", 1), ("別の議題です。", 1));
+        var ctx = Ctx(Plan(T("h1", TelopType.Headline, 4, 5, "費用は増えます。") with { Speaker = null, SummarySource = new(3.2, 9.3) }), tr);
+        Assert.Equal(QaStatus.Warn, Check(ctx, "S-09").Status);
+        int requests = 0;
+        var llm = new RepairLlm(_ => ++requests == 1 ? null : "費用は増えません。");
+
+        var r = await QaRepair.RunAsync(ctx, null, llm, Ct);
+
+        Assert.Equal(2, llm.Prompts.Count);
+        Assert.All(llm.Prompts, p =>
+        {
+            Assert.Contains("種類: summary", p);
+            Assert.Contains("費用は増えません。", p);
+            Assert.DoesNotContain("範囲の外です。", p);
+            Assert.DoesNotContain("別の議題です。", p);
+        });
+        Assert.Equal("費用は増えません。", Assert.Single(r.Plan.Telops).Text);
+        Assert.True(Assert.Single(r.Changes).NeedsApproval);
+        Assert.Empty(r.Skipped);
+        Assert.Equal(QaStatus.Pass, Check(ctx with { Plan = r.Plan }, "S-09").Status);
+        Assert.Equal(QaStatus.Fail, Check(ctx with { Plan = r.Plan }, "H-08").Status);
     }
 
     const string Long = "今日はみんなでパワーアップの方法を話します";
@@ -204,6 +230,53 @@ public sealed class QaRepairTests
         Assert.True(t.Start >= 1 - 0.25);
         Assert.DoesNotContain(r.After.Single(q => q.CheckId == "S-01").Items!, i => i.Target == "c1");
         Assert.DoesNotContain("id: c1", string.Concat(llm.Prompts));
+    }
+
+    [Fact]
+    public async Task Fast_captions_borrow_only_unused_lead_time_in_each_part()
+    {
+        const int count = 150;
+        for (int part = 0; part < 2; part++)
+        {
+            double offset = part * count * 5;
+            var words = Enumerable.Range(0, count).SelectMany(i => new[]
+            {
+                new Word($"a{i}", offset + i * 5, offset + i * 5 + 0.55, "お願いします", 1),
+                new Word($"b{i}", offset + i * 5 + 1.25, offset + i * 5 + 2.5, "ありがとうございます", 1),
+            }).ToList();
+            var tr = new Transcript { Provider = "fixed", Duration = offset + count * 5, Words = words };
+            var telops = Enumerable.Range(0, count).SelectMany(i => new[]
+            {
+                T($"a{i}", TelopType.Caption, i * 5, i * 5 + 0.55, "お願いします", $"a{i}"),
+                T($"b{i}", TelopType.Caption, i * 5 + 0.65, i * 5 + 3, "ありがとうございます", $"b{i}") with { Approved = false },
+            }).ToArray();
+            var plan = Plan(telops) with
+            {
+                Timeline = [new Clip { ClipId = "c", AssetId = "a", SrcIn = offset, SrcOut = offset + count * 5 }],
+                Series = new SeriesInfo
+                {
+                    Part = part + 1, Parts = 2, Label = $"第{part + 1}話",
+                    Body = new(offset, offset + count * 5), MinSec = count * 5, MaxSec = count * 5,
+                    Chapters = [new(0, "導入"), new(250, "解説"), new(500, "まとめ")],
+                },
+                Inserts = [new Insert { Id = "op", Kind = "opening", Duration = 1, Path = "opening.mp4", Width = 480, Height = 854, RightsConfirmed = true }],
+            };
+            var ctx = Ctx(plan, tr);
+            Assert.Equal(count, Check(ctx, "S-01").Items!.Count);
+
+            var r = await QaRepair.RunAsync(ctx, null, null, Ct);
+
+            Assert.Equal(count, r.Changes.Count);
+            Assert.Empty(r.Skipped);
+            var after = ctx with { Plan = r.Plan };
+            Assert.Equal(QaStatus.Pass, Check(after, "S-01").Status);
+            Assert.Equal(count, Check(after, "H-08").Items!.Count);
+            Assert.Single(Check(after, "S-12").Items!);
+            AssertCaptionWordsPreserved(plan, r.Plan);
+            Assert.All(r.Plan.Telops.Where(t => t.Id.StartsWith('b')),
+                t => Assert.InRange(t.Start, Math.Floor(t.Start / 5) * 5 + 1, Math.Floor(t.Start / 5) * 5 + 1.25));
+            Assert.Empty((await QaRepair.RunAsync(after, null, null, Ct)).Changes);
+        }
     }
 
     [Fact] // a fix that clears its own finding but breaks another check is not applied (here: a faithful emphasis that is now too wide, S-02)
@@ -415,6 +488,26 @@ public sealed class QaRepairTests
         AssertCaptionWordsPreserved(acrossCut.Plan, blocked.Plan);
     }
 
+    [Fact]
+    public async Task Kinsoku_rule_cleans_stored_caption_and_card_edges()
+    {
+        var tr = Timed((1, 3, "晴れです"));
+        var plan = Plan(T("c1", TelopType.Caption, 1, 3, "」晴れです", "w0")) with
+        {
+            Inserts = [new Insert { Id = "card", Kind = "card", Duration = 1, Text = "」新しい話題" }],
+        };
+        var ctx = Ctx(plan, tr);
+        var shown = QaRepair.Assess(ctx, QaEngine.PlanChecks(ctx), llm: false).Single(q => q.CheckId == "S-08");
+        Assert.Equal(2, shown.Advice!.Fixable);
+
+        var r = await QaRepair.RunAsync(ctx, ["S-08"], null, Ct);
+
+        Assert.Equal(QaStatus.Pass, Check(ctx with { Plan = r.Plan }, "S-08").Status);
+        Assert.Equal("晴れです", Assert.Single(r.Plan.Telops).Text);
+        Assert.Equal(["w0"], r.Plan.Telops[0].SourceWordIds);
+        Assert.Equal("新しい話題", Assert.Single(r.Plan.Inserts).Text);
+    }
+
     /// <summary>Recogniser words with explicit times (start, end, text), one speaker.</summary>
     static Transcript Timed(params (double S, double E, string Text)[] ws)
     {
@@ -567,6 +660,24 @@ public sealed class QaRepairTests
         Assert.Equal(5, r.Skipped.Where(s => s.Reason.Contains("上限")).Select(s => s.Target).Distinct().Count());
         Assert.Equal(QaRepair.MaxAiTargets, llm.Prompts.SelectMany(p => p.Split('\n')).Count(l => l.StartsWith("id: ")));
         Assert.InRange(r.Changes.Count(c => c.Method == "ai"), QaRepair.MaxAiTargets - 1, QaRepair.MaxAiTargets);
+    }
+
+    [Fact]
+    public async Task Generation_attempts_findings_beyond_the_interactive_cap()
+    {
+        var caps = Enumerable.Range(0, QaRepair.MaxAiTargets + 1)
+            .Select(i => T($"e{i}", TelopType.Emphasis, i * 2, i * 2 + 1, "ここからおはなしをはじめてつづけていきます") with { Speaker = null })
+            .ToArray();
+        var plan = Plan(caps) with { Timeline = [new Clip { ClipId = "c", AssetId = "a", SrcOut = caps.Length * 2 }] };
+        var tr = new Transcript { Provider = "fixed", Duration = plan.Duration };
+        var llm = new RepairLlm(id => id == caps[^1].Id ? "おはなし" : null);
+
+        var r = await QaRepair.RunAsync(Ctx(plan, tr), ["S-02"], llm, Ct, deferAiOverflow: false);
+
+        Assert.Equal(caps.Length, r.Before.Single(q => q.CheckId == "S-02").Items!.Count);
+        Assert.Equal(caps[^1].Id, Assert.Single(r.Changes).Target);
+        Assert.Equal(QaRepair.MaxAiTargets, r.After.Single(q => q.CheckId == "S-02").Items!.Count);
+        Assert.DoesNotContain(r.Skipped, s => s.Retry);
     }
 
     [Fact] // no LLM configured: AI items are skipped with a reason, and the check filter limits what is touched

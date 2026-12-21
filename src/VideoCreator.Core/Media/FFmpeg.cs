@@ -8,6 +8,8 @@ public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr, s
 public sealed class FFmpegException(string message, string code = "E-RND-FFMPEG") : Exception(message)
 {
     public string Code { get; } = code;
+    /// <summary>The process was killed because its output time stopped advancing (<see cref="FFmpeg.StallTimeout"/>).</summary>
+    public bool Stalled { get; init; }
 }
 
 /// <summary>Reports on the calling thread, in order (unlike <see cref="Progress{T}"/>, which posts to the thread pool and can reorder updates).</summary>
@@ -31,6 +33,12 @@ public sealed class FFmpeg
     public string FontsDir { get; }
     public Action<string>? Log { get; set; }
     public string Threads { get; init; } = "8";   // fixed for deterministic x264 output (NFR-REL-04)
+    /// <summary>
+    /// A run with progress is killed (<see cref="FFmpegException.Stalled"/>) when its output time has not advanced for this long once ffmpeg reports progress:
+    /// an encoder that never returns (e.g. the "nmr" AAC coder of FFmpeg master N-128532) otherwise keeps a job at the same percentage forever.
+    /// Zero or negative disables the watchdog.
+    /// </summary>
+    public TimeSpan StallTimeout { get; init; } = TimeSpan.FromMinutes(3);
 
     public FFmpeg(string binDir, string fontsDir)
     {
@@ -83,17 +91,32 @@ public sealed class FFmpeg
     {
         public const double Step = 0.01;
         double _last = -1, _max;
+        long _us = -1, _advancedAt = -1;
 
-        public void Line(string line)
+        /// <summary>Furthest output time reported so far (seconds).</summary>
+        public double OutputSeconds => Math.Max(0, _us) / 1e6;
+
+        /// <summary>How long the output time has not advanced, counted from the first progress report (null before it).</summary>
+        public TimeSpan? Idle(long now) => _advancedAt < 0 ? null : TimeSpan.FromMilliseconds(now - Volatile.Read(ref _advancedAt));
+
+        public void Line(string line) => Line(line, Environment.TickCount64);
+
+        public void Line(string line, long now)
         {
             var eq = line.IndexOf('=');
             if (eq <= 0) return;
             var key = line.AsSpan(0, eq);
             var val = line.AsSpan(eq + 1).Trim();
-            if (key.SequenceEqual("progress")) { if (val.SequenceEqual("end")) Emit(1); return; }
+            if (key.SequenceEqual("progress"))
+            {
+                if (_advancedAt < 0) Volatile.Write(ref _advancedAt, now);
+                if (val.SequenceEqual("end")) Emit(1);
+                return;
+            }
             // out_time_ms is also microseconds (historic ffmpeg naming)
             if (!(key.SequenceEqual("out_time_us") || key.SequenceEqual("out_time_ms"))) return;
             if (!long.TryParse(val, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var us) || us < 0) return;
+            if (us > _us) { _us = us; Volatile.Write(ref _advancedAt, now); }
             _max = Math.Max(_max, Math.Min(0.999, us / 1e6 / duration));
             if (_max - _last >= Step) Emit(_max);
         }
@@ -120,6 +143,26 @@ public sealed class FFmpeg
         using var p = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new FFmpegException($"failed to start {exe}");
         using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
         var errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        using var done = new CancellationTokenSource();
+        bool stalled = false;
+        var watchdog = meter != null && StallTimeout > TimeSpan.Zero ? Task.Run(async () =>
+        {
+            var poll = TimeSpan.FromMilliseconds(Math.Clamp(StallTimeout.TotalMilliseconds / 4, 50, 5000));
+            try
+            {
+                while (!p.HasExited)
+                {
+                    await Task.Delay(poll, done.Token);
+                    if (meter.Idle(Environment.TickCount64) is { } idle && idle > StallTimeout)
+                    {
+                        stalled = true;
+                        try { p.Kill(entireProcessTree: true); } catch { }
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, CancellationToken.None) : Task.CompletedTask;
         string outText = "";
         if (stdout != null) await p.StandardOutput.BaseStream.CopyToAsync(stdout, CancellationToken.None);
         else if (meter != null)
@@ -128,8 +171,15 @@ public sealed class FFmpeg
         }
         else outText = await p.StandardOutput.ReadToEndAsync(CancellationToken.None);
         await p.WaitForExitAsync(CancellationToken.None);
+        done.Cancel();
+        await watchdog;
         var err = await errTask;
         ct.ThrowIfCancellationRequested();
+        if (stalled)
+        {
+            Log?.Invoke($"stalled: no progress for {StallTimeout.TotalSeconds:0} s at {meter!.OutputSeconds:0.0} s of output; killed");
+            throw new FFmpegException($"FFmpeg の処理が {StallTimeout.TotalMinutes:0.#} 分間進まなかったため停止しました（出力 {meter!.OutputSeconds:0.0} 秒の地点）。") { Stalled = true };
+        }
         return new ProcessResult(p.ExitCode, outText, err, cmd, sw.Elapsed);
     }
 
