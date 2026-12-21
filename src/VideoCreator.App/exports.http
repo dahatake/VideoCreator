@@ -1,4 +1,21 @@
 @baseUrl = http://127.0.0.1:8765
+
+### Read the saved MP4 file name template and example (export_file_name)
+GET {{baseUrl}}/api/settings
+
+### Save a template for subsequently requested exports
+PUT {{baseUrl}}/api/settings/export-file-name
+X-VideoCreator: 1
+Content-Type: application/json
+
+{"template":"{main_title} - {subtitle}.mp4"}
+
+### A template cannot contain a folder path (400; keeps the saved template)
+PUT {{baseUrl}}/api/settings/export-file-name
+X-VideoCreator: 1
+Content-Type: application/json
+
+{"template":"../{subtitle}.mp4"}
 @jobId = replace-with-job-id
 @candidateId = replace-with-candidate-id
 @renderId = replace-with-render-id

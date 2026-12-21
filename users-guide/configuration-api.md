@@ -72,6 +72,7 @@ dotnet run --project src\VideoCreator.App -c Release
 |---|---|---|
 | 診断 | GET `/health` | FFmpeg・不足フィルタ・ASR・LLM・モデル等。設定・検出でありクラウド疎通を保証しない |
 | 設定 | GET / PUT `/settings` | 読取／`{"llm_provider":"none"}` 等でLLM切替 |
+| 出力ファイル名 | PUT `/settings/export-file-name` | `{"template":"{main_title} - {subtitle}.mp4"}` で保存。保存済み形式・既定形式・例は `GET /settings` の `export_file_name`。無効な形式は 400 |
 | Foundry接続 | POST `/settings/ai/foundry/test`、PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`。`auth` は `entra` / `key`（キー方式は `api_key`）。チャット・指定時の埋め込み・字幕の書き起こし（1秒の合成無音）を検証し、字幕が失敗すれば不合格。字幕は別の接続を持たず、この接続（同じリソース）を使う。LLM不使用固定ではテスト・保存不可 |
 | Copilot接続 | POST `/settings/ai/copilot/models`、POST `/settings/ai/copilot/test`、PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}`（`auth` は `user` / `token`、トークン方式は `github_token`）。modelsは選べるモデルの一覧、testは保存せずに接続を確認、PUTはテスト合格時だけ保存。LLM不使用固定ではテスト・保存不可 |
 | Azureリソース一覧 | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}`（省略可）。サインイン中の Entra ID で ARM を読み、`subscriptions`・`accounts`（`endpoint`・`speech`・`foundry`・`key_auth_disabled`・`custom_domain`・`can_transcribe`/`can_chat`/`can_embed`。権限を読めなければ `null`）・`issues`（読めなかったサブスクリプション）を返す。キーは読まない。失敗は422（`arm_unauthorized`/`arm_forbidden`/`entra_signin` 等） |

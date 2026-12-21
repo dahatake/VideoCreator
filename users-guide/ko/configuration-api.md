@@ -74,6 +74,7 @@ dotnet run --project src\VideoCreator.App -c Release
 |---|---|---|
 | 진단 | GET `/health` | FFmpeg·부족 필터·ASR·LLM·모델 등. 설정·탐지이며 클라우드 연결을 보장하지 않음 |
 | 설정 | GET / PUT `/settings` | 읽기/`{"llm_provider":"none"}` 등으로 LLM 전환 |
+| 출력 파일 이름 | PUT `/settings/export-file-name` | `{"template":"{main_title} - {subtitle}.mp4"}`로 저장. `GET /settings`의 `export_file_name`에 저장 형식·기본값·예시가 포함됨. 잘못된 형식은 400 |
 | Foundry 연결 | POST `/settings/ai/foundry/test`, PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`. auth는 `entra` / `key`(키는 `api_key`). 채팅, 지정 시 임베딩, 자막 받아쓰기(1초 합성 무음)를 검증하며 자막이 실패하면 불합격. 자막은 자체 연결이 없고 이 리소스를 사용. LLM 미사용 고정이면 테스트·저장 불가 |
 | Copilot 연결 | POST `/settings/ai/copilot/models`, POST `/settings/ai/copilot/test`, PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}`(`auth`는 `user` / `token`, 토큰 방식은 `github_token`). models는 선택 가능한 모델 목록, test는 저장하지 않고 연결 확인, PUT은 테스트 통과 시에만 저장. LLM 미사용 고정에서는 테스트·저장 불가 |
 | Azure 리소스 목록 | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}`(생략 가능). 로그인한 Entra ID로 ARM을 읽어 `subscriptions`, `accounts`(`endpoint`, `speech`, `foundry`, `key_auth_disabled`, `custom_domain`, `can_transcribe`/`can_chat`/`can_embed`. 권한을 읽지 못하면 `null`), `issues`(나열하지 못한 구독)를 반환. 키는 읽지 않음. 실패 시 422(`arm_unauthorized`/`arm_forbidden`/`entra_signin` 등) |

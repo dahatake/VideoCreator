@@ -51,6 +51,15 @@ public static class Api
     /// <summary>Plan as it was before an auto-repair; undo restores it only while the plan is still exactly the repaired one.</summary>
     public sealed record QaRepairSnapshot(string Id, string EditplanId, EditPlan Before, string AfterHash, DateTimeOffset At);
     public sealed record Settings(string LlmProvider);
+    /// <summary>Template for the names of newly queued MP4 exports.</summary>
+    public sealed record UpdateExportFileNameRequest(string? Template);
+    /// <summary>Saved template, initial template, and a sample file name.</summary>
+    public sealed record ExportFileNameResponse(string Template, string DefaultTemplate, string Example, int MaxLength);
+    internal const string ExportFileNameSetting = "export_file_name";
+    internal static string SavedExportFileName(Store store) =>
+        store.Get<UpdateExportFileNameRequest>(Kinds.Setting, ExportFileNameSetting)?.Template ?? ExportFileName.Default;
+    static ExportFileNameResponse ExportFileNameView(string template) =>
+        new(template, ExportFileName.Default, ExportFileName.Example(template), ExportFileName.MaxLength);
     public sealed record WordEdit(string WordId, string Text);
     public sealed record PatchTranscript(List<WordEdit> Edits);
     public sealed record PutBrandKit(List<string>? Paths, bool RightsConfirmed, double? CardSec, bool? Upscale = null);
@@ -248,6 +257,7 @@ public static class Api
             speech = AiConnectionApi.SpeechView(rt),
             copilot = AiConnectionApi.CopilotView(rt),
             secret_protection = rt.AiSettings.Protector.Kind,
+            export_file_name = ExportFileNameView(SavedExportFileName(rt.Store)),
         }, Json.Options));
         AiConnectionApi.Map(api);
         SettingsDrafts.Map(api);
@@ -256,6 +266,13 @@ public static class Api
             try { rt.SetLlmProvider(s.LlmProvider); return Results.Json(new { llm_provider = rt.LlmProvider }, Json.Options); }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Error(400, "E-SETTINGS", ex.Message); }
         });
+        api.MapPut("/settings/export-file-name", IResult (Runtime rt, UpdateExportFileNameRequest request, CancellationToken ct) =>
+        {
+            var template = request.Template?.Trim(' ') ?? "";
+            if (ExportFileName.Validate(template) is { } error) return Error(400, "E-SETTINGS", error);
+            rt.Store.Put(Kinds.Setting, ExportFileNameSetting, null, new UpdateExportFileNameRequest(template));
+            return TypedResults.Json(ExportFileNameView(template), Json.Options);
+        }).WithSummary("Save the MP4 file name template for new exports").Produces<ExportFileNameResponse>().Produces(400);
 
         // ---- projects folder: where projects are saved; changing it can move everything in the current folder ----
         api.MapGet("/settings/projects-dir", (Runtime rt, ProjectsLocation loc) => Results.Json(new ProjectsDirResponse(

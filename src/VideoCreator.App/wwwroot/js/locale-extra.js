@@ -1,4 +1,10 @@
 export const additional = {
+  'exportName.label': ['出力ファイル名の形式', 'Output file name format', '输出文件名格式', '출력 파일 이름 형식'],
+  'exportName.help': ['末尾は .mp4 にしてください。{episode}＝プロジェクト名先頭の Episode 番号（なければ 000）、{main_title}＝プロジェクト名（{episode} を使うときは先頭の Episode 番号を除く）、{part}＝編の番号（分割なしは 01）、{subtitle}＝動画の短い概要（LLM の案や本編の見出しなど）。保存後に依頼した書き出しから適用されます。', 'End with .mp4. {episode} = Episode number at the start of the project name (otherwise 000), {main_title} = project name (without the leading Episode number when {episode} is used), {part} = part number (01 for an unsplit video), {subtitle} = brief video summary (from an LLM suggestion, a video heading, etc.). Applies to exports requested after saving.', '请以 .mp4 结尾。{episode}＝项目名开头的 Episode 编号（没有则为 000），{main_title}＝项目名（使用 {episode} 时去掉开头的 Episode 编号），{part}＝分集编号（未分割为 01），{subtitle}＝视频简短概要（来自 LLM 建议或正文标题等）。仅应用于保存后请求的导出。', '끝에 .mp4를 넣으세요. {episode}＝프로젝트 이름 앞의 Episode 번호(없으면 000), {main_title}＝프로젝트 이름({episode}를 쓰면 앞의 Episode 번호 제외), {part}＝파트 번호(분할하지 않으면 01), {subtitle}＝영상의 짧은 요약(LLM 제안이나 본편 제목 등). 저장한 뒤 요청한 내보내기부터 적용됩니다.'],
+  'exportName.example': ['保存済みの形式の例：', 'Example using the saved format:', '已保存格式的示例：', '저장한 형식의 예:'],
+  'exportName.save': ['形式を保存', 'Save format', '保存格式', '형식 저장'],
+  'exportName.reset': ['既定の形式を入力', 'Use default in field', '填入默认格式', '기본 형식 입력'],
+  'exportName.saved': ['出力ファイル名の形式を保存しました。', 'Output file name format saved.', '已保存输出文件名格式。', '출력 파일 이름 형식을 저장했습니다.'],
   'step.settings': ['編集設定', 'Edit settings', '编辑设置', '편집 설정'],
   'step.deliverables': ['成果物', 'Deliverables', '成果物', '결과물'],
   'deliverables.notYet': ['まだ書き出していません。{0}で承認して書き出してください。', 'Not exported yet. Approve and export it in {0}.', '尚未导出。请在{0}中批准并导出。', '아직 내보내지 않았습니다. {0}에서 승인하고 내보내세요.'],

@@ -72,10 +72,42 @@ public class ProjectNameTests
             Assert.Single(store.List<Project>(Kinds.Project));
 
             var plan = new EditPlan { EditplanId = "e", ProjectId = p.Id, Preset = Fixtures.Presets["P4"].Ref, Audio = new AudioSpec { Master = "a1" } };
-            var baseName = PipelineRunner.ExportBaseName(got, plan, 1);
-            Assert.StartsWith("新名____x_P4_1_", baseName);
+            var baseName = ExportFileName.Stem(ExportFileName.Default, got, plan, "動画の概要");
+            Assert.Equal("Episode 000 新名_.._x 01編 - 動画の概要", baseName);
             Assert.DoesNotContain(Path.DirectorySeparatorChar, baseName);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
+
+    [Fact]
+    public void Export_template_keeps_the_whole_project_name_and_uses_the_current_parts_summary()
+    {
+        var project = new Project { Id = "p", Directory = ".", Name = "Episode 7 配信 - プロジェクト名" };
+        var plan = new EditPlan
+        {
+            EditplanId = "e", ProjectId = project.Id, Preset = new("P4", "1"), Audio = new AudioSpec { Master = "a" },
+            Series = new() { Label = "中編", Part = 2, Body = new(10, 20), SeriesTitle = "別のシリーズ名" },
+        };
+        Assert.Equal("Episode 007 配信 - プロジェクト名 02編 - 実際の概要",
+            ExportFileName.Stem(ExportFileName.Default, project, plan, "実際の概要"));
+        Assert.Equal("Episode 7 配信 - プロジェクト名", ExportFileName.Stem("{main_title}.mp4", project, plan, null));
+        Assert.Equal("_CON", ExportFileName.Stem("{main_title}.mp4", project with { Name = "CON" }, plan, null));
+        Assert.Equal("概要なし", ExportFileName.Stem("{subtitle}.mp4", project, plan, null));
+        var longTitle = string.Concat(Enumerable.Repeat("あ", 150));
+        var stem = ExportFileName.Stem("{main_title}.mp4", project with { Name = longTitle }, plan, null);
+        Assert.Equal(new string('あ', 73), stem);
+        stem = ExportFileName.Stem(ExportFileName.Default, project with { Name = longTitle }, plan, "概要");
+        Assert.EndsWith(" 02編 - 概要", stem);
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(stem), 200, 220);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("video.mkv")]
+    [InlineData("folder/{episode}.mp4")]
+    [InlineData("..\\{subtitle}.mp4")]
+    [InlineData("{unknown}.mp4")]
+    [InlineData("CON.mp4")]
+    public void Invalid_export_templates_are_rejected(string template) =>
+        Assert.NotNull(ExportFileName.Validate(template));
 }

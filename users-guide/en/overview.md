@@ -103,7 +103,7 @@ Name-conflict note: instead of canceling the entire move, only the folder or fil
 
 File selection/drag-and-drop in “1. Choose assets” supports large MOVs above 128 MiB without an app-specific asset request limit. Incoming data buffers in `ASPNETCORE_TEMP` (OS temporary folder if unset), then copies to project `assets`; both locations need the source size in free space. On one drive allow roughly twice the source size. **Full-path input avoids this copy** by referencing the original. Other API request limits are unchanged.
 
-When exporting multiple videos together, a short title describing each video is added at the end of the shared filename stem for the video and its companion files. Single-video exports, or videos with no usable title, keep the original naming format.
+Both single and batch exports use the output file name format saved in Settings. The default includes the project name and a brief video overview. See the [quickstart](quickstart.md) for instructions.
 
 ## Requirements
 

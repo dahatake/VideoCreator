@@ -135,7 +135,8 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         while (Q.Exports[rid].State is "queued" or "rendering" && DateTime.UtcNow < until) await Task.Delay(200, Ct);
         Assert.True(Q.Exports[rid].State == "done", Q.Exports[rid].Message);
         var render = Rt.Store.Get<Render>(Kinds.Render, rid)!;
-        Assert.Matches(@"^appr_P4_1_\d{8}-\d{6}\.mp4$", Path.GetFileName(render.Path));
+        Assert.Equal("Episode 000 appr 01編 - 候補1の見どころ.mp4", Path.GetFileName(render.Path));
+        Assert.True(File.Exists(render.Path));
         var post = Json.Deserialize<PostKit>(await File.ReadAllTextAsync(render.Outputs["post"], Ct));
         Assert.StartsWith(post.Engage + "\n\n" + EngageImage.Scene, Assert.Single(_images.Prompts));
         var provenance = Json.Deserialize<EngageImageProvenance>(await File.ReadAllTextAsync(render.Outputs["engage_image_prompt"], Ct));
@@ -248,6 +249,19 @@ public sealed class ApprovalExportTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.UnprocessableEntity, r.StatusCode);
         using (var r = await ExportAsync("c1", "nope")) Assert.Equal(HttpStatusCode.NotFound, r.StatusCode);
 
+        var initial = (await _http.GetFromJsonAsync<JsonElement>("/api/settings", Ct)).GetProperty("export_file_name");
+        Assert.Equal("Episode 018 VideoCreator 02編 - Microsoft Ignite.mp4", initial.GetProperty("example").GetString());
+        const string template = "{subtitle} — {main_title}.mp4";
+        using (var r = await _http.PutAsJsonAsync("/api/settings/export-file-name", new { template }, Ct))
+        {
+            r.EnsureSuccessStatusCode();
+            Assert.Equal("Microsoft Ignite — VideoCreator.mp4", (await r.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("example").GetString());
+        }
+        using (var r = await _http.PutAsJsonAsync("/api/settings/export-file-name", new { template = "../{subtitle}.mp4" }, Ct))
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(template, (await _http.GetFromJsonAsync<JsonElement>("/api/settings", Ct))
+            .GetProperty("export_file_name").GetProperty("template").GetString());
+
         // three approved, given out of order → exported in rank order
         List<(string Cid, string Rid)> started;
         using (var r = await ExportAsync("c3", "c2", "c1"))
@@ -257,6 +271,8 @@ public sealed class ApprovalExportTests : IAsyncLifetime
                 .Select(x => (x.GetProperty("candidate_id").GetString()!, x.GetProperty("render_id").GetString()!)).ToList();
         }
         Assert.Equal(["c1", "c2", "c3"], started.Select(x => x.Cid));
+        using (var r = await _http.PutAsJsonAsync("/api/settings/export-file-name", new { template = "{part}.mp4" }, Ct))
+            r.EnsureSuccessStatusCode();
         // the third is still waiting behind two full renders: withdraw it
         using (var r = await _http.PostAsync($"/api/renders/{started[2].Rid}/cancel", null, Ct)) Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         // the second is paused while waiting: it keeps its request (exporting it again is refused) until resumed
@@ -305,7 +321,7 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         Assert.Equal(["ep1", "ep2"], renders.Select(r => r.EditplanId));
         foreach (var (render, index) in renders.Select((render, index) => (render, index)))
         {
-            Assert.EndsWith($"_候補{index + 1}の見どころ.mp4", render.Path);
+            Assert.Equal($"候補{index + 1}の見どころ — appr.mp4", Path.GetFileName(render.Path));
             using var download = await _http.GetAsync($"/api/renders/{render.Id}/files/mp4", HttpCompletionOption.ResponseHeadersRead, Ct);
             Assert.Equal(HttpStatusCode.OK, download.StatusCode);
             var post = await _http.GetFromJsonAsync<PostKit>($"/api/renders/{render.Id}/post", Ct);

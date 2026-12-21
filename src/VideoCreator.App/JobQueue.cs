@@ -47,6 +47,7 @@ public sealed record PreviewProgress(bool Running, double Progress, string? Step
 public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, string? PatternName, DateTimeOffset QueuedAt, string? OutputPath = null, bool Paused = false)
 {
     public bool IncludeTitle { get; init; }
+    public string? FileNameTemplate { get; init; }
 }
 
 /// <summary>Single worker: generation jobs and final exports run one at a time (predictable CPU, deterministic output).
@@ -217,7 +218,11 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     }
 
     public void EnqueueExport(string renderId, EditPlan plan, int rank, string? patternName = null, bool includeTitle = false) =>
-        EnqueueExport(new QueuedExport(renderId, plan, rank, patternName, DateTimeOffset.UtcNow) { IncludeTitle = includeTitle }, "待機中");
+        EnqueueExport(new QueuedExport(renderId, plan, rank, patternName, DateTimeOffset.UtcNow)
+        {
+            IncludeTitle = includeTitle,
+            FileNameTemplate = Api.SavedExportFileName(store),
+        }, "待機中");
 
     void EnqueueExport(QueuedExport request, string message)
     {
@@ -243,7 +248,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 var runner = runnerFactory();
                 var project = store.Get<Project>(Kinds.Project, plan.ProjectId)!;
                 DiscardInterrupted(renderId);
-                var baseName = PipelineRunner.ExportBaseName(project, plan, rank);
+                var baseName = request.FileNameTemplate == null ? PipelineRunner.ExportBaseName(project, plan, rank) : null;
                 var report = new Media.SyncProgress<(double Progress, string Step)>(p =>
                     Exports[renderId] = Exports[renderId] with { Progress = Math.Round(Math.Max(Exports[renderId].Progress ?? 0, 0.95 * p.Progress), 4), Step = p.Step });
                 // the video and every other file are made in the export's staging folder and published together by CommitExport
@@ -253,7 +258,8 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 if (cand != null)
                 {
                     Exports[renderId] = Exports[renderId] with { Progress = 0.95, Step = "投稿用のタイトル・説明文の案を作っています" };
-                    var (md, title) = await runner.MetadataAsync(cand, plan, ct, request.IncludeTitle);
+                    var (md, title) = await runner.MetadataAsync(cand, plan, ct, request.FileNameTemplate is { } template
+                        ? template.Contains("{subtitle}", StringComparison.Ordinal) : request.IncludeTitle);
                     fileTitle = title;
                     var post = await runner.PostKitAsync(cand, plan, ct);
                     Exports[renderId] = Exports[renderId] with { Progress = 0.97, Step = "投稿用の成果物を作っています（設定時は Viva Engage 画像も生成します）" };
@@ -263,10 +269,12 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     render = await PipelineRunner.WritePostFilesAsync(render, post, ct);
                     render.Outputs["metadata"] = mdFile;
                 }
-                if (request.IncludeTitle && fileTitle == null)
+                if (request.FileNameTemplate == null && request.IncludeTitle && fileTitle == null)
                     log.LogWarning("export {Render} has no usable content title", renderId);
+                var formattedStem = request.FileNameTemplate is { } format ? ExportFileName.Stem(format, project, plan, fileTitle) : null;
                 // the record and the removal of the queue entry are one transaction: a crash never leaves a finished export queued (it would render again)
-                render = runner.CommitExport(render, plan, baseName, patternName, renderId, fileTitle: fileTitle, rank: rank);
+                render = runner.CommitExport(render, plan, formattedStem ?? baseName ?? renderId, patternName, renderId,
+                    fileTitle: formattedStem == null ? fileTitle : null, rank: rank, useTemplate: formattedStem != null);
                 kept = true;
                 Exports[renderId] = Exports[renderId] with { State = "done", Message = "書き出しが完了しました", Progress = 1, Step = null };
             }

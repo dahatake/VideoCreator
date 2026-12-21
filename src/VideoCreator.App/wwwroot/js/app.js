@@ -291,12 +291,14 @@ async function openSettings(flash = null) {
     <fluent-divider style="margin:16px 0"></fluent-divider>
     ${projectsDirSection(pd, dr.projects_dir)}
     <fluent-divider style="margin:16px 0"></fluent-divider>
+    ${s.export_file_name ? exportFileNameSection(s.export_file_name) : ''}
     ${backgroundSettingsHtml(bg)}
     <fluent-divider style="margin:16px 0"></fluent-divider>
     ${helpSettingsHtml()}
     <fluent-divider style="margin:16px 0"></fluent-divider>
     <dl class="facts"><dt>${trUi('m074')}</dt><dd id="app-version">${esc(h.version)}</dd><dt>${trUi('m075')}</dt><dd>${esc(h.informational_version)}</dd><dt>FFmpeg</dt><dd>${esc(h.ffmpeg)}</dd><dt>${trUi('m076')}</dt><dd>${esc(h.missing_filters.join(', ') || trUi('m041'))}</dd><dt>Copilot CLI</dt><dd>${esc(s.copilot_cli ?? trUi('m071'))}</dd><dt>${trUi('m077')}</dt><dd>${h.presets}</dd></dl>`;
   wireProjectsDir(pd);
+  wireExportFileName(s.export_file_name);
   wireBackgroundSettings($('#settings-body'), api, errorBar);
   wireHelpSettings($('#settings-body'), () => startTour({ prepare: tourPrepare }));
   wireAiConnections(s, flash, dr);
@@ -314,6 +316,44 @@ $('#settings-btn').addEventListener('click', () => openSettings().catch(e => {
   $('#settings-dialog').show();
 }));
 $('#settings-close').addEventListener('click', () => { flushDrafts(); $('#settings-dialog').hide(); });
+
+function exportFileNameSection(setting) {
+  return `<form id="exportFileName">
+    <h3 id="exportFileNameLabel" style="margin:0 0 4px">${trUi('exportName.label')}</h3>
+    <p class="caption" id="exportFileNameHelp">${trUi('exportName.help')}</p>
+    <input type="text" class="native" name="template" aria-labelledby="exportFileNameLabel" aria-describedby="exportFileNameHelp"
+      style="width:100%" maxlength="${setting.max_length}" value="${esc(setting.template)}">
+    <p class="caption">${trUi('exportName.example')} <code class="export-name-example" style="overflow-wrap:anywhere">${esc(setting.example)}</code></p>
+    <div class="row"><button class="native" type="submit">${trUi('exportName.save')}</button>
+      <button class="native" type="button">${trUi('exportName.reset')}</button></div>
+    <div class="export-name-status" aria-live="polite"></div>
+  </form><fluent-divider style="margin:16px 0"></fluent-divider>`;
+}
+
+function wireExportFileName(setting) {
+  const form = $('#exportFileName');
+  if (!form) return;
+  const input = form.elements.namedItem('template');
+  const status = form.querySelector('.export-name-status');
+  const save = form.querySelector('[type=submit]');
+  const reset = form.querySelector('[type=button]');
+  const sync = () => { status.replaceChildren(); save.disabled = input.value === setting.template; };
+  sync();
+  input.addEventListener('input', sync);
+  reset.addEventListener('click', () => { input.value = setting.default_template; sync(); input.focus(); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (save.disabled) return;
+    save.disabled = reset.disabled = input.disabled = true;
+    try {
+      setting = await api('/api/settings/export-file-name', { method: 'PUT', body: { template: input.value } });
+      input.value = setting.template;
+      form.querySelector('.export-name-example').textContent = setting.example;
+      status.innerHTML = info(trUi('exportName.saved'), 'success');
+    } catch (err) { status.innerHTML = errorBar(err); }
+    finally { reset.disabled = input.disabled = false; save.disabled = input.value === setting.template; }
+  });
+}
 
 // ---------------- settings: projects folder ----------------
 const bytes = (b) => b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;

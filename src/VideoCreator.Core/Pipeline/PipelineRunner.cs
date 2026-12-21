@@ -1416,7 +1416,7 @@ public sealed class PipelineRunner(PipelineServices s)
     /// export folder uses (the short's project/rank/title or <paramref name="baseName"/>, then <c>_2</c>, <c>_3</c> …, with the optional title last), records the render and removes its queue entry in one transaction,
     /// then moves the files to their final names (never overwriting). A crash after the record is written is finished on the next start (<see cref="RollForwardStaging"/>).
     /// </summary>
-    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null, string? fileTitle = null, int? rank = null)
+    public Render CommitExport(Render staged, EditPlan plan, string baseName, string? patternName, string? queuedId = null, string? fileTitle = null, int? rank = null, bool useTemplate = false)
     {
         var project = s.Store.Get<Project>(Kinds.Project, plan.ProjectId) ?? throw new PipelineException("E-NOT-FOUND", "プロジェクトがありません");
         var staging = StagingDirectory(project, staged.Id);
@@ -1427,7 +1427,7 @@ public sealed class PipelineRunner(PipelineServices s)
                 EnsureCurrentPlan(plan);
                 var preset = s.Presets[plan.Preset.Id];
                 var dir = ExportDirectory(project, preset, patternName);
-                var namedBase = preset.Short && plan.Series == null ? ShortExportBaseName(project, plan, rank) : baseName;
+                var namedBase = !useTemplate && preset.Short && plan.Series == null ? ShortExportBaseName(project, plan, rank) : baseName;
                 EnsureInside(ArtifactsDirectory(project), Path.Combine(dir, namedBase + ".mp4"));
                 Directory.CreateDirectory(dir);
                 var from = Path.Combine(staging, StagedStem);
@@ -1436,9 +1436,9 @@ public sealed class PipelineRunner(PipelineServices s)
                     var extensionLength = staged.Outputs.Values.Append(staged.Path)
                         .Where(p => p.StartsWith(from, StringComparison.OrdinalIgnoreCase)).Max(p => p.Length - from.Length);
                     // Reserve room for both separators and the largest collision counter.
-                    fileTitle = FitExportTitle(fileTitle, 255 - baseName.Length - extensionLength - 12);
+                    fileTitle = FitExportTitle(fileTitle, 255 - namedBase.Length - extensionLength - 12);
                 }
-                var stem = UniqueStem(dir, baseName, fileTitle);
+                var stem = UniqueStem(dir, namedBase, fileTitle);
                 var to = Path.Combine(dir, stem);
                 string Final(string p) => p.StartsWith(from, StringComparison.OrdinalIgnoreCase) ? to + p[from.Length..] : p;
                 var final = staged with
@@ -1785,8 +1785,8 @@ YouTube の「AI use」は通常「いいえ」で問題ありません（YouTub
             .Select(w => w.Text), transcript.Language);
         var ai = speech.Length == 0 ? Enumerable.Empty<string>() : suggestions.OfType<string>().Where(t => PostCopy.Check(t, max, speech, mask, dictionary).Ok);
         var headings = plan.Telops.Where(t => t.Enabled && t.Type == TelopType.Headline).Select(t => t.Text);
-        var fallback = plan.Series is { } series ? series.Chapters.Select(c => c.Title)
-            : headings.Concat([plan.Demo?.Title, candidate.Headline, candidate.HookText]);
+        var chapters = plan.Series?.Chapters.Select(c => c.Title) ?? [];
+        var fallback = chapters.Concat(headings).Concat([PostCopy.BodyTitle(plan), plan.Demo?.Title, candidate.Headline, candidate.HookText]);
         foreach (var raw in ai.Concat(fallback).Append(speech))
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;

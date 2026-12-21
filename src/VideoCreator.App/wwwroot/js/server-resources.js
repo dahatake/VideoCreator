@@ -130,6 +130,8 @@ export const qaRecommendations = {
 };
 
 export const serverMessages = [
+  ['ファイル名の形式は200文字以内で、末尾に .mp4 を指定してください', 'Use up to 200 characters and end the file name format with .mp4.', '文件名格式不得超过 200 个字符，并须以 .mp4 结尾。', '파일 이름 형식은 200자 이내로 입력하고 끝에 .mp4를 넣으세요.'],
+  ['ファイル名に使用できない文字、名前、または置換項目があります', 'The format contains an invalid character, reserved name, or unknown placeholder.', '格式包含无效字符、保留名称或未知占位符。', '형식에 잘못된 문자, 예약된 이름 또는 알 수 없는 자리 표시자가 있습니다.'],
   ['移動先に同じ名前の項目があるため、元の場所に残しました', 'An item with the same name already exists at the destination, so it was left in its original location.', '目标位置存在同名项目，因此已保留在原位置。', '대상 위치에 같은 이름의 항목이 있어 원래 위치에 남겼습니다.'],
   ['登壇者紹介の入力形式が正しくありません。', 'The speaker introduction format is invalid.', '讲者介绍格式无效。', '발표자 소개 형식이 올바르지 않습니다.'],
   ['顔検出モデルがありません。設定またはツールを確認してください。', 'The face-detection model is missing. Check the settings or tools.', '缺少人脸检测模型，请检查设置或工具。', '얼굴 감지 모델이 없습니다. 설정 또는 도구를 확인하세요.'],

@@ -74,6 +74,7 @@ dotnet run --project src\VideoCreator.App -c Release
 |---|---|---|
 | 诊断 | GET `/health` | FFmpeg、缺少的滤镜、ASR、LLM、模型等。仅配置与检测，不保证云端连通 |
 | 配置 | GET / PUT `/settings` | 读取／使用 `{"llm_provider":"none"}` 等切换 LLM |
+| 输出文件名 | PUT `/settings/export-file-name` | 用 `{"template":"{main_title} - {subtitle}.mp4"}` 保存。`GET /settings` 的 `export_file_name` 包含已保存格式、默认值和示例。格式无效返回 400 |
 | Foundry 连接 | POST `/settings/ai/foundry/test`、PUT / DELETE `/settings/ai/foundry` | `{"endpoint":"https://<resource>.cognitiveservices.azure.com/","deployment":"…","embedding_deployment":"…","image_deployment":"…","auth":"entra","tenant_id":"<tenant-guid>"}`。auth 为 `entra` / `key`（密钥放在 `api_key`）。测试聊天、指定时的嵌入和字幕转写（一秒合成静音）；字幕失败则测试不通过。字幕没有自己的连接，使用此资源。强制禁用 LLM 时不可测试或保存 |
 | Copilot 连接 | POST `/settings/ai/copilot/models`、POST `/settings/ai/copilot/test`、PUT / DELETE `/settings/ai/copilot` | `{"auth":"user","model":"…","reasoning_effort":"…","context_tier":"default"}`（`auth` 为 `user` / `token`，令牌方式用 `github_token`）。models 返回可选模型列表，test 不保存只检查连接，PUT 仅在测试通过时保存。固定不使用 LLM 时无法测试或保存 |
 | Azure 资源列表 | POST `/settings/ai/azure/resources` | `{"tenant_id":"<tenant-guid>"}`（可省略）。用当前登录的 Entra ID 读取 ARM，返回 `subscriptions`、`accounts`（`endpoint`、`speech`、`foundry`、`key_auth_disabled`、`custom_domain`、`can_transcribe`/`can_chat`/`can_embed`；无法读取权限时为 `null`）和 `issues`（无法列出的订阅）。不读取密钥。失败返回 422（`arm_unauthorized`/`arm_forbidden`/`entra_signin` 等） |
