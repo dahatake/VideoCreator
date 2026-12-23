@@ -34,7 +34,7 @@ Use the `VideoCreator` section of [appsettings.json](../../src/VideoCreator.App/
 | Llm.CopilotCliPath / CopilotModel | CLI autodetection / default model if unset |
 | Llm.SingleCallCharBudget | `12000`; character budget for Standard splitting, not a token limit |
 | Dictionary | `[]`; proper nouns for ASR phrase lists and unsupported-token checks |
-| AudioRepair | Automatic sound repair (`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`). See "Sound pre-check and automatic repair" in the [technical reference](technical-reference.md) |
+| AudioRepair | Automatic sound repair (`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`) and left/right level matching (`BalanceChannels`). See "Sound pre-check and automatic repair" in the [technical reference](technical-reference.md) |
 
 Example: another port, no AI selection (Speech still needs configuration).
 

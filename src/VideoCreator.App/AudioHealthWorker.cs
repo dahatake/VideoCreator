@@ -41,7 +41,7 @@ public sealed class AudioHealthWorker(Runtime rt, ILogger logger)
     {
         if (rt.Store.Get<SourceAsset>(Kinds.Asset, asset.Id) is not { } cur || cur.Sha256 != asset.Sha256) return false;
         var warnings = cur.Warnings.Where(w => !w.StartsWith("E-AUDIO-", StringComparison.Ordinal)).ToList();
-        warnings.AddRange(AudioRepair.Warnings(report, rt.AudioRepairer?.SetupNeeded));
+        warnings.AddRange(AudioRepair.Warnings(report, rt.AudioRepairer?.SetupNeeded, rt.BalanceChannels));
         rt.Store.Put(Kinds.Asset, cur.Id, cur.ProjectId, cur with { AudioHealth = report, Warnings = warnings });
         return true;
     });

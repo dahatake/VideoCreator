@@ -48,18 +48,22 @@ public sealed record AudioHealthReport
     /// <summary>Decoded loudness of the active parts of each channel (dBFS RMS) and the highest sample (dBFS).</summary>
     public List<double> ActiveRmsDb { get; init; } = [];
     public List<double> PeakDb { get; init; } = [];
+    /// <summary>Two channels: how their speech levels compare (null for mono).</summary>
+    public ChannelBalanceReport? Balance { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore] public bool Damaged => Segments.Count > 0;
     [System.Text.Json.Serialization.JsonIgnore] public int SpeechDropouts => Dropouts.Count(d => d.SpeechContext);
     /// <summary>Repair is worth running: damaged samples, or several audible gaps.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool NeedsRepair => Damaged || SpeechDropouts >= AudioHealth.MinAudibleDropouts;
+    /// <summary>One channel is much quieter than the other, or silent for a while: the channels are matched (<see cref="ChannelBalance"/>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NeedsBalance => Balance is { NeedsCorrection: true };
     [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<int> DamagedChannels => Segments.Select(s => s.Channel).Distinct().Order();
 }
 
 public static class AudioHealth
 {
-    /// <summary>Bumped when the detector changes: reports of older versions are made again.</summary>
-    public const int Version = 1;
+    /// <summary>Bumped when the detector changes: reports of older versions are made again. 2: the channel balance.</summary>
+    public const int Version = 2;
     public const int SampleRate = 48000;
     /// <summary>Sample-position period of the codec damage seen with the Shure MoveMic / MOTIV Video capture (1500 Hz at 48 kHz).</summary>
     public const int Period = 32;
@@ -183,6 +187,7 @@ public sealed class AudioHealthAnalyzer
 
     readonly int _ch, _sr;
     readonly Chan[] _c;
+    readonly ChannelBalanceAnalyzer? _balance;
     long _n;
 
     public AudioHealthAnalyzer(int channels, int sampleRate)
@@ -191,6 +196,7 @@ public sealed class AudioHealthAnalyzer
         if (sampleRate != AudioHealth.SampleRate) throw new ArgumentException("the detector works on 48 kHz audio", nameof(sampleRate));
         _ch = channels; _sr = sampleRate;
         _c = Enumerable.Range(0, channels).Select(_ => new Chan()).ToArray();
+        if (channels == 2) _balance = new ChannelBalanceAnalyzer(sampleRate);
     }
 
     public void Feed(ReadOnlySpan<float> interleaved)
@@ -232,6 +238,7 @@ public sealed class AudioHealthAnalyzer
             }
             s.Prev1 = p1; s.Prev2 = p2;
         }
+        _balance?.Feed(interleaved[..(frames * _ch)]);
         _n += frames;
     }
 
@@ -256,6 +263,7 @@ public sealed class AudioHealthAnalyzer
             Dropouts = dropouts.OrderBy(x => x.T0).ThenBy(x => x.Channel).ToList(),
             ActiveRmsDb = _c.Select(s => Math.Round(Db(s.ActiveSamples == 0 ? 0 : Math.Sqrt(s.ActiveEnergy / s.ActiveSamples)), 1)).ToList(),
             PeakDb = _c.Select(s => Math.Round(Db(s.Peak), 1)).ToList(),
+            Balance = _balance?.Finish(),
         };
     }
 

@@ -74,7 +74,6 @@ public static partial class AssWriter
     public static int CaptionLineChars(Preset p, int canvasWidth = 1080)
     {
         var (size, outline, scaleX) = Metrics("Caption", p);
-        if (p.Telop.SpeakerColors) outline = Math.Max(outline, Metrics("CapS1", p).Outline);
         double available = canvasWidth - MarginL - p.Telop.Caption.MarginR - 2 * outline;
         int fit = (int)Math.Floor(available / (size * GlyphRatio * scaleX / 100.0));
         return Math.Clamp(fit, 1, p.Telop.Caption.MaxCharsPerLine);
@@ -152,7 +151,7 @@ public static partial class AssWriter
         /// <summary>&amp;HAABBGGRR: opaque box #1B1B1B (a translucent box would show the frame underlay through it), frame #A0A0A0 at 69 %, pill #FFFFE0 (measured), ink #1A1A1A;
         /// speaker frames = Microsoft logo blue, orange-red, green.</summary>
         public const string Box = "&H001B1B1B", Frame = "&H50A0A0A0", Pill = "&H00E0FFFF", Ink = "&H001A1A1A";
-        public static readonly string[] SpeakerFrames = ["&H00EFA400", "&H002250F2", "&H0000BA7F"];
+        public static readonly string[] SpeakerFrames = ["&H00EFA400", "&H002250F2", "&H0000BA7F", "&H00C77AD8"];
     }
 
     /// <summary>(font size, outline or box padding, ScaleX) of a style — the one table used for fitting (here) and for the QA bands.</summary>
@@ -178,7 +177,7 @@ public static partial class AssWriter
         return style switch
         {
             "Emph" => ((int)(c.FontPx * 1.25), 9, 100), "Hook" => (84, 18, 100), "Headline" => (60, 14, 100), "Counter" => (96, 10, 100), "Sfx" => (120, 10, 100), "Tsukkomi" => (64, 12, 100),
-            _ when style.StartsWith("CapS") => (c.FontPx, 9, 100), _ => (c.FontPx, 7, 100),
+            _ => (c.FontPx, 7, 100),
         };
     }
 
@@ -226,7 +225,7 @@ public static partial class AssWriter
     }
 
     /// <summary>Emphasis words (≥ 2 chars, from enabled emphasis telops — grounded verbatim in the transcript) painted red inside a caption. Returns escaped ASS text.</summary>
-    public static string Colorize(string text, IReadOnlyList<string> words)
+    public static string Colorize(string text, IReadOnlyList<string> words, string baseColor = "&HFFFFFF&")
     {
         var marks = new bool[text.Length];
         foreach (var w in words.Where(w => w.Length >= 2).OrderByDescending(w => w.Length))
@@ -236,7 +235,7 @@ public static partial class AssWriter
         var sb = new StringBuilder(); bool red = false;
         for (int i = 0; i < text.Length; i++)
         {
-            if (marks[i] != red) { sb.Append(marks[i] ? $@"{{\c{Variety.KeywordRed}}}" : @"{\c&HFFFFFF&}"); red = marks[i]; }
+            if (marks[i] != red) { sb.Append(marks[i] ? $@"{{\c{Variety.KeywordRed}}}" : $@"{{\c{baseColor}}}"); red = marks[i]; }
             sb.Append(Escape(text[i].ToString()));
         }
         return sb.ToString();
@@ -258,7 +257,11 @@ public static partial class AssWriter
         var agenda = BuildAgenda(plan, p, layout);
         if (agenda is not null)
             plan = plan with { Telops = plan.Telops.SelectMany(t => AgendaTelops(t, agenda.Start, agenda.End)).ToList() };
-        var ass = p.Telop.IsShort ? WriteShort(plan, p, layout) : p.Telop.IsVariety ? WriteVariety(plan, p, layout, shoutFont) : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout) : WriteStandard(plan, p, layout);
+        var speakers = plan.CaptionSpeakers ?? plan.Telops.Where(t => t.Enabled && t.Type == TelopType.Caption)
+            .Select(t => t.Speaker.GetValueOrDefault()).Where(id => id > 0).Distinct().Order().ToList();
+        var colors = new SpeakerPalette(speakers);
+        var ass = p.Telop.IsShort ? WriteShort(plan, p, layout, colors) : p.Telop.IsVariety ? WriteVariety(plan, p, layout, colors, shoutFont)
+            : p.Telop.IsStudy || p.Telop.IsCorporate ? WriteLayered(plan, p, layout, colors) : WriteStandard(plan, p, layout, colors);
         ass = AddTicker(ass, plan, p);
         ass = AddSceneDescriptions(ass, plan, p, layout, agenda);
         ass = AddAgenda(ass, plan, agenda);
@@ -270,7 +273,23 @@ public static partial class AssWriter
             ? line.Replace("," + FontName + ",", "," + font + ",", StringComparison.Ordinal) : line));
     }
 
-    static string WriteVariety(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, ShoutFont? shoutFont)
+    sealed class SpeakerPalette(List<int> speakers)
+    {
+        public int Count => speakers.Count >= 2 ? speakers.Count : 0;
+        public int Index(Telop t) => t.Type == TelopType.Caption && t.Speaker is int id && Count > 0 ? speakers.IndexOf(id) : -1;
+        public static string Style(int index, string fallback) => index >= 0 ? $"CapS{index + 1}" : fallback;
+        public static string Fill(int index)
+        {
+            if (index < 0) return Short.White;
+            if (index < Short.SpeakerFills.Length) return Short.SpeakerFills[index];
+            // Spread further speakers around the hue wheel without losing contrast against the dark stroke.
+            double hue = index * 2.399963;
+            int Component(int phase) => (int)Math.Round(202 + 47 * Math.Cos(hue + phase * (2 * Math.PI / 3)));
+            return $"&H00{Component(2):X2}{Component(1):X2}{Component(0):X2}";
+        }
+    }
+
+    static string WriteVariety(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, SpeakerPalette colors, ShoutFont? shoutFont)
     {
         var c = p.Telop.Caption; int sx = Variety.CaptionScaleX; var g = Geo(p, plan.Canvas);
         var sb = new StringBuilder();
@@ -278,9 +297,8 @@ public static partial class AssWriter
         // captions: white, condensed, black outline + a separate halo event (transparent fill, wide blurred dark border) underneath
         sb.AppendLine($"Style: Caption,{FontName},{c.FontPx},&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,{sx},100,0,0,1,{Variety.CaptionOutline},0,2,{g.MarginL},{g.MarginR},{g.CaptionMarginV},1");
         sb.AppendLine($"Style: Halo,{FontName},{c.FontPx},&HFF000000,&H0000FFFF,&H30000000,&H00000000,0,0,0,0,{sx},100,0,0,1,{Variety.HaloOutline},0,2,{g.MarginL},{g.MarginR},{g.CaptionMarginV},1");
-        string[] outlines = ["&H00D47800", "&H003C3CD4", "&H0050A030"];
-        for (int i = 0; i < outlines.Length; i++)
-            sb.AppendLine($"Style: CapS{i + 1},{FontName},{c.FontPx},&H00FFFFFF,&H0000FFFF,{outlines[i]},&H00000000,0,0,0,0,{sx},100,0,0,1,{Variety.CaptionOutline},0,2,{g.MarginL},{g.MarginR},{g.CaptionMarginV},1");
+        for (int i = 0; i < colors.Count; i++)
+            sb.AppendLine($"Style: CapS{i + 1},{FontName},{c.FontPx},{SpeakerPalette.Fill(i)},&H0000FFFF,&H00000000,&H00000000,0,0,0,0,{sx},100,0,0,1,{Variety.CaptionOutline},0,2,{g.MarginL},{g.MarginR},{g.CaptionMarginV},1");
         int punchV = g.CaptionMarginV + Variety.PunchLift;
         // punch telops: main event = the telop; underlay event on its own layer (else libass would push it aside) = glow / black outer stroke / white frame
         sb.AppendLine($"Style: Emph,{FontName},{Variety.EmphPx},&H0000E6FF,&H0000FFFF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,{Variety.EmphOutline},4,2,{g.MarginL},{g.MarginR},{punchV},1");
@@ -303,8 +321,8 @@ public static partial class AssWriter
             if (placement.Bounds == null) continue;
             bool caption = t.Type == TelopType.Caption, shout = caption && t.Style == "Shout";
             var layer = t.Type is TelopType.Hook or TelopType.Headline ? Variety.LayerTop : caption ? Variety.LayerCaption : Variety.LayerPunch;
-            var style = shout ? "Caption" : t.Style;
-            if (caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
+            int color = colors.Index(t);
+            var style = SpeakerPalette.Style(color, shout ? "Caption" : t.Style);
             var (size, outline, scaleX) = Metrics(shout ? "Shout" : style, p);
             var lines = caption && !shout ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL, t.SummarySource != null ? 1 : 24));
@@ -312,7 +330,8 @@ public static partial class AssWriter
             // a shout keeps the speaker's colours and red keywords; only face and size change (the style's size is the caption's, so it is always set)
             var fs = shout ? ShoutFace(t.Text, plan, g, fit, shoutFont) : fit < size ? $@"\fs{fit}" : "";
             var fx = Fx(t with { Animation = null }, plan, fs, placement, g.SfxY, t.Type == TelopType.Tsukkomi ? Variety.TsukkomiPad : -1);
-            var text = caption ? string.Join(@"\N", lines.Select(l => Colorize(l, keywords))) : Escape(t.Text);
+            var baseColor = "&H" + SpeakerPalette.Fill(color)[4..] + "&";
+            var text = caption ? string.Join(@"\N", lines.Select(l => Colorize(l, keywords, baseColor))) : Escape(t.Text);
             string? under = style switch { "Emph" => "EmphUnder", "Sfx" => "SfxUnder", "Tsukkomi" => "TsukkomiUnder", _ => null };
             foreach (var (s, e) in ins.Count == 0 ? [(t.Start, t.End)] : Planning.InsertMap.Span(ins, t.Start, t.End))
             {
@@ -338,7 +357,7 @@ public static partial class AssWriter
     /// Study and corporate looks (§23): the standard layout and sizes, restyled; strokes and frames that need two colours are an underlay event
     /// (transparent text, wider outline or box) on its own layer directly below the main event.
     /// </summary>
-    static string WriteLayered(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout)
+    static string WriteLayered(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, SpeakerPalette colors)
     {
         bool corp = p.Telop.IsCorporate;
         var c = p.Telop.Caption; var g = Geo(p, plan.Canvas);
@@ -351,10 +370,11 @@ public static partial class AssWriter
         {
             S("Caption", c.FontPx, "&H00FFFFFF", Corporate.Box, Corporate.Box, 3, Corporate.CaptionPad, 0, 2, g.CaptionMarginV);
             S("CapFrame", c.FontPx, "&HFF000000", Corporate.Frame, Corporate.Frame, 3, Corporate.FramePad, 0, 2, g.CaptionMarginV);
-            for (int i = 0; i < Corporate.SpeakerFrames.Length; i++)
+            for (int i = 0; i < colors.Count; i++)
             {
-                S($"CapS{i + 1}", c.FontPx, "&H00FFFFFF", Corporate.Box, Corporate.Box, 3, Corporate.CaptionPad, 0, 2, g.CaptionMarginV);
-                S($"CapFrameS{i + 1}", c.FontPx, "&HFF000000", Corporate.SpeakerFrames[i], Corporate.SpeakerFrames[i], 3, Corporate.FramePad, 0, 2, g.CaptionMarginV);
+                var frame = Corporate.SpeakerFrames[i % Corporate.SpeakerFrames.Length];
+                S($"CapS{i + 1}", c.FontPx, SpeakerPalette.Fill(i), Corporate.Box, Corporate.Box, 3, Corporate.CaptionPad, 0, 2, g.CaptionMarginV);
+                S($"CapFrameS{i + 1}", c.FontPx, "&HFF000000", frame, frame, 3, Corporate.FramePad, 0, 2, g.CaptionMarginV);
             }
             S("Emph", emphPx, Corporate.Ink, Corporate.Pill, Corporate.Pill, 3, Corporate.EmphPad, 0, 2, g.CaptionMarginV + Corporate.EmphLift);
             S("Hook", 84, Corporate.Ink, Corporate.Pill, Corporate.Pill, 3, 18, 0, 8, g.HeadlineMarginV);
@@ -365,7 +385,8 @@ public static partial class AssWriter
         {
             S("Caption", c.FontPx, Study.White, Study.Strokes[0], "&H00000000", 1, Study.CaptionStroke, 0, 2, g.CaptionMarginV);
             S("CapEdge", c.FontPx, "&HFF000000", Study.Edge, "&H80000000", 1, Study.CaptionEdge, 2, 2, g.CaptionMarginV);
-            for (int i = 0; i < Study.Strokes.Length; i++) S($"CapS{i + 1}", c.FontPx, Study.White, Study.Strokes[i], "&H00000000", 1, Study.CaptionStroke, 0, 2, g.CaptionMarginV);
+            for (int i = 0; i < colors.Count; i++)
+                S($"CapS{i + 1}", c.FontPx, SpeakerPalette.Fill(i), Short.Black, "&H00000000", 1, Study.CaptionStroke, 0, 2, g.CaptionMarginV);
             S("Emph", emphPx, "&H0000F0FF", "&H00000000", "&H80000000", 1, 9, 3, 2, g.CaptionMarginV + EmphLift);
             S("Hook", 84, "&H00FFFFFF", "&H00D47800", "&H00D47800", 3, 18, 0, 8, g.HeadlineMarginV);
             S("Headline", 60, Study.Ink, Study.Paper, Study.Paper, 3, Study.HeadlinePad, 0, 8, g.HeadlineMarginV);
@@ -383,8 +404,7 @@ public static partial class AssWriter
             var placement = layout[t.Id];
             if (placement.Bounds == null) continue;
             bool caption = t.Type == TelopType.Caption, top = t.Type is TelopType.Hook or TelopType.Headline;
-            var style = t.Style;
-            if (caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
+            var style = SpeakerPalette.Style(colors.Index(t), t.Style);
             var (size, outline, _) = Metrics(style, p);
             var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, language: plan.Language, marginL: g.MarginL, minFontPx: t.SummarySource != null ? 1 : 24));
@@ -540,7 +560,7 @@ public static partial class AssWriter
         return $@"Dialogue: {layer},{Time(s)},{Time(e)},Card,,0,0,0,,{{\an5\pos({x},{y})\frz4{fs}\fscx60\fscy60\t(0,120,\fscx115\fscy115)\t(120,220,\fscx100\fscy100)}}{Escape(card.Text)}";
     }
 
-    static string WriteStandard(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout)
+    static string WriteStandard(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, SpeakerPalette colors)
     {
         var c = p.Telop.Caption; var g = Geo(p, plan.Canvas);
         var sb = new StringBuilder();
@@ -561,10 +581,8 @@ public static partial class AssWriter
         sb.AppendLine($"Style: Counter,{FontName},96,&H0000E0FF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,10,3,8,{g.MarginL},{g.MarginR},{g.CounterMarginV},1");
         sb.AppendLine($"Style: Sfx,{FontName},120,&H002020E0,&H0000FFFF,&H00FFFFFF,&H80000000,0,0,0,0,100,100,0,0,1,10,3,5,{g.MarginL},{g.MarginR},0,1");
         sb.AppendLine($"Style: Tsukkomi,{FontName},64,&H00202020,&H0000FFFF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,12,0,2,{g.MarginL},{g.MarginR},{g.TsukkomiMarginV},1");
-        // per-speaker caption colour: white text, speaker-coloured outline (FR-TEL-10)
-        string[] outlines = ["&H00D47800", "&H003C3CD4", "&H0050A030"];
-        for (int i = 0; i < outlines.Length; i++)
-            sb.AppendLine($"Style: CapS{i + 1},{FontName},{c.FontPx},&H00FFFFFF,&H0000FFFF,{outlines[i]},&H80000000,0,0,0,0,100,100,0,0,1,9,2,2,{g.MarginL},{g.MarginR},{g.CaptionMarginV},1");
+        for (int i = 0; i < colors.Count; i++)
+            sb.AppendLine($"Style: CapS{i + 1},{FontName},{c.FontPx},{SpeakerPalette.Fill(i)},&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,7,2,2,{g.MarginL},{g.MarginR},{g.CaptionMarginV},1");
         // scene-change card (tsukkomi): big yellow text, thick black outline, drop shadow; positioned explicitly
         sb.AppendLine($"Style: Card,{FontName},{CardFontPx},&H0000E6FF,&H0000FFFF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,{CardOutline},6,5,{g.MarginL},{g.MarginR},0,1");
         PauseCardStyle(sb, g, plan, p);
@@ -577,8 +595,7 @@ public static partial class AssWriter
             var placement = layout[t.Id];
             if (placement.Bounds == null) continue;
             var layer = t.Type is TelopType.Hook or TelopType.Headline ? 2 : t.Type is TelopType.Emphasis or TelopType.Counter or TelopType.Sfx or TelopType.Tsukkomi ? 1 : 0;
-            var style = t.Style;
-            if (t.Type == TelopType.Caption && p.Telop.SpeakerColors && t.Speaker is > 0) style = $"CapS{(t.Speaker.Value - 1) % 3 + 1}";
+            var style = SpeakerPalette.Style(colors.Index(t), t.Style);
             var (size, outline, _) = Metrics(style, p);
             var lines = t.Type == TelopType.Caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, language: plan.Language, marginL: g.MarginL, minFontPx: t.SummarySource != null ? 1 : 24));

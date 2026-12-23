@@ -34,7 +34,7 @@ UI 표시 언어는 브라우저의 언어 선택으로 저장합니다. 동영�
 | Llm.CopilotCliPath / CopilotModel | 미지정 시 CLI 탐지/기본 모델 |
 | Llm.SingleCallCharBudget | `12000`. 표준 분할 판단용 글자 수. 토큰 상한 자체가 아님 |
 | Dictionary | `[]`. ASR 구문 목록과 미등장 단어 검사에 쓰는 고유명사 |
-| AudioRepair | 음성 자동 복구(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`). 자세한 내용은 [기술 참조](technical-reference.md)의 "오디오 사전 점검과 자동 복구" |
+| AudioRepair | 음성 자동 복구(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`)와 좌우 음량 맞춤(`BalanceChannels`). 자세한 내용은 [기술 참조](technical-reference.md)의 "오디오 사전 점검과 자동 복구" |
 
 예: 다른 포트에서 시작하고 AI 선정을 사용하지 않는 경우(Speech 설정은 별도 필요).
 

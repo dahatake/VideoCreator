@@ -98,6 +98,7 @@ When you add a video, a sound check runs in the background (about a minute even 
 |---|---|---|
 | Distortion (periodic) | After a wireless microphone loses its link, one channel's sound is damaged in a regular pattern (rough, gritty voice) | The damaged samples are interpolated and the audio goes through the Sidon repair model. Training adapted to this speaker is run on the healthy part and used only when it is shown to help |
 | Distortion (clipping) | The sound was too loud and the waveform is flattened at full scale | Repaired with Sidon |
+| Left/right voice level difference | In a recording made with one microphone per side, one microphone was off or badly set, so one voice is far too quiet (“Pre-check: the voice on the left channel is about 15 dB quieter than on the right channel, …”) | The quiet channel is raised to the loud voice's level (one gain for the whole recording). The other speaker's voice that reached the raised microphone from afar is kept down so it does not sound like an echo. If the quiet channel holds almost no voice, the loud channel is used on both sides; stretches where it went silent use the other channel for that time. No Python or repair components are used, and it finishes within minutes |
 | Dropout (missing sound) | Complete silence of 10 ms or more | The inaudible stretch is measured, including the fades a wireless receiver puts around the silence. Short ones are interpolated. Longer ones are filled from the other microphone when it picked up the same voice, or, when both dropped out, from the voice on both sides and the surrounding sound (room tone). The result is measured again, and anything still far below the surrounding sound is filled again |
 
 Nothing else is needed from you. **Just press Generate**: repair, then captions and loudness are measured again, then automatic editing.
@@ -106,7 +107,8 @@ Nothing else is needed from you. **Just press Generate**: repair, then captions 
 - Time: about 20 minutes for a 37-minute two-person recording with a GPU. Much longer without one.
 - The words in a stretch where both channels dropped out were never recorded, so the filled sound is estimated (the generation result says how many stretches were filled). Only a stretch that is still silent after the final check is listed with its time in the warnings. In the generation settings, “Stretches where the recording dropped out” lets you keep them (default), cut all of them out, or cut only the ones you select. Removed parts are closed up, and captions and telops follow the shortened timeline. The list appears after the first generation has repaired the sound.
 - The original video file is not changed. The repaired audio goes into a working copy (picture unchanged) that the app makes in its own folder.
-- To switch automatic repair off, set `VideoCreator:AudioRepair:Enabled` to `false` in the settings file (the warning still appears, and the audio is used as it is).
+- To switch automatic repair off, set `VideoCreator:AudioRepair:Enabled` to `false` in the settings file (the warning still appears, and the audio is used as it is). To stop only the left/right level matching, set `VideoCreator:AudioRepair:BalanceChannels` to `false`.
+- The left/right level is not matched when the voices differ by less than 6 dB (a normal difference between microphones). If the other speaker is picked up strongly by the raised microphone, a little of that voice remains.
 
 ## Storage and backups
 

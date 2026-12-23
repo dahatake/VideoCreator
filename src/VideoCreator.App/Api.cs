@@ -919,6 +919,7 @@ public static class Api
                 checking = rt.AudioHealthCheck.IsChecking(id),
                 report = r,
                 needs_repair = r?.NeedsRepair ?? false,
+                needs_balance = rt.BalanceChannels && (r?.NeedsBalance ?? false),
                 repaired = a.AudioRepair != null,
                 setup_needed = rt.AudioRepairer?.SetupNeeded,
                 estimated_minutes = r is { NeedsRepair: true } ? VideoCreator.Audio.AudioRepair.EstimateMinutes(r) : (int?)null,

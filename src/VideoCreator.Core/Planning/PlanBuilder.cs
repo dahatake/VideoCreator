@@ -318,6 +318,7 @@ public static class PlanBuilder
         var plan = new EditPlan
         {
             EditplanId = $"ep_{r.Candidate.Id}", ProjectId = r.ProjectId, Preset = p.Ref, Canvas = canvas, Timeline = packed, Telops = telops, Audio = audio,
+            CaptionSpeakers = VideoCreator.Asr.StereoSpeakers.KnownIds(tr),
             Provenance = new Provenance { JobId = r.Job.Id, CandidateId = r.Candidate.Id, LlmModel = r.Job.LlmModel ?? r.Llm?.Model, PromptVersion = SelectionPrompt.Version },
             Series = series, Inserts = inserts, Language = tr.Language, ProperNouns = keep,
             SceneDescriptions = sceneDescriptions,

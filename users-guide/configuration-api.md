@@ -32,7 +32,7 @@ UIの表示言語はブラウザーの言語切り替えで保存します。動
 | Llm.CopilotCliPath / CopilotModel | 未指定ならCLI検出／既定モデル |
 | Llm.SingleCallCharBudget | `12000`。標準の分割判断用文字量。トークン上限そのものではない |
 | Dictionary | `[]`。ASRのフレーズリストと未出現語チェックに使う固有名詞 |
-| AudioRepair | 音声の自動修復（`Enabled`・`PythonExe`・`AutoSetup`・`Adapt`・`Device`）。詳細は[テクニカルリファレンス](technical-reference.md)の「音声の事前チェックと自動修復」 |
+| AudioRepair | 音声の自動修復（`Enabled`・`PythonExe`・`AutoSetup`・`Adapt`・`Device`）と左右の音量合わせ（`BalanceChannels`）。詳細は[テクニカルリファレンス](technical-reference.md)の「音声の事前チェックと自動修復」 |
 
 例：別ポートで起動し、AI選定を使わない場合（Speechの設定は別途必要）。
 

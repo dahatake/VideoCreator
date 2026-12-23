@@ -489,6 +489,20 @@ public sealed class AiConnectionTests : IDisposable
     }
 
     [Fact]
+    public void Mai_speaker_zero_is_distinct_from_an_omitted_speaker()
+    {
+        const string json = """
+            {"phrases":[
+              {"offsetMilliseconds":0,"durationMilliseconds":1000,"text":"はい","speaker":0,"words":[{"text":"はい","offsetMilliseconds":0,"durationMilliseconds":1000}]},
+              {"offsetMilliseconds":1000,"durationMilliseconds":1000,"text":"ええ","words":[{"text":"ええ","offsetMilliseconds":1000,"durationMilliseconds":1000}]}
+            ]}
+            """;
+        var parsed = AzureFastTranscriber.Parse(json, 2, AzureFastTranscriber.MaiName);
+        Assert.Equal([0, -1], parsed.Words.Select(w => w.Speaker));
+        Assert.Equal([0], StereoSpeakers.KnownIds(parsed));
+    }
+
+    [Fact]
     public void Mai_word_onsets_are_held_until_the_next_word_at_most_300_ms_within_the_phrase()
     {
         // MAI returns one character per word with a fixed 80 ms placeholder length

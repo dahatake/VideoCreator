@@ -68,6 +68,8 @@ Screenshots embed actual app captures in SVG. Their subtitles are test data, not
 
 ## Main features
 
+**Caption colors by speaker**: When multiple speakers can be identified, preview and exported videos and ASS captions use a distinct text color for each speaker. If transcription cannot tell the speakers apart, the app can also use level differences in a two-channel recording with a separate microphone on each side. Single-speaker and unidentified speech stays white. SRT remains uncolored. Regenerate existing candidates to update their previews.
+
 | | |
 |---|---|
 | Assets | Drag/drop or full path; ffprobe validation (VFR, rotation, missing audio); mandatory rights confirmation |

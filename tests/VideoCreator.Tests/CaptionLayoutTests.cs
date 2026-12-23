@@ -1,3 +1,4 @@
+using VideoCreator.Asr;
 using VideoCreator.Models;
 using VideoCreator.Planning;
 using VideoCreator.Qa;
@@ -13,6 +14,65 @@ public class CaptionLayoutTests
         tokens.Select((t, i) => new TelopBuilder.Mapped(new Word($"w{i}", i * 0.25, i * 0.25 + 0.25, t, 1), i * 0.25, i * 0.25 + 0.25, 0)).ToList();
 
     static List<string> Texts(List<List<TelopBuilder.Mapped>> chunks) => chunks.Select(c => JapaneseText.NormalizeTelop(string.Concat(c.Select(x => x.Word.Text)))).ToList();
+
+    [Theory]
+    [InlineData("P4")]
+    [InlineData("P1")]
+    [InlineData("P6")]
+    [InlineData("P11")]
+    [InlineData("P12")]
+    public void Identified_speakers_get_distinct_caption_fills_and_unknown_speech_stays_white(string presetId)
+    {
+        var preset = Fixtures.Presets[presetId];
+        Telop Caption(int i, int? speaker) =>
+            new() { Id = $"t{i}", Type = TelopType.Caption, Start = i, End = i + 1, Text = $"発言{i}", Speaker = speaker };
+        var plan = new EditPlan
+        {
+            EditplanId = "e", ProjectId = "p", Preset = preset.Ref, Audio = new() { Master = "a" },
+            CaptionSpeakers = [0, 7],
+            Telops = [Caption(0, 0), Caption(1, 7), Caption(2, 0), Caption(3, -1)],
+        };
+        var ass = AssWriter.Write(plan, preset);
+        string Fill(string style) => ass.Split('\n').Single(l => l.StartsWith($"Style: {style},", StringComparison.Ordinal)).Split(',')[3];
+        Assert.Equal("&H00FFFFFF", Fill("Caption"));
+        Assert.NotEqual(Fill("CapS1"), Fill("CapS2"));
+        Assert.NotEqual(Fill("Caption"), Fill("CapS1"));
+        Assert.NotEqual(Fill("Caption"), Fill("CapS2"));
+        Assert.Contains(",CapS1,,0,0,0,,発言0", ass);
+        Assert.Contains(",CapS2,,0,0,0,,発言1", ass);
+        Assert.Contains(",CapS1,,0,0,0,,発言2", ass);
+        Assert.Contains(",Caption,,0,0,0,,発言3", ass);
+        Assert.DoesNotContain(",CapS", AssWriter.Write(plan with { CaptionSpeakers = [7], Telops = [Caption(0, 7)] }, preset));
+        Assert.Equal(AssWriter.Srt(plan, preset), AssWriter.Srt(plan with { CaptionSpeakers = [] }, preset));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stereo_fallback_colors_separate_microphones_but_not_dual_mono(bool split)
+    {
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"caption-stereo-{Guid.NewGuid():N}.wav");
+        const string left = "0.22*sin(2*PI*440*t)*(lt(t,1)+gte(t,2))";
+        const string right = "0.22*sin(2*PI*660*t)*gte(t,1)";
+        try
+        {
+            await ff.RunFfmpegCheckedAsync(["-v", "error", "-f", "lavfi", "-i", $"aevalsrc='{left}|{(split ? right : left)}':d=3:s=16000", path], ct);
+            var words = Enumerable.Range(0, 3).Select(i => new Word($"w{i}", i, i + 1, $"発言{i}", 0)).ToList();
+            var tr = new Transcript
+            {
+                Provider = AzureFastTranscriber.StandardName, Duration = 3, Words = words,
+                Sentences = words.Select((w, i) => new Sentence(i, w.T0, w.T1, w.Text, w.Speaker, i, i)).ToList(),
+            };
+            var analyzed = await StereoSpeakers.AnalyzeAsync(ff, path, tr, ct);
+            int[] expected = split ? [1, 2, 0] : [0, 0, 0];
+            Assert.Equal(expected, analyzed.Words.Select(w => w.Speaker));
+            Assert.Equal(expected, analyzed.Sentences.Select(s => s.Speaker));
+            Assert.Equal(words.Select(w => w.Text), analyzed.Words.Select(w => w.Text));
+        }
+        finally { File.Delete(path); }
+    }
 
     [Theory]
     [InlineData('1', '0')]   // 数字の途中

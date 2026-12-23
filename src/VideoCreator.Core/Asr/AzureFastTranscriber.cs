@@ -188,7 +188,7 @@ public sealed class AzureFastTranscriber : ITranscriber
         var raw = new List<(double t0, double t1, string text, int spk, int first, int last)>();
         foreach (var p in doc.RootElement.GetProperty("phrases").EnumerateArray())
         {
-            int spk = p.TryGetProperty("speaker", out var s) ? s.GetInt32() : 0;
+            int spk = p.TryGetProperty("speaker", out var s) ? s.GetInt32() : provider == MaiName ? -1 : 0;
             double t0 = p.GetProperty("offsetMilliseconds").GetInt64() / 1000.0, t1 = t0 + p.GetProperty("durationMilliseconds").GetInt64() / 1000.0;
             int first = words.Count;
             if (p.TryGetProperty("words", out var ws))

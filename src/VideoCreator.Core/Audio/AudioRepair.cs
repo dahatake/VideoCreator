@@ -31,6 +31,8 @@ public sealed class AudioRepairOptions
     public bool Adapt { get; set; } = true;
     /// <summary>"cuda" or "cpu" (empty = automatic).</summary>
     public string? Device { get; set; }
+    /// <summary>Match the two channels of a recording whose one channel is much quieter (a microphone off or badly set): local, no extra setup.</summary>
+    public bool BalanceChannels { get; set; } = true;
 }
 
 public interface IAudioRepairer
@@ -47,7 +49,16 @@ public static class AudioRepair
     /// 2: a gap is the whole inaudible stretch around the zeros (the recorder's fades included) and every one is filled, then checked on the result.</summary>
     public const int Version = 2;
 
-    public static string WorkDir(string baseCacheDir) => Path.Combine(baseCacheDir, $"audio-repair-v{Version}");
+    public static string WorkDir(string baseCacheDir) => Path.Combine(baseCacheDir, Folder(Version, null));
+
+    /// <summary>Folder of a working copy: "audio-repair-v2" (repaired), "audio-repair-v2-balance-v1" (repaired, channels matched), "audio-balance-v1" (only matched).</summary>
+    public static string Folder(int? repairVersion, int? balanceVersion) => (repairVersion, balanceVersion) switch
+    {
+        ({ } r, null) => $"audio-repair-v{r}",
+        ({ } r, { } b) => $"audio-repair-v{r}-balance-v{b}",
+        (null, { } b) => $"audio-balance-v{b}",
+        _ => throw new ArgumentException("nothing was done to the sound"),
+    };
 
     /// <summary>Rough minutes of work (GPU): keep-set search and interpolation, the adaptation, then Sidon at about a fifth of real time per damaged channel.</summary>
     public static int EstimateMinutes(AudioHealthReport r) =>
@@ -102,10 +113,19 @@ public static class AudioRepair
         return double.TryParse(r.StdOut.Trim().Split('\n')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : 0;
     }
 
-    /// <summary>The pre-check warnings, one fixed sentence each (the UI translates them). Empty = nothing to say.</summary>
-    public static List<string> Warnings(AudioHealthReport r, string? setupNeeded)
+    /// <summary>The pre-check warnings, one fixed sentence each (the UI translates them). Empty = nothing to say. <paramref name="balance"/>: the channels are matched.</summary>
+    public static List<string> Warnings(AudioHealthReport r, string? setupNeeded, bool balance = true)
     {
         var list = new List<string>();
+        if (balance && r.Balance is { NeedsCorrection: true } b)
+        {
+            if (b.CopyLoud)
+                list.Add($"E-AUDIO-BALANCE: {ChannelName(b.Quiet, 2)}には声がほとんど入っていないため、生成の前に自動で{ChannelName(b.Loud, 2)}の音を左右の両方に使います（操作は不要です）。");
+            else if (b.GainDb >= ChannelBalance.MinDifferenceDb)
+                list.Add($"E-AUDIO-BALANCE: {ChannelName(b.Quiet, 2)}の声が{ChannelName(b.Loud, 2)}より約{b.GainDb:0} dB小さいため、生成の前に自動で大きい方に揃えます（操作は不要です）。");
+            foreach (var g in b.Dead.GroupBy(d => d.Channel))
+                list.Add($"E-AUDIO-BALANCE: {ChannelName(g.Key, 2)}の音が{g.Count()}か所で途切れているため（{string.Join(", ", g.Take(3).Select(d => $"{Clock(d.T0)}-{Clock(d.T1)}"))}{(g.Count() > 3 ? ", ..." : "")}）、生成の前に自動でその間は{ChannelName(1 - g.Key, 2)}の音を使います（操作は不要です）。");
+        }
         if (!r.NeedsRepair) return list;
         foreach (var ch in r.DamagedChannels)
             foreach (var kind in new[] { AudioDamageKind.Periodic, AudioDamageKind.Clipping })

@@ -195,6 +195,12 @@ public sealed record AudioRepairView
     public List<AudioGap> Gaps { get; init; } = [];
     /// <summary>How many of <see cref="Gaps"/> were filled with estimated sound.</summary>
     public int Filled { get; init; }
+    /// <summary>The damaged sound was repaired (false = only the channels were matched, <see cref="Balance"/>).</summary>
+    public bool SoundRepaired { get; init; } = true;
+    /// <summary>The two channels were matched with this correction (null = not matched).</summary>
+    public VideoCreator.Audio.ChannelBalanceReport? Balance { get; init; }
+    /// <summary>The working copy's folder inside the file's cache folder: what was done, with its versions.</summary>
+    [JsonIgnore] public string Folder => VideoCreator.Audio.AudioRepair.Folder(SoundRepaired ? Version : null, Balance?.Version);
 }
 
 /// <summary>A gap whose sound is estimated or still missing after the repair (own time of the recording; channel 0 = left / mono).</summary>
@@ -263,7 +269,7 @@ public sealed record SourceAsset
     /// <summary>Identifies the picture and sound of <see cref="Path"/>: the file hash, plus the crop or the repair while a working copy is used.</summary>
     [JsonIgnore] public string ContentKey => ViewFolder.Length == 0 ? Sha256 : $"{Sha256}|{ViewFolder}";
     /// <summary>Sub-folder for analysis of a working copy inside the file's cache folder ("" for the registered file).</summary>
-    [JsonIgnore] public string ViewFolder => MeetingView is { Crop: var c } ? $"meeting-{c.X}_{c.Y}_{c.W}_{c.H}" : AudioRepair is { } r ? $"audio-repair-v{r.Version}" : "";
+    [JsonIgnore] public string ViewFolder => MeetingView is { Crop: var c } ? $"meeting-{c.X}_{c.Y}_{c.W}_{c.H}" : AudioRepair is { } r ? r.Folder : "";
     /// <summary>This asset as registered (the meeting crop and the sound repair undone).</summary>
     public SourceAsset Registered() => MeetingView is { } v ? this with { Path = v.OriginalPath, Media = v.OriginalMedia, MeetingView = null, PipContent = null }
         : AudioRepair is { } r ? this with { Path = r.OriginalPath, Media = r.OriginalMedia, AudioRepair = null } : this;
@@ -400,6 +406,8 @@ public sealed record Transcript
     public double Duration { get; init; }
     public List<Word> Words { get; init; } = [];
     public List<Sentence> Sentences { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StereoSpeakersChecked { get; init; }
     /// <summary>The spellings already applied to <see cref="Words"/> by the proper-noun search; null = not searched yet (an empty list = searched, nothing to fix).</summary>
     public List<TermFix>? Terms { get; init; }
     public string FullText => VideoLanguages.JoinWords(Sentences.Select(s => s.Text), Language);
@@ -766,6 +774,8 @@ public sealed record EditPlan
     public Canvas Canvas { get; init; } = new();
     public List<Clip> Timeline { get; init; } = [];
     public List<Telop> Telops { get; init; } = [];
+    /// <summary>Speaker IDs in palette order, retained when rendering only part of the plan. Null for older plans.</summary>
+    public List<int>? CaptionSpeakers { get; init; }
     /// <summary>Source-coordinate face evidence for placement at render time. Null on legacy plans; regenerate to enable face avoidance.</summary>
     public Dictionary<string, TelopFaceSource>? TelopFaces { get; init; }
     public required AudioSpec Audio { get; init; }

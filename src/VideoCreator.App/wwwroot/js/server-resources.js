@@ -415,3 +415,33 @@ serverPatterns.push(
 serverMessages.push(
   ['E-AUDIO-SETUP: 初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復モデル）をこの PC に取得します。音声は PC の外へ送りません。', 'First-time setup: the audio repair components (about 3 GB: PyTorch and the repair model) are downloaded to this PC. Your audio is never sent outside the PC.', '首次需要：将音频修复组件（约 3 GB，包含 PyTorch 和修复模型）下载到此电脑。音频不会发送到电脑之外。', '처음 한 번만: 오디오 복구 구성 요소(약 3 GB, PyTorch와 복구 모델)를 이 PC에 내려받습니다. 오디오는 PC 밖으로 보내지 않습니다.'],
 );
+// Two-microphone recordings whose one channel is much quieter or silent (AudioRepair.Warnings, PipelineRunner.RepairSummary): {0}… are filled from the match
+const placeholderRe = ja => new RegExp('^' + escapeRe(ja).replace(/\\\{\d\\\}/g, '(.+?)') + '$');
+const capitalize = text => text[0].toUpperCase() + text.slice(1);
+for (const [q, l] of [[audioChannels[0], audioChannels[1]], [audioChannels[1], audioChannels[0]]]) {
+  const add = (ja, en, zh, ko) => serverPatterns.push([placeholderRe(ja), [ja, en, zh, ko]]);
+  add(`E-AUDIO-BALANCE: ${q[0]}には声がほとんど入っていないため、生成の前に自動で${l[0]}の音を左右の両方に使います（操作は不要です）。`,
+    `Pre-check: ${q[1]} holds almost no voice, so ${l[1]} is used on both sides automatically before generation (nothing for you to do).`,
+    `预检查：${q[2]}几乎没有录到人声，生成前会自动在左右两侧都使用${l[2]}的声音（无需任何操作）。`,
+    `사전 점검: ${q[3]}에 목소리가 거의 녹음되지 않아, 생성하기 전에 ${l[3]}의 소리를 좌우 모두에 자동으로 사용합니다(따로 할 일은 없습니다).`);
+  add(`E-AUDIO-BALANCE: ${q[0]}の声が${l[0]}より約{0} dB小さいため、生成の前に自動で大きい方に揃えます（操作は不要です）。`,
+    `Pre-check: the voice on ${q[1]} is about {0} dB quieter than on ${l[1]}, so it is raised to match automatically before generation (nothing for you to do).`,
+    `预检查：${q[2]}的人声比${l[2]}小约 {0} dB，生成前会自动提升到与较大的一侧一致（无需任何操作）。`,
+    `사전 점검: ${q[3]}의 목소리가 ${l[3]}보다 약 {0} dB 작아, 생성하기 전에 큰 쪽에 맞춰 자동으로 올립니다(따로 할 일은 없습니다).`);
+  add(`E-AUDIO-BALANCE: ${q[0]}の音が{0}か所で途切れているため（{1}）、生成の前に自動でその間は${l[0]}の音を使います（操作は不要です）。`,
+    `Pre-check: ${q[1]} goes silent in {0} place(s) ({1}), so ${l[1]} is used there automatically before generation (nothing for you to do).`,
+    `预检查：${q[2]}有 {0} 处没有声音（{1}），生成前会自动在这些时段使用${l[2]}的声音（无需任何操作）。`,
+    `사전 점검: ${q[3]}의 소리가 {0}곳에서 끊겨({1}), 생성하기 전에 그 사이에는 ${l[3]}의 소리를 자동으로 사용합니다(따로 할 일은 없습니다).`);
+  add(`{0}: ${q[0]}には声がほとんど入っていなかったため、${l[0]}の音を左右の両方に使いました`,
+    `{0}: ${q[1]} held almost no voice, so ${l[1]} was used on both sides.`,
+    `{0}：${q[2]}几乎没有录到人声，因此左右两侧都使用了${l[2]}的声音。`,
+    `{0}: ${q[3]}에 목소리가 거의 녹음되지 않아 ${l[3]}의 소리를 좌우 모두에 사용했습니다.`);
+  add(`{0}: 左右の声の大きさを揃えました（${q[0]}を約{1} dB上げ、そのマイクに遠くから入ったもう一人の声は控えめにしています）。揃えた音声で字幕と音量を取り直しています`,
+    `{0}: the left and right voices were matched (${q[1]} raised by about {1} dB; the other speaker, picked up from afar by that microphone, is kept low). Captions and loudness are measured again on the matched audio.`,
+    `{0}：已统一左右人声的音量（${q[2]}提升约 {1} dB，并压低该麦克风从远处收到的另一人的声音）。字幕和音量将基于调整后的音频重新处理。`,
+    `{0}: 좌우 목소리 크기를 맞췄습니다(${q[3]}을 약 {1} dB 올리고, 그 마이크에 멀리서 들어온 다른 사람의 목소리는 낮췄습니다). 맞춘 오디오로 자막과 음량을 다시 구합니다.`);
+  add(`{0}: ${q[0]}の音が途切れていた{1}か所は、${l[0]}の音を使いました`,
+    `{0}: ${capitalize(l[1])} was used in the {1} place(s) where ${q[1]} went silent.`,
+    `{0}：${q[2]}没有声音的 {1} 处使用了${l[2]}的声音。`,
+    `{0}: ${q[3]}의 소리가 끊긴 {1}곳에는 ${l[3]}의 소리를 사용했습니다.`);
+}

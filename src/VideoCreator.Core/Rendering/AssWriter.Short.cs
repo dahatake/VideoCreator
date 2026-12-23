@@ -28,9 +28,9 @@ public static partial class AssWriter
         public static int BarMarginV(Geometry g) => g.Safe.Top + HeadlineFramePad + 4;
         /// <summary>Canvas rows the drawn bar (frame included) covers at font size <paramref name="fit"/>: line box ≈ 1.3 × size.</summary>
         public static (double Top, double Bottom) BarRows(Geometry g, int fit) => (BarMarginV(g) - HeadlineFramePad, BarMarginV(g) + fit * 1.3 + HeadlineFramePad);
-        /// <summary>&amp;HAABBGGRR. Speaker fills yellow #FFE14D, cyan #4DD8FF, light green #8CF26A (each ≥ 7:1 against the black stroke); emphasis red #E82A2A
+        /// <summary>&amp;HAABBGGRR. Speaker fills yellow #FFE14D, cyan #4DD8FF, light green #8CF26A and pink #FFADE2 (each ≥ 7:1 against the black stroke); emphasis red #E82A2A
         /// (5.3:1 against its white stroke); title yellow #FFE600; bar red #E8343A.</summary>
-        public static readonly string[] SpeakerFills = ["&H004DE1FF", "&H00FFD84D", "&H006AF28C"];
+        public static readonly string[] SpeakerFills = ["&H004DE1FF", "&H00FFD84D", "&H006AF28C", "&H00E2ADFF"];
         public const string White = "&H00FFFFFF", Black = "&H00000000", KeywordRed = "&H002A2AE8", TitleYellow = "&H0000E6FF", BarRed = "&H003A34E8";
         public const int LayerHalo = 0, LayerCaptionEdge = 1, LayerCaption = 2, LayerPunchUnder = 3, LayerPunch = 4, LayerTopUnder = 5, LayerTop = 6, LayerCard = 7;
     }
@@ -62,7 +62,7 @@ public static partial class AssWriter
         };
     }
 
-    static string WriteShort(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout)
+    static string WriteShort(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, SpeakerPalette colors)
     {
         var c = p.Telop.Caption; int sx = Short.CaptionScaleX; var g = Geo(p, plan.Canvas);
         var sb = new StringBuilder();
@@ -71,11 +71,11 @@ public static partial class AssWriter
             sb.AppendLine($"Style: {name},{FontName},{size},{primary},&H0000FFFF,{outline},{back},0,0,0,0,{scaleX},100,0,0,{border},{width},{shadow},{align},{g.MarginL},{g.MarginR},{marginV},1");
         // captions: light fill (one per speaker) + black stroke; an underlay event draws a wider black edge (so a keyword's white stroke has a dark rim),
         // a blurred halo goes under everything
-        S("Caption", c.FontPx, Short.SpeakerFills[0], Short.Black, Short.Black, sx, 1, Short.CaptionStroke, 0, 2, g.CaptionMarginV);
+        S("Caption", c.FontPx, Short.White, Short.Black, Short.Black, sx, 1, Short.CaptionStroke, 0, 2, g.CaptionMarginV);
         S("CapEdge", c.FontPx, "&HFF000000", Short.Black, Short.Black, sx, 1, Short.CaptionOutline, 0, 2, g.CaptionMarginV);
         S("Halo", c.FontPx, "&HFF000000", "&H30000000", Short.Black, sx, 1, Short.HaloOutline, 0, 2, g.CaptionMarginV);
-        for (int i = 0; i < Short.SpeakerFills.Length; i++)
-            S($"CapS{i + 1}", c.FontPx, Short.SpeakerFills[i], Short.Black, Short.Black, sx, 1, Short.CaptionStroke, 0, 2, g.CaptionMarginV);
+        for (int i = 0; i < colors.Count; i++)
+            S($"CapS{i + 1}", c.FontPx, SpeakerPalette.Fill(i), Short.Black, Short.Black, sx, 1, Short.CaptionStroke, 0, 2, g.CaptionMarginV);
         int punchV = g.CaptionMarginV + Short.PunchLift;
         // punch telops and the title: main event = fill + white inner stroke; underlay event on its own layer = black outer stroke + shadow
         S("Emph", Short.EmphPx, Short.KeywordRed, Short.White, Short.Black, 100, 1, Short.EmphInner, 0, 2, punchV);
@@ -98,9 +98,7 @@ public static partial class AssWriter
             var placement = layout[t.Id];
             if (placement.Bounds == null) continue;
             bool caption = t.Type == TelopType.Caption, top = t.Type is TelopType.Hook or TelopType.Headline;
-            var style = t.Style;
-            int speaker = caption && p.Telop.SpeakerColors && t.Speaker is > 0 ? (t.Speaker.Value - 1) % Short.SpeakerFills.Length : -1;
-            if (speaker >= 0) style = $"CapS{speaker + 1}";
+            var style = SpeakerPalette.Style(colors.Index(t), t.Style);
             var (size, outline, scaleX) = ShortMetrics(style, p);
             var lines = caption ? CaptionLines(t.Text, p, plan.Canvas.Width, plan.Language, plan.ProperNouns) : [t.Text];
             var fit = lines.Min(l => FitFontSize(l, size, outline, plan.Canvas.Width, g.MarginR, scaleX, plan.Language, g.MarginL, t.SummarySource != null ? 1 : 24));

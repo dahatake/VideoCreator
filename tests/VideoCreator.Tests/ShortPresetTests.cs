@@ -450,8 +450,9 @@ public sealed class ShortPresetTests : IAsyncLifetime
     {
         var clips = new List<Clip> { new() { ClipId = "c", AssetId = "a", SrcIn = 0, SrcOut = 4, Reframe = new() { Mode = "fit" } } };
         var cap = new Telop { Id = "c1", Type = TelopType.Caption, Text = "一万円なんて", Start = 0, End = 2, Speaker = 2 };
+        var other = cap with { Id = "c2", Text = "そうですね", Start = 2, End = 4, Speaker = 1 };
         var emph = new Telop { Id = "e", Type = TelopType.Emphasis, Text = "一万円", Start = 0, End = 1.5, Style = "Emph", Animation = "pop" };
-        var ass = VideoCreator.Rendering.AssWriter.Write(ShortPlan(clips, [cap, emph], _ => []), P12);
+        var ass = VideoCreator.Rendering.AssWriter.Write(ShortPlan(clips, [cap, other, emph], _ => []), P12);
         var line = ass.Split('\n').Single(l => l.StartsWith("Dialogue:") && l.Contains(",CapS2,"));
         Assert.EndsWith(",,一万円なんて", line.TrimEnd());
         Assert.Contains($"Style: CapS2,{VideoCreator.Rendering.AssWriter.FontName},112,{VideoCreator.Rendering.AssWriter.Short.SpeakerFills[1]},", ass);

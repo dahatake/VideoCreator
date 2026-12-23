@@ -138,21 +138,23 @@ dotnet test --project tests\VideoCreator.Tests
 
 ## 8. 오디오 사전 점검과 자동 복구
 
-소재의 오디오가 손상되어 있을 수 있습니다(무선 마이크 연결이 끊긴 뒤의 주기적 왜곡, 진폭 클리핑, 무음 구간). 파일을 등록할 때 판정하고, 생성을 시작할 때 자동으로 복구합니다.
+소재의 오디오가 손상되어 있을 수 있습니다(무선 마이크 연결이 끊긴 뒤의 주기적 왜곡, 진폭 클리핑, 무음 구간). 마이크 2개를 좌우 채널에 하나씩 녹음한 2인 녹음에서는 한쪽 마이크의 전원이나 설정 실수로 한 사람의 목소리만 매우 작아지기도 합니다. 파일을 등록할 때 판정하고, 생성을 시작할 때 자동으로 복구합니다.
 
 | 구성 요소 | 위치 | 역할 |
 |---|---|---|
-| 판정 | `VideoCreator.Core/Audio/AudioHealth.cs` | 오디오를 한 번 디코딩해 판정합니다. 주기적 왜곡은 “32개 샘플 위치별 2차 차분 크기”의 편차로, 클리핑은 최대 진폭 연속 구간으로, 음 끊김은 완전한 0의 연속으로 찾습니다. 결과는 `audio-health.v1.json`에 캐시합니다 |
+| 판정 | `VideoCreator.Core/Audio/AudioHealth.cs` | 오디오를 한 번 디코딩해 판정합니다. 주기적 왜곡은 “32개 샘플 위치별 2차 차분 크기”의 편차로, 클리핑은 최대 진폭 연속 구간으로, 음 끊김은 완전한 0의 연속으로 찾습니다. 2채널이면 좌우 목소리 크기의 차이도 측정합니다. 결과는 `audio-health.v2.json`에 캐시합니다 |
+| 좌우 음량 | `VideoCreator.Core/Audio/ChannelBalance.cs` | 100 Hz~4 kHz로 좁힌 100밀리초 단위 음량에서 각 채널의 배경음(하위 10%)과 누군가 말하는 동안의 목소리 크기(상위 5%)를 구합니다. 목소리 차이가 6 dB 이상이면 작은 쪽을 하나의 고정 게인(최대 30 dB)으로 큰 쪽에 맞춥니다. 시간에 따라 바뀌는 게인은 말을 많이 하는 사람에게 끌려가고 음량이 출렁이므로 쓰지 않습니다. 작은 쪽에 쓸 수 있는 목소리가 없으면(배경음보다 10 dB 이상 크지 않으면) 큰 쪽 소리를 좌우에 쓰고, 2초 이상 완전히 무음인 구간은 그동안만 다른 쪽 소리를 씁니다. 올린 마이크에는 다른 사람의 목소리도 늦게 들어가 메아리처럼 들리므로, 10밀리초마다 큰 목소리는 그대로 두고 다른 쪽을 차이에 따라 최대 10 dB 낮춥니다. 말이 시작되기 전에 되돌리고 천천히 낮춥니다. 올린 결과 −1 dBFS를 넘는 드문 피크는 그 앞뒤만 낮춥니다. 모두 이 PC에서 처리합니다 |
 | 복구 | `audio-repair/vcrepair`(Python) | 음 끊김 구간 측정(완전한 0 앞뒤로 주변 소리보다 10 dB 이상 작은 부분까지 포함), 손상된 위치와 짧은 음 끊김 보간, 긴 음 끊김 메우기(다른 마이크의 같은 목소리, 또는 앞뒤 목소리의 연장과 주변 소리), Sidon(도쿄대학, MIT), 시간 어긋남 보정, 복구 후 확인(떨어진 부분이 남으면 다시 메움) 순으로 처리합니다. 시간 어긋남 보정에는 python-soxr를 사용합니다. PyPI에 Windows ARM64 빌드가 없어 소스에서 빌드한 ARM64 빌드(`audio-repair/wheels`, `scripts/build-soxr-arm64.ps1`로 다시 생성)를 포함하며, 설치 전에 SHA-256을 확인합니다. 주기적 왜곡이면 같은 화자의 정상 오디오로 작은 보정 망을 추가 학습하고 개선이 확인된 경우에만 사용합니다 |
-| 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v2/`에 만들어 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
+| 통합 | `PipelineRunner.AudioRepairAsync` | 생성 시작 시(분석 전에) 호출합니다. 영상은 그대로 복제하고 복구한 오디오(FLAC)를 얹은 작업용 사본을 `cache/<sha>/audio-repair-v2/`에 만들어(좌우 음량도 맞추면 `audio-repair-v2-balance-v1/`, 음량만 맞추면 Python 없이 `audio-balance-v1/`) 소재의 `Path`를 바꿉니다. 원래 파일은 `OriginalPath`에 남습니다. 받아쓰기·음량·웃음은 복구한 오디오로 다시 구합니다 |
 | 준비 | `PythonAudioRepairer` | 처음 사용할 때 uv로 전용 Python 3.12와 PyTorch를 준비합니다. Windows에서 CUDA 드라이버와 GPU 호환성을 확인하여 x64는 호환되는 CUDA 12.8 / 12.4 / 11.8 버전을, ARM64는 지원 시 네이티브 CUDA 13.4 버전을 선택합니다. ARM64 네이티브 버전이 호환되지 않으면 호환되는 x64 GPU 버전을 에뮬레이션으로 실행합니다. 사용 가능한 CUDA GPU가 없으면 CPU 버전을 사용합니다. 장치·버전별로 환경을 분리하고 SHA-256과 모델 실행 장치를 확인합니다 |
 
-- 설정은 `VideoCreator:AudioRepair`(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`)입니다. `Enabled=false`이면 경고만 표시합니다. `Device=cpu`는 CPU를 지정하고 `Device=cuda`는 CUDA를 사용할 수 없으면 오류를 냅니다. `PythonExe`를 지정하면 해당 Python 환경을 사용합니다.
+- 설정은 `VideoCreator:AudioRepair`(`Enabled`, `PythonExe`, `AutoSetup`, `Adapt`, `Device`, `BalanceChannels`)입니다. `Enabled=false`이면 경고만 표시합니다. `BalanceChannels=false`이면 좌우 음량을 맞추지 않습니다(기본값 `true`, `Enabled`와 별개로 작동). `Device=cpu`는 CPU를 지정하고 `Device=cuda`는 CUDA를 사용할 수 없으면 오류를 냅니다. `PythonExe`를 지정하면 해당 Python 환경을 사용합니다.
 - 소스 버전을 미리 준비하려면 앱을 종료하고 `run.cmd --setup --with-audio-repair --no-start` 또는 `powershell -File scripts\get-audio-repair.ps1`을 실행하세요. 그렇지 않으면 복구가 필요할 때 자동으로 준비합니다.
 - 판정은 메모리에서 수행하며 파일을 쓰지 않습니다. 13 GB, 37분짜리 실제 녹음에서 약 8초 걸렸습니다.
 - 추가 학습은 Sidon의 특징 추출기(w2v-BERT 2.0)를 바꾸지 않습니다. 배포된 가중치가 고정되어 있기 때문입니다. 학습하는 것은 그 출력과 보코더 사이의 잔차 신경망입니다.
 - CPU 복구는 GPU보다 오래 걸리며 화면의 예상 시간은 GPU 사용 기준입니다. Windows ARM64에서는 설치 중 실패한 `env`를 삭제할 필요가 없으며, 준비가 끝난 전용 환경을 다음부터 다시 사용합니다. 전용 환경 설치에 Windows 긴 경로 설정 변경은 필요하지 않습니다.
 - 확인한 범위: 32샘플 주기 왜곡은 Shure MoveMic(MOTIV Video로 녹음) 녹음 1건에서 확인했습니다. 클리핑과 음 끊김 외의 다른 왜곡은 검출하지 않습니다. Windows ARM64에서 x64 CPU 환경과 네이티브 CUDA 13.4 모델 준비, 실제 녹음의 짧은 구간 GPU 복구·영상 재결합을 확인했습니다(추가 학습은 비활성). ARM64 전체 복구·추가 학습과 macOS는 확인하지 않았습니다.
-- 테스트는 `AudioHealthTests`(손상 판정, 작업용 사본, GPU·CPU 선택)와 `audio-repair/tests`(장치 지정, 시간 보정)입니다.
+- 좌우 음량 맞춤은 한쪽 마이크의 목소리가 약 15 dB 작은 67분짜리 2인 녹음에서 확인했습니다. 판정에 약 16초, 보정에 약 40초 걸렸습니다. 보정 후 두 화자의 평균 목소리 차이는 약 1 dB가 되었고, 올린 쪽에 들어간 다른 사람의 목소리는 약 4 dB 낮아졌습니다. 큰 쪽 목소리는 바뀌지 않았고, 피크를 낮춘 시간은 전체의 0.2%였습니다.
+- 테스트는 `AudioHealthTests`(손상 판정, 좌우 음량 차이, 작업용 사본, GPU·CPU 선택)와 `audio-repair/tests`(장치 지정, 시간 보정)입니다.
 ---
 

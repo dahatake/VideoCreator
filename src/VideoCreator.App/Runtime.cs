@@ -57,6 +57,8 @@ public sealed class Runtime
     public string UpscaleModel { get; }
     /// <summary>Repairs damaged sound (null = switched off in the settings).</summary>
     public VideoCreator.Audio.IAudioRepairer? AudioRepairer { get; }
+    /// <summary>Two channels whose levels differ a lot are matched before a video is made (AudioRepair:BalanceChannels).</summary>
+    public bool BalanceChannels => _o.AudioRepair.BalanceChannels;
     public AudioHealthWorker AudioHealthCheck { get; }
     /// <summary>Signalled when the app shuts down; background work outside the job queue stops on it instead of running unowned.</summary>
     public CancellationToken Stopping { get; set; }
@@ -232,7 +234,7 @@ public sealed class Runtime
     {
         Ff = Ff, Store = Store, Presets = Presets, DataDir = _o.ResolvedDataDir, Asr = Asr, AsrForLanguage = AsrForLanguage, Llm = Llm, Embedder = Embedder, Dictionary = _o.Dictionary, SelectionCharBudget = _o.Llm.SingleCallCharBudget,
         RecapLlm = RecapLlm, Decision = Decision,
-        Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, AudioRepairer = AudioRepairer, ImageGenerator = ImageGenerator,
+        Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, AudioRepairer = AudioRepairer, BalanceChannels = _o.AudioRepair.BalanceChannels, ImageGenerator = ImageGenerator,
         ResolveImageDeployment = legacy => !string.IsNullOrWhiteSpace(Foundry?.ImageDeployment) ? Foundry.ImageDeployment.Trim() : legacy,
     });
 }

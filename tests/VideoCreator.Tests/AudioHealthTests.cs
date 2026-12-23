@@ -483,6 +483,164 @@ public sealed class AudioHealthTests : IDisposable
         Assert.Contains(warnings, w => w.Contains("自動修復が無効なため"));
         Assert.True(File.Exists(AudioHealth.CacheFile(Path.Combine(_root, "data", "cache", asset.Sha256[..16]))));
     }
+
+    /// <summary>
+    /// Two speakers taking turns, one microphone each: A is close to the right microphone, B to the left one, whose level is <paramref name="quiet"/> of
+    /// what it should be (the microphone badly set). Each microphone also hears the other speaker, 5 ms later; the quiet microphone stands close to A
+    /// (its copy of A half as loud as its own speaker B), as in a small room. Background noise near −70 dBFS.
+    /// </summary>
+    static (float[] L, float[] R) Dialogue(double seconds, double quiet = 0.18, double bleedA = 0.5, double bleedB = 0.05)
+    {
+        var a = Voice(seconds, 31, 0.5);
+        var b = Voice(seconds, 32, 0.5);
+        var rng = new Random(9);
+        int turn = 3 * Sr, delay = Sr / 200;
+        float A(int i) => i >= 0 && i / turn % 2 == 0 ? a[i] : 0f;
+        float B(int i) => i >= 0 && i / turn % 2 == 1 ? b[i] : 0f;
+        var l = new float[a.Length]; var r = new float[a.Length];
+        for (int i = 0; i < a.Length; i++)
+        {
+            l[i] = (float)(quiet * (B(i) + bleedA * A(i - delay)) + (rng.NextDouble() * 2 - 1) * 3e-4);
+            r[i] = (float)(A(i) + bleedB * B(i - delay) + (rng.NextDouble() * 2 - 1) * 5e-4);
+        }
+        return (l, r);
+    }
+
+    static double RmsDb(float[] x, IEnumerable<(int From, int To)> spans)
+    {
+        double e = 0; long n = 0;
+        foreach (var (from, to) in spans) for (int i = from; i < to; i++) { e += (double)x[i] * x[i]; n++; }
+        return 10 * Math.Log10(e / n + 1e-30);
+    }
+
+    static IEnumerable<(int, int)> Turns(double seconds, int parity) =>
+        Enumerable.Range(0, (int)(seconds / 3)).Where(k => k % 2 == parity).Select(k => (k * 3 * Sr + Sr / 2, (k + 1) * 3 * Sr - Sr / 4));
+
+    [Fact]
+    public void Channel_balance_finds_the_quiet_microphone_and_how_much_it_lacks()
+    {
+        var (l, r) = Dialogue(60);
+        var b = AudioHealth.Analyze(Interleave(l, r), 2).Balance!;
+        Assert.Equal(1, b.Loud);
+        Assert.InRange(b.GainDb, 13, 17);           // 0.18 of the level: 14.9 dB
+        Assert.False(b.CopyLoud);
+        Assert.Empty(b.Dead);
+        Assert.True(b.NeedsCorrection);
+        // a normal pair of microphones (both voices about as loud) is left alone
+        Assert.False(AudioHealth.Analyze(Interleave(Voice(60, 1), Voice(60, 2)), 2).NeedsBalance);
+        Assert.False(AudioHealth.Analyze(Interleave(Voice(60, 1, 0.3), Voice(60, 2, 0.5)), 2).NeedsBalance);
+        Assert.Null(AudioHealth.Analyze(Voice(10, 1), 1).Balance);
+    }
+
+    [Fact]
+    public void A_microphone_that_recorded_nothing_or_stopped_for_a_while_is_replaced_by_the_other_one()
+    {
+        var rng = new Random(3);
+        var hiss = Enumerable.Range(0, 60 * Sr).Select(_ => (float)((rng.NextDouble() * 2 - 1) * 3e-4)).ToArray();
+        var off = AudioHealth.Analyze(Interleave(hiss, Voice(60, 4)), 2).Balance!;
+        Assert.True(off.CopyLoud);
+        Assert.Equal(1, off.Loud);
+        Assert.True(off.NeedsCorrection);
+
+        var left = Voice(60, 5);
+        Array.Clear(left, 20 * Sr, 5 * Sr);
+        var gap = AudioHealth.Analyze(Interleave(left, Voice(60, 6)), 2).Balance!;
+        Assert.False(gap.CopyLoud);
+        Assert.Equal(0, gap.GainDb);
+        var dead = Assert.Single(gap.Dead);
+        Assert.Equal(0, dead.Channel);
+        Assert.InRange(dead.T0, 19.9, 20.2);
+        Assert.InRange(dead.T1, 24.8, 25.1);
+        Assert.True(gap.NeedsCorrection);
+        // a short pause of one channel is not a dead microphone
+        var pause = Voice(60, 5);
+        Array.Clear(pause, 20 * Sr, Sr);
+        Assert.Empty(AudioHealth.Analyze(Interleave(pause, Voice(60, 6)), 2).Balance!.Dead);
+    }
+
+    [Fact]
+    public async Task Matching_raises_the_quiet_voice_lowers_the_far_bleed_and_keeps_the_peak_below_full_scale()
+    {
+        const double seconds = 60;
+        Directory.CreateDirectory(_root);
+        var (l, r) = Dialogue(seconds);
+        Array.Clear(l, 40 * Sr, 4 * Sr);                       // the left microphone also stops for a moment
+        for (int i = 0; i < Sr / 50; i++) l[50 * Sr + i] = (float)(0.6 * Math.Sin(i * 0.3) * (1 - i / (Sr / 50.0)));   // and is knocked once: 15 dB up it would clip
+        var input = Path.Combine(_root, "in.f32");
+        await File.WriteAllBytesAsync(input, MemoryMarshal.AsBytes<float>(Interleave(l, r)).ToArray(), Ct);
+        var report = AudioHealth.Analyze(Interleave(l, r), 2).Balance!;
+        Assert.Single(report.Dead);
+        var output = Path.Combine(_root, "out.f32");
+        var outcome = ChannelBalance.Apply(input, output, report);
+        var o = MemoryMarshal.Cast<byte, float>(await File.ReadAllBytesAsync(output, Ct)).ToArray();
+        Assert.Equal(l.Length * 2, o.Length);
+        var ol = o.Where((_, i) => i % 2 == 0).ToArray();
+        var or = o.Where((_, i) => i % 2 == 1).ToArray();
+        var aTurns = Turns(38, 0).ToList();                   // before the stop
+        var bTurns = Turns(38, 1).ToList();
+        // B (left) now speaks as loud as A (right) did: was 15 dB apart
+        Assert.InRange(RmsDb(r, aTurns) - RmsDb(l, bTurns), 13, 17);
+        Assert.InRange(RmsDb(or, aTurns) - RmsDb(ol, bTurns), -1.5, 1.5);
+        // while A talks, the raised left microphone's copy of A (late: an echo) stays well below A itself
+        double staticBleed = RmsDb(l, aTurns) + report.GainDb - RmsDb(r, aTurns);
+        Assert.InRange(staticBleed, -8, -5);
+        Assert.True(RmsDb(ol, aTurns) - RmsDb(or, aTurns) <= staticBleed - 3, $"bleed {RmsDb(ol, aTurns) - RmsDb(or, aTurns):0.0} dB, static {staticBleed:0.0} dB");
+        // the dominant voice itself is not lowered, nor is the rest of the recording for the knock
+        Assert.InRange(RmsDb(or, aTurns) - RmsDb(r, aTurns), -0.5, 0.5);
+        Assert.True(outcome.LimitDb < -3);
+        Assert.InRange(outcome.LimitedShare, 0.0001, 0.02);
+        // the stop of the left microphone is filled from the right one
+        Assert.True(RmsDb(ol, [(41 * Sr, 43 * Sr)]) > -60);
+        Assert.True(o.Max(Math.Abs) <= Math.Pow(10, ChannelBalance.PeakCeilingDb / 20) + 1e-4);
+    }
+
+    [Fact]
+    public async Task A_recording_with_one_quiet_microphone_is_generated_from_a_matched_working_copy_without_the_repair_worker()
+    {
+        const double duration = 30;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        Directory.CreateDirectory(_root);
+        var (l, r) = Dialogue(duration);
+        var raw = Path.Combine(_root, "voice.f32");
+        await File.WriteAllBytesAsync(raw, MemoryMarshal.AsBytes<float>(Interleave(l, r)).ToArray(), Ct);
+        var src = Path.Combine(_root, "talk.mov");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", $"testsrc2=s=640x360:r=30:d={duration}", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", raw,
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", src], Ct);
+        var media = await new MediaProbe(ff).ProbeAsync(src, Ct);
+        var data = Path.Combine(_root, "data");
+        using var store = new Store(Path.Combine(data, "db.sqlite"));
+        var asset = new SourceAsset { Id = "a", ProjectId = "p", Path = src, Sha256 = new string('f', 64), Media = media };
+        var repairer = new FakeRepairer();
+        var runner = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, AudioRepairer = repairer });
+
+        var warnings = new List<string>();
+        var used = await runner.AudioRepairAsync(asset, warnings, Ct);
+        Assert.Equal(0, repairer.Calls);                                          // nothing was damaged: the Python worker is not needed
+        Assert.NotNull(used.AudioRepair);
+        Assert.False(used.AudioRepair!.SoundRepaired);
+        Assert.NotNull(used.AudioRepair.Balance);
+        Assert.Equal($"audio-balance-v{ChannelBalance.Version}", used.ViewFolder);
+        Assert.Contains(used.ViewFolder, used.Path);
+        Assert.EndsWith(".mov", used.Path);
+        Assert.Equal(src, used.OriginalPath);
+        Assert.Contains(warnings, w => w.StartsWith("E-AUDIO-BALANCE: 左チャンネルの声が右チャンネルより約1"));
+        Assert.Contains(warnings, w => w.StartsWith("talk.mov: 左右の声の大きさを揃えました（左チャンネルを約1"));
+        Assert.DoesNotContain(warnings, w => w.StartsWith("E-AUDIO-PLAN:") || w.StartsWith("E-AUDIO-SETUP:") || w.Contains("自動修復"));
+        Assert.InRange(used.Media.Duration, duration - 0.25, duration + 0.25);
+        var copy = await ff.RunFfmpegAsync(["-hide_banner", "-i", used.Path, "-vn", "-af", "astats=measure_overall=none:measure_perchannel=RMS_level", "-f", "null", "-"], Ct);
+        var levels = System.Text.RegularExpressions.Regex.Matches(copy.StdErr, @"RMS level dB: (-?[\d.]+)").Select(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal(2, levels.Count);
+        Assert.InRange(Math.Abs(levels[0] - levels[1]), 0, 3);                   // the original is 15 dB apart
+
+        // used as it is the next time; switched off, the registered file is used again
+        var again = new List<string>();
+        Assert.Same(used, await runner.AudioRepairAsync(used, again, Ct));
+        Assert.Contains(again, w => w.StartsWith("talk.mov: 左右の声の大きさを揃えました"));
+        var off = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, AudioRepairer = repairer, BalanceChannels = false });
+        var plain = await off.AudioRepairAsync(used, [], Ct);
+        Assert.Null(plain.AudioRepair);
+        Assert.Equal(src, plain.Path);
+    }
 }
 
 

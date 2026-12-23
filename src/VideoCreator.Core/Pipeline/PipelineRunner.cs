@@ -50,6 +50,8 @@ public sealed class PipelineServices
     public FaceService? Faces { get; init; }
     /// <summary>Repairs damaged sound found by the pre-check (null = damage is only reported).</summary>
     public IAudioRepairer? AudioRepairer { get; init; }
+    /// <summary>Match the two channels when one is much quieter than the other (<see cref="ChannelBalance"/>).</summary>
+    public bool BalanceChannels { get; init; } = true;
     /// <summary>Real-ESRGAN model for final-render super-resolution of magnified screen content (null/missing = lanczos only).</summary>
     public string? UpscaleModel { get; init; }
     public MediaProbe Probe => new(Ff);
@@ -184,9 +186,10 @@ public sealed class PipelineRunner(PipelineServices s)
     }
 
     /// <summary>
-    /// A recording as it is used: when its sound is damaged (periodic distortion, clipping, audible gaps) the sound is repaired and the recording is
-    /// used through a working copy (the picture copied as it is, the repaired sound), unless it already is in that state. Meeting recordings are left alone.
-    /// The pre-check warnings and a summary of the repair go to <paramref name="warnings"/>.
+    /// A recording as it is used: when its sound is damaged (periodic distortion, clipping, audible gaps) the sound is repaired, and when one of its two
+    /// channels is much quieter than the other (a microphone off or badly set) the channels are matched (<see cref="ChannelBalance"/>); the recording is then
+    /// used through a working copy (the picture copied as it is, the new sound), unless it already is in that state. Meeting recordings are left alone.
+    /// The pre-check warnings and a summary of what was done go to <paramref name="warnings"/>.
     /// </summary>
     public async Task<SourceAsset> AudioRepairAsync(SourceAsset a, List<string> warnings, CancellationToken ct, IProgress<AudioRepairProgress>? progress = null)
     {
@@ -196,55 +199,109 @@ public sealed class PipelineRunner(PipelineServices s)
         var report = await TryAudioHealthAsync(reg, ct);
         if (report == null) return a;
         if (a.AudioHealth != report && a.AudioRepair == null) a = a with { AudioHealth = report };
-        if (!report.NeedsRepair) return a.AudioRepair == null ? a : reg with { AudioHealth = report };
         var repairer = s.AudioRepairer;
-        if (a.AudioRepair is { } cur && cur.Version == AudioRepair.Version && File.Exists(a.Path))
+        int channels = AudioHealth.ChannelsOf(reg.Media);
+        bool balance = s.BalanceChannels && report.NeedsBalance && channels == 2;
+        // a copy repaired earlier stays in use while the repair is switched off
+        bool repair = report.NeedsRepair && (repairer != null || a.AudioRepair is { SoundRepaired: true, Version: AudioRepair.Version });
+        if (!repair && !balance)
+        {
+            if (report.NeedsRepair)
+            {
+                warnings.AddRange(AudioRepair.Warnings(report, null, false));
+                warnings.Add($"{name}: 自動修復が無効なため、音声をそのまま使います");
+            }
+            return a.AudioRepair == null ? a : reg with { AudioHealth = report };
+        }
+        var folder = AudioRepair.Folder(repair ? AudioRepair.Version : null, balance ? ChannelBalance.Version : null);
+        if (a.AudioRepair is { } cur && cur.Folder == folder && File.Exists(a.Path))
         {
             warnings.AddRange(RepairSummary(name, cur));
             return a;
         }
-        warnings.AddRange(AudioRepair.Warnings(report, repairer?.SetupNeeded));
-        if (repairer == null)
-        {
-            warnings.Add($"{name}: 自動修復が無効なため、音声をそのまま使います");
-            return reg with { AudioHealth = report };
-        }
-        await repairer.EnsureReadyAsync(progress, ct);
-        var work = AudioRepair.WorkDir(BaseCacheDir(reg));
-        var outcome = await repairer.RepairAsync(reg.Path, reg.Media, report, work, progress, ct);
+        warnings.AddRange(AudioRepair.Warnings(report, repair ? repairer?.SetupNeeded : null, balance));
+        if (report.NeedsRepair && !repair) warnings.Add($"{name}: 自動修復が無効なため、音声をそのまま使います");
+        var work = Path.Combine(BaseCacheDir(reg), folder);
+        Directory.CreateDirectory(work);
         var dest = AudioRepair.WorkingCopyPath(work, reg.Path);
+        var temps = new List<string>();
+        AudioRepairOutcome? outcome = null;
+        ChannelBalanceOutcome? balanced = null;
         MediaInfo media;
         try
         {
-            progress?.Report(new AudioRepairProgress(0.99, "修復した音声を映像と合わせています"));
-            media = await AudioRepair.MakeWorkingCopyAsync(s.Ff, s.Probe, reg.Path, outcome.Output, AudioHealth.ChannelsOf(reg.Media), dest, ct, duration: reg.Media.Duration);
+            string sound;
+            if (repair)
+            {
+                await repairer!.EnsureReadyAsync(progress, ct);
+                var repairWork = AudioRepair.WorkDir(BaseCacheDir(reg));
+                outcome = await repairer.RepairAsync(reg.Path, reg.Media, report, repairWork, progress, ct);
+                sound = outcome.Output;
+                temps.AddRange([outcome.Output, Path.Combine(repairWork, "source.f32")]);
+            }
+            else
+            {
+                sound = Path.Combine(work, "source.f32");
+                temps.Add(sound);
+                progress?.Report(new AudioRepairProgress(0, "音声を読み込んでいます"));
+                await s.Ff.RunFfmpegCheckedAsync([.. AudioHealth.DecodeArgs(reg.Path, channels), "-y", "-f", "f32le", "-c:a", "pcm_f32le", sound], ct,
+                    progress: progress == null ? null : new SyncProgress<double>(f => progress.Report(new AudioRepairProgress(0.5 * f, "音声を読み込んでいます"))), duration: reg.Media.Duration);
+            }
+            if (balance)
+            {
+                progress?.Report(new AudioRepairProgress(repair ? 0.98 : 0.5, "左右の音量を揃えています"));
+                var matched = Path.Combine(work, "balanced.f32");
+                temps.Add(matched);
+                var b = report.Balance!;
+                var input = sound;
+                balanced = await Task.Run(() => ChannelBalance.Apply(input, matched, b), ct);
+                sound = matched;
+            }
+            progress?.Report(new AudioRepairProgress(0.99, "直した音声を映像と合わせています"));
+            media = await AudioRepair.MakeWorkingCopyAsync(s.Ff, s.Probe, reg.Path, sound, channels, dest, ct, duration: reg.Media.Duration);
         }
         finally
         {
-            foreach (var f in new[] { outcome.Output, Path.Combine(work, "source.f32") }) try { File.Delete(f); } catch (IOException) { }
+            foreach (var f in temps) try { File.Delete(f); } catch (IOException) { }
         }
         if (Math.Abs(media.Duration - reg.Media.Duration) > 0.25 || media.AudioChannels == 0 || media.Width != reg.Media.Width || media.Height != reg.Media.Height)
             throw new PipelineException("E-AUDIO-REPAIR", $"{name}: 音声を直した動画の長さか大きさが元と一致しません（元 {reg.Media.Duration:0.##} 秒、作成 {media.Duration:0.##} 秒）");
         // the copy keeps the picture's frame timing; only the sound is new
         media = media with { Vfr = media.Vfr || reg.Media.Vfr, Rotation = reg.Media.Rotation };
-        var filled = outcome.Filled ?? [];
+        var filled = outcome?.Filled ?? [];
+        var review = outcome?.Review ?? [];
         var view = new AudioRepairView
         {
-            OriginalPath = reg.Path, OriginalMedia = reg.Media, Report = report, Version = AudioRepair.Version, RepairedAt = DateTimeOffset.UtcNow, AdapterUsed = outcome.AdapterUsed,
-            Review = outcome.Review.Select(r => $"{(report.Channels == 1 ? "M" : r.Channel == 0 ? "L" : "R")} {AudioRepair.Clock(r.T0)} ({r.DurationMs:0} ms)").ToList(),
-            Gaps = filled.Concat(outcome.Review.Select(r => new AudioGap(r.Channel, r.T0, r.T0 + r.DurationMs / 1000))
+            OriginalPath = reg.Path, OriginalMedia = reg.Media, Report = report, Version = AudioRepair.Version, RepairedAt = DateTimeOffset.UtcNow, AdapterUsed = outcome?.AdapterUsed ?? false,
+            Review = review.Select(r => $"{(report.Channels == 1 ? "M" : r.Channel == 0 ? "L" : "R")} {AudioRepair.Clock(r.T0)} ({r.DurationMs:0} ms)").ToList(),
+            Gaps = filled.Concat(review.Select(r => new AudioGap(r.Channel, r.T0, r.T0 + r.DurationMs / 1000))
                     .Where(g => !filled.Any(f => f.Channel == g.Channel && f.T0 <= g.T0 && g.T1 <= f.T1)))
                 .OrderBy(g => g.T0).ThenBy(g => g.Channel).ToList(),
             Filled = filled.Count,
+            SoundRepaired = repair,
+            Balance = balance ? report.Balance : null,
         };
         var repaired = reg with { AudioHealth = report, AudioRepair = view, Path = dest, Media = media };
         warnings.AddRange(RepairSummary(name, view));
-        s.Log($"audio repair {name}: {outcome.Seconds:F0}s on {outcome.Device}, adapter {(outcome.AdapterUsed ? "used" : outcome.AdapterNote ?? "off")}, {filled.Count} gaps filled, {outcome.Review.Count} gaps to review");
+        if (outcome != null)
+            s.Log($"audio repair {name}: {outcome.Seconds:F0}s on {outcome.Device}, adapter {(outcome.AdapterUsed ? "used" : outcome.AdapterNote ?? "off")}, {filled.Count} gaps filled, {outcome.Review.Count} gaps to review");
+        if (balanced != null)
+            s.Log($"channel balance {name}: {ChannelBalance.Describe(report.Balance!, channels)}, peaks limited {balanced.LimitedShare:P2} of the time (at most {balanced.LimitDb:0.0} dB), bleed lowered {balanced.DuckedShare:P0} of the time");
         return repaired;
     }
 
     static IEnumerable<string> RepairSummary(string name, AudioRepairView v)
     {
+        if (v.Balance is { } b)
+        {
+            if (b.CopyLoud)
+                yield return $"{name}: {AudioRepair.ChannelName(b.Quiet, 2)}には声がほとんど入っていなかったため、{AudioRepair.ChannelName(b.Loud, 2)}の音を左右の両方に使いました";
+            else if (b.GainDb >= ChannelBalance.MinDifferenceDb)
+                yield return $"{name}: 左右の声の大きさを揃えました（{AudioRepair.ChannelName(b.Quiet, 2)}を約{b.GainDb:0} dB上げ、そのマイクに遠くから入ったもう一人の声は控えめにしています）。揃えた音声で字幕と音量を取り直しています";
+            foreach (var g in b.Dead.GroupBy(d => d.Channel))
+                yield return $"{name}: {AudioRepair.ChannelName(g.Key, 2)}の音が途切れていた{g.Count()}か所は、{AudioRepair.ChannelName(1 - g.Key, 2)}の音を使いました";
+        }
+        if (!v.SoundRepaired) yield break;
         yield return $"{name}: 音声を自動修復しました（" + (v.AdapterUsed ? "この話者向けの追加学習あり" : "追加学習なし") + "）。修復の前後で字幕と音量を取り直しています";
         if (v.Filled > 0)
             yield return $"{name}: 録音が途切れていた{v.Filled}か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）";
@@ -385,14 +442,32 @@ public sealed class PipelineRunner(PipelineServices s)
             if (cached.Provider == AzureFastTranscriber.StandardName && asr is AzureFastTranscriber { Name: AzureFastTranscriber.MaiName } fast)
                 try { upgrade = await fast.ServesMaiAsync(ct); }
                 catch (AsrException) { }   // offline or signed out: the cached transcript is still valid
-            if (!upgrade) return cached;
+            if (!upgrade)
+            {
+                var analyzed = await StereoSpeakersAsync(a, cached, ct);
+                if (analyzed != cached) await WriteCacheAsync(file, Json.Serialize(analyzed), ct);
+                return analyzed;
+            }
         }
         _asrCalls++;
         var tr = await asr.TranscribeAsync(audio, a.Media.Duration, phrases, 4, ct);
-        tr = tr with { Language = language };
+        tr = await StereoSpeakersAsync(a, tr with { Language = language }, ct);
         await WriteCacheAsync(file, Json.Serialize(tr), ct);
         _redo?.Add(file);
         return tr;
+    }
+
+    async Task<Transcript> StereoSpeakersAsync(SourceAsset a, Transcript tr, CancellationToken ct)
+    {
+        if (a.Media.AudioChannels != 2 || a.AudioRepair?.Balance?.CopyLoud == true ||
+            tr.StereoSpeakersChecked || tr.Words.Count == 0 || StereoSpeakers.KnownIds(tr).Count >= 2)
+            return tr;
+        try { return await StereoSpeakers.AnalyzeAsync(s.Ff, a.Path, tr, ct); }
+        catch (FFmpegException ex)
+        {
+            s.Log($"stereo speaker analysis failed for {a.Id}: {ex.Message}");
+            return tr;
+        }
     }
 
     List<string> DictionaryFor(string projectId)
@@ -409,7 +484,7 @@ public sealed class PipelineRunner(PipelineServices s)
         var provider = s.Asr?.Name ?? "none";
         language ??= LanguageFor(a);
         var localeKey = language == "ja-JP" ? "" : language + "|";
-        var key = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(provider + "|" + localeKey + string.Join("|", phrases) + (a.AudioRepair is { } r ? "|sound-repair-v" + r.Version : ""))))[..12];
+        var key = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(provider + "|" + localeKey + string.Join("|", phrases) + (a.AudioRepair is { } r ? (r.Balance == null ? "|sound-repair-v" + r.Version : "|" + r.Folder) : ""))))[..12];
         return Path.Combine(BaseCacheDir(a), $"transcript_{key}.json");
     }
 

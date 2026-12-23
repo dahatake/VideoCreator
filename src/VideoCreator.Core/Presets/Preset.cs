@@ -75,7 +75,7 @@ public sealed record PresetTelop
 {
     public List<string> Types { get; init; } = ["caption", "emphasis", "headline"];
     public CaptionStyle Caption { get; init; } = new();
-    /// <summary>Fixed caption colour per speaker (FR-TEL-10), for conversations.</summary>
+    /// <summary>Legacy preset field. Caption colours are now automatic when multiple speakers are identified.</summary>
     public bool SpeakerColors { get; init; }
     /// <summary>standard | variety | study | corporate. variety = Japanese variety-show look (docs/IMPLEMENTATION.md §12, §23): condensed captions
     /// with a dark halo, emphasis words in red inside captions, one big punch telop at a time with layered strokes, Q-bar headline.
