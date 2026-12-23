@@ -66,57 +66,81 @@ function info(msg, intent = 'info') { return `<fluent-message-bar intent="${inte
 // where a pattern (job) can be opened at each step; the patterns API gives candidates/approved/exported counts and review_plan_id
 const STEP_CTX = Symbol('stepCtx');
 const withStepCtx = (links, project, job) => Object.assign(links, { [STEP_CTX]: { project, job } });
-const patternReach = (x) => x.exported > 0 ? 3 : x.candidates > 0 ? 2 : 1;
+async function fetchPatterns(projectId) {
+  const items = await api(`/api/projects/${encodeURIComponent(projectId)}/patterns`);
+  if (!Array.isArray(items)) throw new Error('Expected a list of project patterns');
+  return items;
+}
+const analysisHref = (jobId) => `#/job/${encodeURIComponent(jobId)}/analysis`;
+const jobReady = (j) => j.status === 'ready' || j.status === 'done';
+const analysisPending = (j) => RUNNING.includes(j.status) || j.status === 'paused' || j.status === 'rendering';
+const hasCandidates = (x) => jobReady(x.job) && x.candidates > 0;
+const patternReach = (x) => hasCandidates(x) ? (x.exported > 0 ? 3 : 2) : (analysisPending(x.job) || jobReady(x.job) ? 1 : 0);
 const patternStepHref = (x, i) => {
-  if (i <= 0) return `#/p/${x.job.project_id}/settings`;
-  const id = encodeURIComponent(x.job.id);
-  if (i <= 2) return `#/job/${id}`;
-  return x.candidates ? `#/job/${id}/exports` : null;
+  if (i === 1) return patternReach(x) > 0 ? analysisHref(x.job.id) : null;
+  if (!hasCandidates(x)) return null;
+  return `#/job/${encodeURIComponent(x.job.id)}${i === 3 ? '/exports' : ''}`;
 };
 let stepsSeq = 0;
-// Every step is reachable up to the furthest pattern, and each step lists all patterns so any of them can be continued from there.
-async function widenSteps(current, links, ctx, seq) {
+let stepPatterns = null;
+async function widenSteps(current, done, links, ctx, seq, initialPatterns) {
   let items;
-  try { items = await api(`/api/projects/${ctx.project}/patterns`); } catch { return; }
-  if (seq !== stepsSeq || !items.length) return;
-  const furthest = Math.max(...items.map(patternReach));
+  try { items = await (initialPatterns ?? fetchPatterns(ctx.project)); }
+  catch (error) { console.warn('Could not load workflow navigation patterns:', error); return; }
+  if (seq !== stepsSeq) return;
+  const furthest = Math.max(done, ...items.map(patternReach));
   const wide = { ...links };
   for (let i = 1; i <= 3; i++) {
-    if (i === current) continue;
-    const mine = items.find(x => x.job.id === ctx.job && patternStepHref(x, i));
-    const best = mine ?? items.filter(x => patternStepHref(x, i)).sort((a, b) => patternReach(b) - patternReach(a) || String(b.job.created_at).localeCompare(String(a.job.created_at)))[0];
+    if (i === current || wide[i]) continue;
+    const available = items.filter(x => patternStepHref(x, i));
+    const priority = x => i === 1 ? Number(analysisPending(x.job)) : Number(!!x.busy);
+    const best = available.find(x => x.job.id === ctx.job)
+      ?? available.sort((a, b) => priority(b) - priority(a) || patternReach(b) - patternReach(a)
+        || String(b.job.created_at).localeCompare(String(a.job.created_at)))[0];
     if (best) wide[i] = patternStepHref(best, i);
   }
-  renderSteps(current, Math.max(current, furthest), wide);
+  renderSteps(current, furthest, wide);
   const bar = $('#patternBar');
-  if (bar) bar.remove();
-  if (current < 1) return;
+  if (current < 1 || !items.length) { bar?.remove(); return; }
   const names = (x) => x.preset_names.join(trUi('m329'));
-  const stateKey = (x) => ({ ready: trUi('m378'), done: trUi('m378'), failed: trUi('m379'), cancelled: trUi('m380') }[x.job.status] ?? trUi('m389'));
+  const stateLabel = (x) => ({ ready: trUi('m378'), done: trUi('m378'), failed: trUi('m379'), cancelled: trUi('m380'),
+    queued: trUi('act.s.queued'), paused: trUi('act.s.paused') }[x.job.status] ?? trUi('m389'));
   const entries = items.map(x => {
-    const href = patternStepHref(x, current), label = `${esc(names(x))} · ${esc(formatDate(x.job.created_at))} · ${stateKey(x)}`;
+    const href = patternStepHref(x, current), label = `${esc(names(x))} · ${esc(formatDate(x.job.created_at))} · ${stateLabel(x)}`;
     return x.job.id === ctx.job ? `<span class="pat cur" aria-current="true">${label}</span>`
       : href ? `<a class="pat" href="${esc(href)}">${label}</a>`
         : `<span class="pat off" title="${esc(trUi('patternBar.notYet', [names(x)]))}">${label}</span>`;
   }).join('');
-  $('#steps').insertAdjacentHTML('afterend', `<nav class="pattern-bar" id="patternBar" aria-label="${trUi('patternBar.label')}"><span class="caption">${trUi('patternBar.title')}</span>${entries}</nav>`);
+  const html = `<span class="caption">${trUi('patternBar.title')}</span>${entries}`;
+  if (bar) { if (bar.innerHTML !== html) bar.innerHTML = html; }
+  else $('#steps').insertAdjacentHTML('afterend', `<nav class="pattern-bar" id="patternBar" aria-label="${trUi('patternBar.label')}">${html}</nav>`);
 }
-function setSteps(current, done = current, links = {}) {
-  const seq = ++stepsSeq;
+function setSteps(current, done = current, links = {}, initialPatterns) {
+  ++stepsSeq;
   $('#patternBar')?.remove();
   renderSteps(current, done, links);
   const ctx = links[STEP_CTX];
-  if (ctx && current >= 1) widenSteps(current, links, ctx, seq);
+  stepPatterns = ctx ? { project: ctx.project, refresh: (items) => widenSteps(current, done, links, ctx, ++stepsSeq, items) } : null;
+  stepPatterns?.refresh(initialPatterns);
+}
+function refreshStepsOnActivity(items, previous) {
+  const shown = stepPatterns;
+  if (!shown) return;
+  // Progress ticks don't change reachability; a job entering, moving in, or leaving the queue can.
+  const keys = all => all.filter(i => i.project_id === shown.project && (i.kind === 'job' || i.kind.startsWith('export')))
+    .map(i => `${i.key}:${i.state}`).sort().join(',');
+  if (keys(items) !== keys(previous)) shown.refresh();
 }
 function renderSteps(current, done, links) {
-  $('#steps').innerHTML = current < 0 ? '' : stepLabels().map((s, i) => {
+  const html = current < 0 ? '' : stepLabels().map((s, i) => {
     const cls = `step ${i === current ? 'current' : i < done ? 'done' : ''}`;
     const inner = `<span class="n">${i < done && i !== current ? '✓' : i + 1}</span>${s}`;
-    // a finished step is a link back to it: redoing it starts a new pattern, the earlier results stay
     return links[i] && i !== current
-      ? `<a class="${cls}" href="${esc(links[i])}" aria-label="${trUi('m025', [esc(s)])}">${inner}</a>`
-      : `<span class="${cls}" ${i === current ? 'aria-current="step"' : ''}>${inner}</span>`;
+      ? `<a class="${cls}" href="${esc(links[i])}" aria-label="${i < current ? trUi('m025', [esc(s)]) : trUi('step.open', [esc(s)])}">${inner}</a>`
+      : `<span class="${cls}"${i === current ? ' aria-current="step"' : ''}>${inner}</span>`;
   }).join('');
+  const steps = $('#steps');
+  if (steps.innerHTML !== html) steps.innerHTML = html;
 }
 function phone(src, id = '') {
   return `<div class="phone" ${id ? `id="${id}"` : ''}><video src="${esc(src)}" controls playsinline preload="metadata"></video><div class="safezone" aria-hidden="true"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div></div>`;
@@ -891,7 +915,8 @@ let workflowSaveChain = Promise.resolve();
 function workflowRoute(id, state) {
   if (state.step === 'project') return `#/p/${id}`;
   if (state.step === 'settings') return `#/p/${id}/settings`;
-  if (state.step === 'job' || state.step === 'candidates') return state.job_id ? `#/job/${state.job_id}` : null;
+  if (state.step === 'job') return state.job_id ? analysisHref(state.job_id) : null;
+  if (state.step === 'candidates') return state.job_id ? `#/job/${state.job_id}` : null;
   if (state.step === 'exports') return state.job_id ? `#/job/${state.job_id}/exports` : null;
   if (state.step === 'review') return state.edit_plan_id ? `#/ep/${state.edit_plan_id}` : null;
   if (state.step === 'render') return state.render_id ? `#/render/${state.render_id}` : state.edit_plan_id ? `#/ep/${state.edit_plan_id}` : null;
@@ -907,6 +932,7 @@ const routes = [
   [/^#\/p\/([\w-]+)$/, (id) => project(id)],
   [/^#\/p\/([\w-]+)\/settings$/, (id) => project(id, true)],
   [/^#\/job\/([\w-]+)$/, job],
+  [/^#\/job\/([\w-]+)\/analysis$/, (id) => job(id, true)],
   [/^#\/job\/([\w-]+)\/exports$/, exportsView],
   [/^#\/ep\/([\w-]+)$/, review],
   [/^#\/render\/([\w-]+)$/, exportView],
@@ -925,6 +951,8 @@ async function router() {
   flushLocaleWrites = async () => {};
   if (cleanup) { cleanup(); cleanup = null; }
   const hash = location.hash || '#/';
+  if (hash !== shownHash) setSteps(-1);
+  else { ++stepsSeq; stepPatterns = null; }
   // redrawing the page the user is on (after something was saved) must not move it: keep the window and every scrolling column where they were,
   // then keep the control the user operated at the same place on screen even when text above it appeared or went away
   const kept = hash === shownHash ? { win: window.scrollY, main: main.scrollTop, cols: $$('.col-body').map(c => c.scrollTop) } : null;
@@ -1058,7 +1086,8 @@ async function project(id, showSettings = false) {
     audio_gap_cut: ['keep', 'all', 'selected'].includes(saved.audio_gap_cut) ? saved.audio_gap_cut : 'keep', audio_gap_ids: Array.isArray(saved.audio_gap_ids) ? saved.audio_gap_ids : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
   const isShortOnly = () => opts.short === 'only' && !!shortPreset;
-  setSteps(0);
+  const patterns = fetchPatterns(id);
+  setSteps(0, 0, withStepCtx({}, id), patterns);
   // gaps the sound repair could not fill (listed after the first repair); the choice of cutting them out is offered as soon as damage is known
   const gapId = (a, g) => `${a.id}:${Math.round(g.t0 * 1000)}`;
   const gapClock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -1471,7 +1500,7 @@ async function project(id, showSettings = false) {
       !Number.isFinite(Number(start)) || !Number.isFinite(Number(end)) ||
       Number(start) !== (trim?.start ?? 0) || Number(end) !== (trim?.end ?? trimMain.media.duration);
   };
-  loadPatterns(id, presets);
+  loadPatterns(id, presets, patterns);
   $('#project-video-language').addEventListener('change', async e => {
     const select = e.currentTarget, previous = d.project.language ?? 'ja-JP';
     select.disabled = true;
@@ -2219,10 +2248,12 @@ function patternSummary(j, presets) {
   if (o.reuse_analysis === false) bits.push(trUi('m388'));
   return bits.join(' · ');
 }
-async function loadPatterns(projectId, presets) {
+async function loadPatterns(projectId, presets, patterns) {
   const gone = routeGuard();
   const box = $('#patternList'); if (!box) return;
-  const items = await api(`/api/projects/${projectId}/patterns`);
+  let items;
+  try { items = await patterns; }
+  catch (error) { if (!gone()) $('#patternMsg').innerHTML = errorBar(error); return; }
   if (gone() || !$('#patternList')) return;
   for (const x of items) {
     x.preset_names = x.job.preset_ids.map((id, i) => presets.find(p => p.id === id)?.name ?? x.preset_names[i] ?? id);
@@ -2293,20 +2324,22 @@ async function loadPatterns(projectId, presets) {
 // ---------------- job: progress (SSE) + candidates ----------------
 // a short made together with another pattern (and that pattern) link to each other
 const companionLink = (j) => j.companion_job_id ? `<fluent-anchor-button href="#/job/${esc(j.companion_job_id)}" appearance="subtle">${trUi('short.companion')}</fluent-anchor-button>` : '';
-async function job(jobId) {
+async function job(jobId, showAnalysis = false) {
   const gone = routeGuard();
   const j = await api(`/api/jobs/${jobId}`);
   if (gone()) return;
-  if (j.status === 'ready' || j.status === 'done') return candidates(j);
+  const complete = jobReady(j);
+  if (complete && !showAnalysis) return candidates(j);
   await saveWorkflowState(j.project_id, { step: 'job', job_id: j.id });
   if (gone()) return;
   const stepLinks = withStepCtx({ 0: `#/p/${j.project_id}/settings` }, j.project_id, j.id);
   setSteps(1, 1, stepLinks);
   const started = Date.now();
   const stages = jobStages().map(([key, label, start], i, all) => ({ key, label, start, span: (all[i + 1]?.[2] ?? 100) - start }));
+  const analysisMode = j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409');
   const skeleton = (failed) => {
     main.innerHTML = `
-      <h1>${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : trUi('m411')}</h1>
+      <h1>${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : complete ? `${trUi('m006')} — ${trUi('m378')}` : trUi('m411')}</h1>
       <div class="grid cols-2 job-layout">
         <section class="card">
           ${failed ? errorBar(failed) : `
@@ -2314,12 +2347,14 @@ async function job(jobId) {
             <div id="jobBar" class="job-progress-track" role="progressbar" aria-label="${trUi('m405')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               ${stages.map(({ span }) => `<span class="job-progress-segment" style="flex-grow:${span}"><span></span></span>`).join('')}
             </div>`}
-          <p class="caption job-progress-meta">${trUi('m412')} <span id="elapsed">0:00</span><span id="eta"></span>${j.cost ? trUi('m407', [j.cost.estimated_jpy.toFixed(1)]) : ''} · ${j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409')}</p>
+          <p class="caption job-progress-meta">${complete ? '' : `${trUi('m412')} <span id="elapsed">0:00</span><span id="eta"></span>${j.cost ? trUi('m407', [j.cost.estimated_jpy.toFixed(1)]) : ''} · `}${analysisMode}</p>
           ${failed ? '' : `<p id="jobMsg" aria-live="polite"></p>
             <div id="stepBox" class="progress-row" hidden><span id="stepLabel" class="caption"></span><fluent-progress-bar id="stepBar" max="100" aria-label="${trUi('m406')}"></fluent-progress-bar><span id="stepPct" class="caption pct"></span></div>`}
           <ol id="stages" class="job-stages" role="list">${stages.map(({ key, label }) => `<li class="stage" data-stage="${key}"><span class="dot" aria-hidden="true"></span><span>${label}</span><span class="caption stage-status"></span></li>`).join('')}</ol>
-          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `<fluent-button id="pause">${trUi('act.pause')}</fluent-button><fluent-button id="resume" appearance="primary" hidden>${trUi('act.resume')}</fluent-button><fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
-          ${failed ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
+          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>`
+            : complete ? `<fluent-anchor-button href="#/job/${esc(j.id)}" appearance="primary">${trUi('m008')}</fluent-anchor-button>`
+            : `<fluent-button id="pause">${trUi('act.pause')}</fluent-button><fluent-button id="resume" appearance="primary" hidden>${trUi('act.resume')}</fluent-button><fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
+          ${failed || complete ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
         </section>
         <section class="card"><h2>${trUi('m413')}</h2>
           <ul class="caption" style="line-height:20px">
@@ -2375,7 +2410,7 @@ async function job(jobId) {
   const updateElapsed = () => { const el = $('#elapsed'); if (el) el.textContent = fmt((Date.now() - started) / 1000); };
   const update = (u, stopped = '') => {
     const idx = stages.findIndex(s => s.key === u.stage);
-    const message = jobMessage(u), label = stages[idx]?.label ?? message;
+    const message = jobMessage(u), label = complete ? trUi('m378') : stages[idx]?.label ?? message;
     const detail = label === message ? '' : message, msg = $('#jobMsg');
     if (msg && msg.textContent !== detail) msg.textContent = detail;
     const pct = Math.round((u.progress ?? 0) * 100);
@@ -2404,10 +2439,11 @@ async function job(jobId) {
     const key = `${u.stage}|${(u.step ?? '').split(':')[0]}`;
     if (key !== stepKey) { stepKey = key; stepT0 = Date.now(); }
     const stepElapsed = (Date.now() - stepT0) / 1000;
-    $('#eta').textContent = !stopped && typeof step === 'number' && step >= 0.05 && step < 1 && stepElapsed > 3 ? trUi('m421', [fmt(stepElapsed * (1 - step) / step)]) : '';
+    const eta = $('#eta');
+    if (eta) eta.textContent = !stopped && typeof step === 'number' && step >= 0.05 && step < 1 && stepElapsed > 3 ? trUi('m421', [fmt(stepElapsed * (1 - step) / step)]) : '';
     // Face analysis can revisit "analyzing" after selection without undoing completed work.
     const furthest = stages.findLastIndex(({ start }) => (u.progress ?? 0) * 100 >= start);
-    const completedBefore = idx >= 0 && idx < furthest ? furthest + 1 : idx;
+    const completedBefore = complete ? stages.length : idx >= 0 && idx < furthest ? furthest + 1 : idx;
     $$('#stages .stage').forEach((el, i) => {
       const current = i === idx;
       const done = !current && i < completedBefore;
@@ -2421,13 +2457,20 @@ async function job(jobId) {
   };
   let last = { stage: j.status, progress: j.progress, message: j.message };
   skeleton(null);
+  if (complete) { update({ ...last, progress: 1 }); return; }
   if (j.status === 'paused') setPaused(true, last); else update(last);
   const timer = setInterval(updateElapsed, 1000);
   const es = new EventSource(`/api/jobs/${jobId}/events`);
   es.onmessage = async (ev) => {
     if (gone()) return;
     const u = JSON.parse(ev.data);
-    if (u.stage === 'ready') { es.close(); clearInterval(timer); const ready = await api(`/api/jobs/${jobId}`); if (!gone()) candidates(ready); return; }
+    if (u.stage === 'ready' || u.stage === 'done') {
+      es.close(); clearInterval(timer);
+      if (showAnalysis) { location.hash = `#/job/${jobId}`; return; }
+      const ready = await api(`/api/jobs/${jobId}`);
+      if (!gone()) candidates(ready);
+      return;
+    }
     if (u.stage === 'failed' || u.stage === 'cancelled') {
       es.close(); clearInterval(timer);
       const cur = await api(`/api/jobs/${jobId}`);
@@ -2448,7 +2491,7 @@ async function job(jobId) {
 
 async function candidates(j) {
   const gone = routeGuard();
-  setSteps(2, 2, withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/job/${j.id}` }, j.project_id, j.id));
+  setSteps(2, 2, { 0: `#/p/${j.project_id}/settings`, 1: analysisHref(j.id) });
   const list = await api(`/api/jobs/${j.id}/candidates`);
   if (gone()) return;
   await saveWorkflowState(j.project_id, { step: 'candidates', job_id: j.id });
@@ -2546,7 +2589,7 @@ function nextToReview(list, epId) {
   return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find(x => x.candidate.edit_plan_id !== epId && !isReviewed(x)) ?? null;
 }
 function jobStepLinks(j) {
-  return withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: `#/job/${j.id}`, 2: `#/job/${j.id}`, 3: `#/job/${j.id}/exports` }, j.project_id, j.id);
+  return withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: analysisHref(j.id), 2: `#/job/${j.id}`, 3: `#/job/${j.id}/exports` }, j.project_id, j.id);
 }
 // "n of N reviewed" + where to go next; shown on the review list and the deliverables screen
 function workProgress(j, list, onExports = false) {
@@ -3658,7 +3701,7 @@ async function exportsView(jobId) {
   const gone = routeGuard();
   const j = await api(`/api/jobs/${jobId}`);
   if (gone()) return;
-  if (j.status !== 'ready' && j.status !== 'done') { location.hash = `#/job/${jobId}`; return; }
+  if (!jobReady(j)) { location.hash = `#/job/${jobId}`; return; }
   const list = await api(`/api/jobs/${j.id}/candidates`);
   if (gone()) return;
   await saveWorkflowState(j.project_id, { step: 'exports', job_id: j.id });
@@ -3850,6 +3893,11 @@ async function exportView(renderId) {
       await saveWorkflowState(s.project_id, { step: 'render', edit_plan_id: s.editplan_id, render_id: renderId });
       if (finished || gone()) return;
       workflowSaved = true;
+      if (s.state !== 'done') {
+        const links = { 0: `#/p/${s.project_id}/settings` };
+        if (s.editplan_id) links[2] = `#/ep/${s.editplan_id}`;
+        setSteps(3, 3, withStepCtx(links, s.project_id));
+      }
     }
     if (s.state === 'done') {
       stop();
@@ -3857,7 +3905,7 @@ async function exportView(renderId) {
       const hard = r.qa.filter(q => q.check_id.startsWith('H-'));
       const jobId = await api(`/api/editplans/${s.editplan_id}`).then(v => v.plan?.provenance?.job_id).catch(() => null);
       if (gone()) return;
-      setSteps(3, 4, withStepCtx({ 0: `#/p/${s.project_id}/settings`, 2: `#/ep/${s.editplan_id}`, ...(jobId ? { 1: `#/job/${jobId}` } : {}) }, s.project_id, jobId));
+      setSteps(3, 4, withStepCtx({ 0: `#/p/${s.project_id}/settings`, 2: `#/ep/${s.editplan_id}`, ...(jobId ? { 1: analysisHref(jobId) } : {}) }, s.project_id, jobId));
       main.innerHTML = `
         <div class="row" style="justify-content:space-between"><h1>${trUi('m715')}</h1><div class="row">${jobId ? `<fluent-anchor-button href="#/job/${esc(jobId)}" appearance="subtle">${trUi('m712')}</fluent-anchor-button><fluent-anchor-button href="#/job/${esc(jobId)}/exports" appearance="subtle">${trUi('m713')}</fluent-anchor-button>` : ''}</div></div>
         ${info(trUi('m714', [hard.filter(q => q.status === 'pass').length, hard.length]), 'success')}
@@ -3976,7 +4024,7 @@ const syncLanguageGroup = radioGroup(languageButtons, async selector => {
   }
 });
 refreshProvider();
-startActivity();
+startActivity(refreshStepsOnActivity);
 initTips();
 // First launch: introduce the screens once (the settings screen can switch this off or replay it).
 const tourPrepare = async () => {

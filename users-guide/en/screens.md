@@ -21,7 +21,7 @@ Examples were captured from the current app in Microsoft Edge (1440 px wide) by 
 | Settings | AI selector, destinations, storage, help display, tools |
 | Screen theme | Switch light/dark; saved in the browser. Does not change the video |
 | Interface language | Select and save the display language in the browser without changing the video language. Use Tab to reach the selected language and arrow keys to switch |
-| Edit settings → Generate → Review & edit → Deliverables | Workflow position (four steps): blue current, check completed; completed steps can be clicked to go back; not navigation tabs |
+| Edit settings → Generate → Review & edit → Deliverables | Workflow position (four steps): blue is current and a check marks completed. A numbered step can still be selected if it has a job or candidates. Switch patterns below the bar |
 
 Step-to-section map: 1 Edit settings = section 2; 2 Generate = section 3; 3 Review & edit = sections 4 and 5; 4 Deliverables = section 6. Following the usual post-production order (edit → review & approval → delivery), approval and export happen in Review & edit; Deliverables is view-only.
 | Show safe area | Preview guide against posting-UI overlap; does not alter video |
@@ -64,7 +64,7 @@ What each numbered callout does:
 
 | No. | Where | What you can do |
 |---|---|---|
-| 1 | Step bar | Where you are in the four steps. Click a finished step to go back to it |
+| 1 | Step bar | Where you are in the four steps. Open this project's available analysis, candidates or deliverables from Edit settings |
 | 2 | Rename | Change the project name (the folder does not move). The grey band below is the storage path, hidden in the image |
 | 3 | Video language | Transcription and caption language for this project. Existing results do not change |
 | 4 | 1. Choose assets | Add videos and confirm rights (left column) |
@@ -268,7 +268,7 @@ Saved transcripts/word timecodes do not change. A changed dictionary triggers ne
 
 ## 3. Generation progress
 
-Step bar “2 Generate” (`#/job/{id}` while running).
+Step bar “2 Generate” (`#/job/{id}` when generation starts, or `#/job/{id}/analysis` from the step bar). Opening this step from the bar can show a completed analysis without running it again.
 
 ![Generating](images/screen-progress.svg)
 

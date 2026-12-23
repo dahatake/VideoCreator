@@ -264,14 +264,16 @@ export function refreshActivity() {
 }
 
 /** Opens the activity stream; EventSource reconnects by itself while the app restarts. */
-export function startActivity() {
+export function startActivity(onChange) {
   wirePanel();
   render();
   if (source || typeof EventSource === 'undefined') return;
   source = new EventSource('/api/activity/events');
   source.onmessage = e => {
+    const previous = last;
     try { last = JSON.parse(e.data); } catch { return; }
     render();
+    onChange?.(last.items ?? [], previous.items ?? []);
   };
 }
 

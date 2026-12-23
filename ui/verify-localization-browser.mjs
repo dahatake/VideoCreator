@@ -20,6 +20,8 @@ let failSettingsSave = false;
 let failJobCancel = false;
 let delayJobCancel = false;
 let includeRunningPattern = false;
+let includeReadyPattern = true;
+let exportState = null;
 const project = { id: 'p1', name: 'USER 日本語 <name>', directory: 'C:\\Videos\\fixture', language: 'ja-JP', proper_nouns: [], created_at: '2026-11-11T00:00:00Z' };
 const assets = [{ id: 'a1', path: 'C:\\Media\\USER 日本語.mp4', media: { duration: 300, width: 1920, height: 1080, fps: 30, audio_channels: 2, video_codec: 'h264' }, role: 'main', warnings: [] }];
 const sharedBgm = [];
@@ -30,6 +32,13 @@ const qa = [
 const job = { id: 'j1', project_id: 'p1', status: 'ready', message: '1 件の候補ができました', preset_ids: ['P4'], created_at: '2026-11-11T00:00:00Z', options: {}, warnings: ['このパターンは基準の素材（最初に選んだ動画）だけを使います'], llm_model: 'fixture', stage_seconds: {}, cost: { estimated_jpy: 0 } };
 const runningJob = { ...job, id: 'jrun', status: 'analyzing', message: 'ショット・音量・無音を解析しています' };
 const jobStreams = new Set();
+const activityStreams = new Set();
+let activity = { version: 1, busy: 0, items: [] };
+const activityEvent = () => `data: ${JSON.stringify(activity)}\n\n`;
+const publishActivity = items => {
+  activity = { version: activity.version + 1, busy: items.length, items };
+  for (const stream of activityStreams) stream.write(activityEvent());
+};
 const sendJobUpdate = update => {
   for (const stream of jobStreams) stream.write(`data: ${JSON.stringify(update)}\n\n`);
 };
@@ -102,6 +111,9 @@ const server = createServer(async (request, response) => {
       '/api/settings/projects-dir': { source: 'default', path: 'C:\\Videos', projects: 1 },
       '/api/projects': [{ ...project, assets: 0, last_job: job }],
       '/api/projects/p1': { project, assets, rights: [], rights_statement: 'この素材の著作権・肖像権などの権利を自分が持っている、または権利者から利用の許諾を得ています。', jobs: [job], resume_state: { step: 'project' } },
+      '/api/projects/empty': { project: { ...project, id: 'empty', name: 'Empty project' }, assets: [], rights: [], jobs: [], resume_state: { step: 'settings' } },
+      '/api/projects/empty/layouts': [],
+      '/api/projects/empty/patterns': [],
       '/api/projects/p1/estimate': { duration: 300, scopes: ['economy', 'balanced', 'full'].map(scope => ({ scope, share: 1, cost: { estimated_jpy: 2.5, asr_minutes: 5, llm_input_tokens: 1200, basis: 'Azure Retail Prices API (JPY, japaneast, 2026:11-07)' } })) },
       '/api/presets': presets,
       '/api/bgm': [{ id: 'upbeat', name: 'アップテンポ（120 BPM）', source: 'library', bpm: 120 }],
@@ -110,21 +122,25 @@ const server = createServer(async (request, response) => {
       '/api/assets/a2/pip-scenes': [{ t0: 2, t1: 8, kind: 'slide', suggested: true }],
       '/api/brandkit': { registered: false, opening: null, closing: null, card_images: 0 },
       '/api/projects/p1/patterns': [
-        { job, preset_names: ['切り抜き（長尺→30秒）'], candidates: 1, approved: 0, exported: 0 },
+        ...(includeReadyPattern ? [{ job, preset_names: ['切り抜き（長尺→30秒）'], candidates: 1, approved: 0, exported: Number(exportState === 'done'), busy: exportState === 'queued' }] : []),
         ...(includeRunningPattern ? [{ job: runningJob, preset_names: ['切り抜き（長尺→30秒）'], candidates: 0, approved: 0, exported: 0 }] : []),
       ],
       '/api/jobs/j1': job,
-      '/api/jobs/j1/candidates': candidates,
+      '/api/jobs/j1/candidates': exportState ? candidates.map(x => ({
+        ...x, export: { render_id: 'r1', state: exportState }, final_render_id: exportState === 'done' ? 'r1' : null,
+      })) : candidates,
       '/api/jobs/jrun': runningJob,
       '/api/editplans/ep1': { plan, qa, plan_hash: 'hash', approval: null },
       '/api/assets/a1/transcript': { words: [{ id: 'w1', text: 'MEDIA 日本語', t0: 0, t1: 3, speaker: 1 }], sentences: [] },
-      '/api/renders/r1': { state: 'done', project_id: 'p1', editplan_id: 'ep1', render: { qa } },
-      '/api/renders/r1/artifacts': { available: false, path: 'C:\\Videos\\fixture\\output.mp4', files: [{ key: 'post', available: true, path: 'C:\\Videos\\post.json', preview_type: 'text' }] },
+      '/api/renders/r1': { state: exportState ?? 'done', project_id: 'p1', editplan_id: 'ep1', render: { qa } },
+      '/api/renders/r1/artifacts': { available: exportState === 'done', path: 'C:\\Videos\\fixture\\output.mp4', files: [{ key: 'post', available: true, path: 'C:\\Videos\\post.json', preview_type: 'text' }] },
       '/api/renders/r1/post': { source: 'ai', youtube: 'MEDIA 日本語 <YouTube>', engage: 'MEDIA 日本語 <Engage>', chapters: null, notes: [] },
     };
     if (url.pathname === '/api/activity/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      return response.write(`data: ${JSON.stringify({ version: 1, busy: 0, items: [] })}\n\n`);
+      activityStreams.add(response);
+      response.on('close', () => activityStreams.delete(response));
+      return response.write(activityEvent());
     }
     if (url.pathname.endsWith('/events')) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -247,7 +263,7 @@ try {
   const languageWriteCount = writes.filter(w => w.path === '/api/projects/p1' && w.body.language).length;
   for (const locale of ['ja', 'en', 'zh-CN', 'ko']) {
     await switchLocale(locale);
-    assert.equal(await page.locator('#steps .step').nth(1).textContent(), `2${{ ja: '自動編集の分析', en: 'Generate', 'zh-CN': '生成', ko: '생성' }[locale]}`, `${locale}: analysis step label`);
+    assert.equal((await page.locator('#steps .step').nth(1).textContent()).slice(1), catalogs[locale].m006, `${locale}: analysis step label`);
     assert.equal(await page.locator('#project-video-language').inputValue(), 'en-US', `${locale}: UI independent of video`);
     assert.equal(await page.locator('#pname').textContent(), 'UNSAVED 日本語', `${locale}: user name untouched`);
     assert.equal(await pack.locator('#tsukkomi').count(), 1, `${locale}: reaction toggle in packaging`);
@@ -509,6 +525,65 @@ try {
     await screenshot(`${locale}-pip-scenes`);
   }
   await switchLocale('ja');
+  includeRunningPattern = true;
+  includeReadyPattern = false;
+  const analysisActivity = { key: 'job:jrun', kind: 'job', target: 'jrun', project_id: 'p1', state: 'running' };
+  const exportActivity = { key: 'export:r1', kind: 'export-queued', target: 'r1', project_id: 'p1', state: 'queued' };
+  publishActivity([analysisActivity]);
+  const step = n => page.locator('#steps .step').nth(n - 1);
+  const settingsStep = page.locator('#steps a[href="#/p/p1/settings"]');
+  await route('#/job/jrun', '#jobBar');
+  await settingsStep.click();
+  await page.waitForFunction(() => document.querySelector('#patternCount')?.textContent === '1');
+  assert.equal(await step(2).getAttribute('href'), '#/job/jrun/analysis', 'Returning to settings keeps the active analysis reachable');
+  assert.equal(await step(3).getAttribute('href'), null, 'No review link before a candidate exists');
+  assert.equal(await step(4).getAttribute('href'), null, 'No deliverables link for an analysis without candidates');
+  await step(2).press('Enter');
+  await page.waitForURL(/#\/job\/jrun\/analysis$/);
+  await page.locator('#jobBar[aria-valuenow="40"]').waitFor();
+  assert.equal(await step(2).getAttribute('aria-current'), 'step');
+  await settingsStep.click();
+  await page.locator('#gen').waitFor();
+  includeReadyPattern = true;
+  exportState = 'queued';
+  publishActivity([analysisActivity, exportActivity]);
+  await page.locator('#steps a[href="#/job/j1/exports"]').waitFor();
+  assert.equal(await step(3).getAttribute('href'), '#/job/j1', 'A running analysis cannot be the review destination');
+  await step(3).click();
+  await page.locator('.cols-cands .headline').waitFor();
+  assert.equal(await step(3).getAttribute('aria-current'), 'step');
+  await page.locator('#patternBar .off').waitFor();
+  await route('#/render/r1', '#expBar');
+  await settingsStep.click();
+  await step(4).click();
+  await page.waitForURL(/#\/job\/j1\/exports$/);
+  await page.locator('.export-item .exp-row:visible').waitFor();
+  assert.equal(await step(4).getAttribute('aria-current'), 'step');
+  await step(2).click();
+  await page.waitForURL(/#\/job\/j1\/analysis$/);
+  await page.locator('#jobBar[aria-valuenow="100"]').waitFor();
+  assert.equal(await step(2).getAttribute('aria-current'), 'step', 'Completed analysis opens as step 2 rather than review');
+  assert.equal(await page.locator('#pause, #cancel, #resume').count(), 0, 'Completed analysis is read-only');
+  await page.locator('#patternBar a[href="#/job/jrun/analysis"]').click();
+  await page.locator('#jobBar[aria-valuenow="40"]').waitFor();
+  assert.equal(await step(2).getAttribute('aria-current'), 'step', 'Another pattern opens at the same step');
+
+  await route('#/p/empty/settings', '#pname');
+  await page.waitForFunction(() => document.querySelector('#patternCount')?.textContent === '0');
+  assert.equal(await page.locator('#steps a').count(), 0, 'Another project’s running jobs never unlock the empty project');
+  includeRunningPattern = false;
+  exportState = 'done';
+  publishActivity([]);
+  await route('#/p/p1/settings', '#gen');
+  await page.reload();
+  await page.locator('#steps a[href="#/job/j1/exports"]').click();
+  await page.locator('.export-item .artifact-path').waitFor();
+  assert.equal(await page.locator('.export-item video').getAttribute('src'), '/api/media/r1', 'The exported video is shown on the deliverables screen');
+  assert.equal(await page.locator('.export-item .artifact-path').inputValue(), 'C:\\Videos\\fixture\\output.mp4', 'Saved artifact is accessible after reloading settings with no active jobs');
+  assert.ok(!writes.some(w => w.method === 'POST' && /\/(jobs|exports|regenerate|render)$/.test(w.path)), 'Step navigation never starts processing');
+  console.log('PASS: project step navigation for active analysis, queued export, persisted artifacts, pattern switching and an empty project');
+
+  exportState = null;
   includeRunningPattern = true;
   failJobCancel = true;
   await route('#/job/jrun', '#cancel');

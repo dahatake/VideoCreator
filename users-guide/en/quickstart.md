@@ -101,7 +101,7 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 
 ![Assets, patterns, generation in the real app](images/screen-project.svg)
 
-This screen has three columns. Scroll within each to reveal lower controls. Settings in the right column are grouped; click a heading to expand or collapse it. The four-step indicator (**Edit settings → Generate → Review & edit → Deliverables**) shows progress; this screen is Edit settings. Click a completed step (✓) to return to that screen; you cannot jump ahead to steps not yet reached.
+This screen has three columns. Scroll within each to reveal lower controls. Settings in the right column are grouped; click a heading to expand or collapse it. The four-step bar (**Edit settings → Generate → Review & edit → Deliverables**) shows progress. After returning to Edit settings, use the bar to reopen this project's analysis, existing candidates, or deliverables. Switch patterns below the bar without restarting any work.
 
 ## 5. Review and revise candidates
 

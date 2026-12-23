@@ -471,6 +471,7 @@ export const additional = {
   'patterns.costNote': ['表示の費用は1パターン分の目安で、合計ではありません。', 'The displayed estimate is for one pattern, not the total.', '显示的费用仅为一个模式的估算，并非总额。', '표시된 비용은 패턴 하나의 예상치이며 총액이 아닙니다.'],
   'job.cancelling': ['キャンセルしています…', 'Cancelling…', '正在取消…', '취소하는 중…'],
   'job.pausing': ['一時停止しています…（今の処理の区切りで止まります）', 'Pausing… (it stops at the next safe point)', '正在暂停…（将在当前处理的间隙停止）', '일시 중지하는 중… (현재 처리의 구분점에서 멈춥니다)'],
+  'step.open': ['{0}を開く', 'Open {0}', '打开{0}', '{0} 열기'],
   'patternBar.label': ['作ったパターン', 'Patterns made so far', '已制作的模板', '만든 패턴'],
   'patternBar.title': ['この手順で見るパターン:', 'Patterns at this step:', '此步骤的模板：', '이 단계에서 볼 패턴:'],
   'patternBar.notYet': ['{0}（この手順にはまだ進んでいません）', '{0} (has not reached this step yet)', '{0}（尚未进行到此步骤）', '{0} (아직 이 단계에 도달하지 않았습니다)'],
