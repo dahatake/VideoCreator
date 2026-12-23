@@ -145,6 +145,55 @@ public class PeopleReframeTests
         Assert.True(low.Reframe.Motion!.Max(k => k.Zoom) <= PeopleReframe.MaxUpscale);
     }
 
+    [Fact] // measured on a real two-person talk: every extra "face" was a hand, some held for seconds, and each one used to cancel the framing of its whole cut
+    public void A_gesturing_hand_detected_as_a_face_does_not_cancel_the_framing()
+    {
+        var expected = Assert.Single(Plan(Samples()).Reframe.Motion!);
+        var beside = new FaceBox(0.17, 0.34, 0.03, 0.06, 0.78);   // smaller, beside the left face at shoulder height
+        var below = new FaceBox(0.72, 0.52, 0.05, 0.08, 0.93);    // under the right face, on the table
+        var hands = Samples().Select((s, i) => i is >= 6 and < 14 ? s with { Boxes = [Left, beside, Right] } : i is 20 or 21 ? s with { Boxes = [Left, Right, below] } : s).ToList();
+        var key = Assert.Single(Plan(hands).Reframe.Motion!);
+        Assert.Equal(expected, key);
+
+        // a face of the same size beside another at head height is another person, not a hand
+        var neighbour = Samples().Select((s, i) => i == 10 ? s with { Boxes = [Left, new(0.34, 0.31, 0.05, 0.10, 0.9), Right] } : s).ToList();
+        Assert.Equal("fit", Plan(neighbour).Reframe.Mode);
+
+        // even shoulder to shoulder (1.2 face widths apart) and with a weaker score; only a box overlapping the face's columns is a hand
+        var close = new FaceBox(0.76, 0.30, 0.05, 0.10, 0.80);
+        Assert.Equal(3, PeopleReframe.WithoutHands(new(0, [Left, Right, close])).Boxes.Count);
+        Assert.Equal(2, PeopleReframe.WithoutHands(new(0, [Left, Right, new(0.73, 0.31, 0.05, 0.10, 0.80)])).Boxes.Count);
+        var trio = Samples().Select(s => s with { Boxes = [Left, Right, close] }).ToList();
+        var clip = Plan(trio);
+        var canvas = Canvas.Landscape();
+        foreach (var f in new[] { Left, Right, close })
+        {
+            var r = TelopLayout.Project(f, clip, Media, canvas, 5);
+            Assert.True(r.Left >= 0 && r.Right <= canvas.Width && r.Top >= 0 && r.Bottom <= canvas.Height, $"{f}: {r}");
+        }
+    }
+
+    [Fact]
+    public void A_short_cut_keeps_the_neighbouring_framing_only_when_everyone_fits()
+    {
+        var samples = Samples(40);
+        Clip Cut(string id, double t0, double t1) => Clip with { ClipId = id, SrcIn = t0, SrcOut = t1 };
+        List<Clip> Run(List<FaceSample> s, List<string> notes) => PeopleReframe.Apply(
+            [Cut("a", 0, 10), Cut("b", 10.5, 11.8), Cut("c", 12, 13.2), Cut("d", 14, 30)], [Asset], Transcript,
+            new Dictionary<string, List<FaceSample>> { ["a"] = s }, null, Canvas.Landscape(), notes);
+
+        var notes = new List<string>();
+        var clips = Run(samples, notes);
+        Assert.All(clips, c => Assert.Equal(clips[0].Reframe.Motion![^1] with { T = 0 }, Assert.Single(c.Reframe.Motion!)));
+        Assert.Contains(notes, n => n.Contains("2 カットは前後のカットの画角を引き継ぎ"));
+
+        // someone at the frame edge during the short cut would be cut off: that cut keeps the original picture
+        var edge = samples.Select(s => s.T is >= 10.5 and <= 11.8 ? s with { Boxes = [new(0.02, 0.3, 0.05, 0.10, 0.99), Right] } : s).ToList();
+        var guarded = Run(edge, []);
+        Assert.Equal("fit", guarded[1].Reframe.Mode);
+        Assert.Equal("face", guarded[2].Reframe.Mode);
+    }
+
     [Fact]
     public void A_split_during_a_zoom_preserves_the_easing_and_qa_seam()
     {

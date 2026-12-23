@@ -33,6 +33,30 @@ public static class PeopleReframe
         return keys.Skip(first).Select(k => k with { T = k.T - offset }).ToList();
     }
 
+    /// <summary>
+    /// A hand raised in a gesture is often detected as a weak face. A weaker box that lies on a stronger face's body or reach
+    /// (overlapping the face's columns, a face height or more under it, or markedly smaller and next to it) is dropped,
+    /// so it neither counts as another person nor blocks the framing.
+    /// Two real heads cannot share columns at the same height, so a face of similar size beside another is kept however close it is:
+    /// dropping a real person could crop them out, while keeping a hand only leaves the cut unframed.
+    /// </summary>
+    public static FaceSample WithoutHands(FaceSample sample)
+    {
+        if (sample.Boxes.Count < 2) return sample;
+        var kept = new List<FaceBox>();
+        foreach (var b in sample.Boxes.OrderByDescending(b => b.Score))
+            if (!kept.Any(face => b.Score < face.Score && Hand(b, face))) kept.Add(b);
+        return kept.Count == sample.Boxes.Count ? sample : sample with { Boxes = sample.Boxes.Where(kept.Contains).ToList() };
+    }
+
+    static bool Hand(FaceBox b, FaceBox face)
+    {
+        double dx = Math.Abs(b.Cx - face.Cx), dy = b.Cy - face.Cy;
+        return dx < (b.W + face.W) / 2 && dy >= -0.5 * face.H
+            || dx <= 3.5 * face.W && dy >= face.H
+            || b.H <= 0.75 * face.H && dx <= 2.5 * face.W && dy >= -0.5 * face.H;
+    }
+
     static bool Covered(IReadOnlyList<FaceSample> samples, double start, double end) =>
         samples.Count >= 3 && samples[0].T <= start + 0.75 && samples[^1].T >= end - 0.75 &&
         samples.Zip(samples.Skip(1)).All(p => p.Second.T - p.First.T <= 1.25);
@@ -61,7 +85,7 @@ public static class PeopleReframe
         Transcript transcript, SpeakerFaceMap? map, out int closeups, out bool pairWithoutMap)
     {
         closeups = 0; pairWithoutMap = false;
-        var samples = all.Where(s => s.T >= clip.SrcIn - 0.25 && s.T <= clip.SrcOut + 0.25).OrderBy(s => s.T).ToList();
+        var samples = InClip(all, clip);
         if (clip.Length < 2 || !Covered(samples, clip.SrcIn, clip.SrcOut)) return null;
         var singles = samples.Where(s => s.Boxes.Count == 1 && SpeakerFaceAnalysis.Valid(s.Boxes[0])).Select(s => s.Boxes[0]).ToList();
         bool one = singles.Count >= samples.Count * 0.8 && samples.All(s => s.Boxes.Count <= 1);
@@ -113,11 +137,34 @@ public static class PeopleReframe
         return new ReframeSpec { Mode = "face", Motion = keys };
     }
 
+    static List<FaceSample> InClip(IReadOnlyList<FaceSample> all, Clip clip) =>
+        all.Where(s => s.T >= clip.SrcIn - 0.25 && s.T <= clip.SrcOut + 0.25).OrderBy(s => s.T).Select(WithoutHands).ToList();
+
+    static bool Inside(FaceBox face, ReframeKey frame, MediaInfo media)
+    {
+        double x = frame.X / media.Width, y = frame.Y / media.Height, size = 1 / frame.Zoom, m = 0.25 * face.W;
+        return face.X >= x + m && face.X + face.W <= x + size - m && face.Y >= y && face.Y + face.H <= y + size;
+    }
+
+    /// <summary>
+    /// A cut too short (or with too few detections) to be framed on its own keeps the neighbouring cut's framing of the same camera,
+    /// so the picture does not jump between consecutive cuts. Only when every face seen in the cut lies inside that framing.
+    /// </summary>
+    static ReframeSpec? Inherit(Clip clip, Clip? neighbour, bool fromPrevious, MediaInfo media, IReadOnlyList<FaceSample> all)
+    {
+        if (neighbour is not { Reframe: { Mode: "face", Motion: { Count: > 0 } keys } } || neighbour.AssetId != clip.AssetId) return null;
+        var frame = (fromPrevious ? keys[^1] : keys[0]) with { T = 0 };
+        var boxes = InClip(all, clip).SelectMany(s => s.Boxes).ToList();
+        if (boxes.Count == 0 || boxes.Any(f => !SpeakerFaceAnalysis.Valid(f) || !Inside(f, frame, media))) return null;
+        return new ReframeSpec { Mode = "face", Motion = [frame] };
+    }
+
     public static List<Clip> Apply(IReadOnlyList<Clip> clips, IReadOnlyList<SourceAsset> assets, Transcript transcript,
         IReadOnlyDictionary<string, List<FaceSample>> faces, IReadOnlyDictionary<string, SpeakerFaceMap>? speakers, Canvas canvas, List<string> notes)
     {
         var byId = assets.ToDictionary(a => a.Id);
-        var result = new List<Clip>(); int framed = 0, closeups = 0, uncertain = 0, eligible = 0;
+        var result = new List<Clip>(); var pending = new List<int>();
+        int framed = 0, closeups = 0, uncertain = 0, eligible = 0, inherited = 0;
         foreach (var c in clips)
         {
             if (c.Role == "wide" || c.Speed <= 0 || c.Pip != null || c.Panels is { Count: > 0 } || c.Reframe.Mode != "fit" ||
@@ -130,13 +177,29 @@ public static class PeopleReframe
             eligible++;
             if (!faces.TryGetValue(a.Id, out var samples)) { result.Add(c); continue; }
             var spec = FrameClip(c, a.Media, canvas, samples, transcript, speakers?.GetValueOrDefault(a.Id), out int n, out bool unknown);
-            if (spec == null) { result.Add(c); continue; }
+            if (spec == null) { pending.Add(result.Count); result.Add(c); continue; }
             result.Add(c with { Reframe = spec, Zoom = 1 });
             framed++; closeups += n; if (unknown) uncertain++;
         }
+        // forwards then backwards, so a run of short cuts takes the framing from whichever side has one
+        foreach (bool fromPrevious in new[] { true, false })
+            foreach (int i in fromPrevious ? pending : Enumerable.Reverse(pending))
+            {
+                var c = result[i];
+                if (c.Reframe.Mode != "fit") continue;
+                var neighbour = fromPrevious ? (i > 0 ? result[i - 1] : null) : (i + 1 < result.Count ? result[i + 1] : null);
+                if (Inherit(c, neighbour, fromPrevious, byId[c.AssetId].Media, faces[c.AssetId]) is not { } spec) continue;
+                result[i] = c with { Reframe = spec, Zoom = 1 };
+                framed++; inherited++;
+            }
         if (framed > 0)
+        {
+            var details = new List<string>();
+            if (inherited > 0) details.Add($"短いカットなど {inherited} カットは前後のカットの画角を引き継ぎ");
+            if (uncertain > 0) details.Add($"{uncertain} カットは話者を特定せず全員を表示");
             notes.Add($"人物中心の画角: {framed}/{eligible} カット、長い発話の寄り {closeups} か所" +
-                (uncertain > 0 ? $"（{uncertain} カットは話者を特定せず全員を表示）" : ""));
+                (details.Count > 0 ? $"（{string.Join("、", details)}）" : ""));
+        }
         else if (eligible > 0)
             notes.Add("人物の検出情報が不足しているか、すでに十分な大きさのため、元の画角を維持しました");
         return result;
