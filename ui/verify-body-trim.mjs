@@ -45,6 +45,7 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/assets/a-main/speaker-regions')
       return json(res, url.searchParams.get('t') === '2' ? regionReply : { regions: [] });
+    if (url.pathname === '/api/assets/a-main/speaker-people') return json(res, { people: [], cast: 0, time: null });
     if (url.pathname.endsWith('/body-trim/analyze')) {
       analyzeCount++;
       if (slowResolve) { const wait = slowResolve; slowResolve = null; await wait; }
@@ -127,7 +128,10 @@ try {
   const packGroup = page.locator('[data-group="pack"]');
   const speakerGroup = page.locator('[data-group="speaker"]');
   assert.equal(await speakerGroup.locator('summary h3').textContent(), '登壇者紹介');
-  assert.equal(await speakerGroup.evaluate(el => el.nextElementSibling?.dataset.group), 'pack', 'speaker introductions are a sibling of packaging');
+  assert.equal(await speakerGroup.evaluate(el => {
+    const pack = document.querySelector('[data-group="pack"]');
+    return el.parentElement === pack.parentElement && !!(el.compareDocumentPosition(pack) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }), true, 'speaker introductions are a sibling of packaging, placed before it');
   assert.equal(await packGroup.locator('#speakerIntroduction').count(), 0);
   assert.equal(await speakerGroup.locator('#speakerIntroduction').count(), 1);
   assert.equal(await packGroup.evaluate(el => el.open), false);
@@ -164,11 +168,20 @@ try {
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
   assert.equal(project.generation_settings.today_agenda, true);
+  const recap = page.locator('#chapterRecapSw');
+  assert.equal(await recap.evaluate(el => el.checked), false, 'chapter recaps are off by default');
+  assert.match(await page.locator('#chapterRecapHelp').textContent(), /その章で話した内容だけ/);
+  await recap.focus();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#settingsSaveMsg')?.textContent.includes('保存しました'));
+  assert.equal(project.generation_settings.chapter_recap, true);
   await page.reload();
   await sceneDescriptions.waitFor();
   assert.equal(await sceneDescriptions.evaluate(el => el.checked), true);
   assert.equal(await agenda.evaluate(el => el.checked), true);
+  assert.equal(await recap.evaluate(el => el.checked), true);
   await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('上部のシーン説明'));
+  await page.waitForFunction(() => document.querySelector('#sum-pack')?.textContent.includes('章のまとめ あり'));
 
   assert.equal(await speakerGroup.evaluate(el => el.open), false, 'opening packaging does not open the speaker section');
   await packGroup.locator('summary').first().click();
@@ -339,6 +352,16 @@ try {
     runOnly: { type: 'rule', values: ['label', 'button-name', 'aria-valid-attr', 'aria-valid-attr-value'] },
   })).violations);
   assert.deepEqual(speakerViolations, [], 'speaker controls are labeled');
+  assert.deepEqual(await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[data-group="speaker"] [id]')].map(el => el.id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  }), [], 'speaker controls have unique ids');
+  assert.notEqual(await page.locator('#speakerDetectPeople').textContent(), await page.locator('#speakerDetect').textContent(),
+    'people and region detection keep their own labels');
+  await page.locator('#speakerDetectPeople').click();
+  await page.waitForFunction(() => document.querySelector('#speakerDetectMsg')?.textContent.includes('映像から人物を検出できませんでした'));
+  assert.equal(writes.at(-1).path, '/api/assets/a-main/speaker-people', 'people detection calls its own endpoint');
+  assert.equal(await page.locator('#speakerRegionMsg').textContent(), '', 'people detection does not report as region detection');
   for (const [key, number] of Object.entries({ x: '0', y: '0', width: '50', height: '100' })) {
     const field = person(0).locator(`[data-key="${key}"]`);
     await field.fill(number);

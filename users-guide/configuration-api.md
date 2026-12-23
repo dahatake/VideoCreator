@@ -28,6 +28,7 @@ UIの表示言語はブラウザーの言語切り替えで保存します。動
 | Llm.Provider | `azure-openai`。`azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 空 / `gpt-chat-latest`。自分のデプロイ名を設定 |
 | Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / 空。前者はシリーズ分割で話題の変わり目を探す埋め込み（空なら語彙だけで判定）、後者は Viva Engage 用バナー画像を作る画像デプロイ（任意） |
+| Llm.RecapDeployment / DecisionDeployment | 空 / 空。前者は章のまとめ（ここまでのまとめ）を書くチャットデプロイ（例 `model-router`、空ならメインの Deployment）、後者は各まとめが章の発話だけで裏付けられるかを確率で判定する Microsoft Decision のデプロイ（例 `decision-1.1`、空なら自動検査なしで承認時に人が確認）。どちらも Microsoft Foundry のみ |
 | Llm.CopilotCliPath / CopilotModel | 未指定ならCLI検出／既定モデル |
 | Llm.SingleCallCharBudget | `12000`。標準の分割判断用文字量。トークン上限そのものではない |
 | Dictionary | `[]`。ASRのフレーズリストと未出現語チェックに使う固有名詞 |
@@ -172,6 +173,7 @@ QA承認のハッシュは編集計画GET応答の `plan_hash` と各QA項目の
 | short_count | ショート動画のパターンが提案する候補数の上限（1〜30、既定3）。ほかのパターンは常に3件 |
 | orientation | `auto`（既定。主動画が横長なら1920×1080、それ以外は1080×1920）/ `portrait` / `landscape` |
 | scene_descriptions / program_name / today_agenda | 話題の常時表示帯、その右端の番組名（40文字まで）、オープニング直後のアジェンダ表示 |
+| chapter_recap | 章のまとめ（既定 false）。各章（30秒以上）の終わりに約10秒の「ここまでのまとめ」ボード（見出し・2〜4個の要点の図・一文の要約、アニメーション付き）を入れる。その章の発話だけから作り、要点ごとに発話の引用を根拠として付ける。承認するまで書き出せない。ショートでは使わない |
 | people_focus | bool。横長の対話動画で人物を中心に寄せる（既定false） |
 | audio_gap_cut / audio_gap_ids | 録音が途切れた箇所の扱い。`keep`（既定）/ `all` / `selected`（`audio_gap_ids` の箇所だけ） |
 | reuse_analysis | bool（既定true）。falseなら同じ素材の解析を最初からやり直す |

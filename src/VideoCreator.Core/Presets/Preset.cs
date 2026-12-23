@@ -158,11 +158,11 @@ public sealed record Preset
 
     /// <summary>
     /// The options a job of this preset actually runs with. A short is always portrait, never a series, and starts on its hook:
-    /// no opening / closing video and no 2–3 s pause cards (scene cards, tsukkomi cards become overlays).
+    /// no opening / closing video, no 2–3 s pause cards (scene cards, tsukkomi cards become overlays) and no chapter recaps.
     /// </summary>
     public JobOptions Apply(JobOptions o) => !Short ? o : o with
     {
-        Orientation = "portrait", Parts = null, PartMinutes = null, Opening = false, Closing = false, SceneCards = false, SpeakerIntroduction = null,
+        Orientation = "portrait", Parts = null, PartMinutes = null, Opening = false, Closing = false, SceneCards = false, SpeakerIntroduction = null, ChapterRecap = false,
         Tsukkomi = o.Tsukkomi && HasTelop("tsukkomi"),
         TsukkomiStyle = o.Tsukkomi ? "telop" : o.TsukkomiStyle,
     };

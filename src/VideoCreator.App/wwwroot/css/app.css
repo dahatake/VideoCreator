@@ -345,6 +345,7 @@ ul.insp-findings li { padding: var(--s4) 0; border-bottom: 1px solid var(--color
 .k-clip.pip { --c: #2f6d4f; }
 .k-insert.ins-opening, .k-insert.ins-closing { --c: #00594f; }
 .k-insert.ins-card, .k-insert.ins-tsukkomi { --c: #8a3707; }
+.k-insert.ins-recap { --c: #5b2a9a; }
 .k-insert.ins-speaker { --c: #5c2e91; }
 .k-insert.notch { background: transparent; border: 1px dashed #bdbdbd; opacity: 1; z-index: 2; }
 .k-cue.none { --c: transparent; border-color: var(--colorNeutralStroke1, #d1d1d1); color: var(--colorNeutralForeground2, #424242); }
@@ -519,6 +520,7 @@ input.sfx-gain { width: 5em; }
 .tag.headline { background: #f1f0fe; color: #3b2d9e; }
 .tag.tsukkomi { background: #fde7e9; color: #a4262c; }
 .tag.card { background: #fff0e0; color: #8a3707; }
+.tag.recap { background: #f0e8ff; color: #5b2a9a; }
 .tag.opening, .tag.closing { background: #e0f2f1; color: #00594f; }
 html[data-ui-theme="dark"] .tag.caption, html[data-ui-theme="dark"] .repair-tag.manual, html[data-ui-theme="dark"] .repair-tag.none { background: #3d3d3d; color: #f5f5f5; }
 html[data-ui-theme="dark"] .tag.emphasis { background: #594800; color: #ffe082; }
@@ -526,6 +528,8 @@ html[data-ui-theme="dark"] .tag.hook { background: #123d5c; color: #b4d6fa; }
 html[data-ui-theme="dark"] .tag.headline, html[data-ui-theme="dark"] .repair-tag.ai { background: #3b3470; color: #d5d0ff; }
 html[data-ui-theme="dark"] .tag.tsukkomi { background: #5c252b; color: #ffc2c7; }
 html[data-ui-theme="dark"] .tag.card { background: #59300c; color: #ffd2a8; }
+html[data-ui-theme="dark"] .tag.recap { background: #3d2466; color: #e0d0ff; }
+.recap-details ol { margin: 4px 0 0; padding-left: 20px; }
 html[data-ui-theme="dark"] .tag.opening, html[data-ui-theme="dark"] .tag.closing, html[data-ui-theme="dark"] .repair-tag.rule { background: #174e49; color: #a8e4de; }
 .warn { color: var(--colorPaletteDarkOrangeForeground1, #bc4b09); font-weight: 600; }
 .qa-row { display: grid; grid-template-columns: 52px 72px 1fr; gap: var(--s8); padding: var(--s4) 0; font-size: 12px; border-bottom: 1px solid var(--colorNeutralStroke3); }

@@ -181,7 +181,7 @@ public sealed partial class Renderer(FFmpeg ff)
                 if (path == null || !File.Exists(path)) continue;
                 idx["sfx:" + kind] = args.Count; args.Add(["-i", path]);
             }
-        foreach (var cardBgm in InsertMap.Active(plan).Where(i => i.Kind == "card" && i.Bgm != null).Select(i => i.Bgm!).Distinct())
+        foreach (var cardBgm in InsertMap.Active(plan).Where(i => i.IsFreeze && i.Bgm != null).Select(i => i.Bgm!).Distinct())
         {
             var path = BgmResolver?.Invoke(cardBgm) ?? throw new FFmpegException($"カード BGM {cardBgm} が見つかりません");
             if (!File.Exists(path)) throw new FFmpegException($"カード BGM ファイルがありません: {path}");
@@ -199,7 +199,7 @@ public sealed partial class Renderer(FFmpeg ff)
         return new Inputs(args, idx, media) { Video = video, Audio = audio, Pip = pip, Panels = panels, Scratch = scratch };
     }
 
-    static string KindName(Insert i) => i.Kind switch { "opening" => "オープニング", "speaker" => "登壇者紹介", "closing" => "クロージング", _ => "場面転換カード" };
+    static string KindName(Insert i) => i.Kind switch { "opening" => "オープニング", "speaker" => "登壇者紹介", "closing" => "クロージング", "recap" => "章のまとめ", _ => "場面転換カード" };
 
     /// <summary>The plan's audio on the FINAL timeline: SFX and BGM mutes shifted past inserts, a hit on every card, BGM silent under the bumpers (they bring their own music).</summary>
     public static AudioSpec FinalAudio(EditPlan plan)
@@ -208,7 +208,7 @@ public sealed partial class Renderer(FFmpeg ff)
         if (ins.Count == 0) return plan.Audio;
         var sfx = plan.Audio.Sfx.Select(s => s with { T = Math.Round(InsertMap.ToFinal(ins, s.T), 3) }).ToList();
         var spans = InsertMap.InsertSpans(ins);
-        sfx.AddRange(spans.Where(x => x.Insert.Kind == "card" && x.Insert.Sfx != null).Select(x => new SfxEvent(x.Insert.Sfx!, Math.Round(x.Start, 3), -3)));
+        sfx.AddRange(spans.Where(x => x.Insert.IsFreeze && x.Insert.Sfx != null).Select(x => new SfxEvent(x.Insert.Sfx!, Math.Round(x.Start, 3), -3)));
         var mutes = plan.Audio.BgmMutes.SelectMany(m => InsertMap.Span(ins, m.T0, m.T1)).Select(x => new Interval(Math.Round(x.Start, 3), Math.Round(x.End, 3))).ToList();
         mutes.AddRange(spans.Where(x => BgmPlanner.Mutes(x.Insert)).Select(x => new Interval(Math.Round(x.Start, 3), Math.Round(x.End, 3))));
         var bleeps = plan.Audio.Bleeps.SelectMany(m => InsertMap.Span(ins, m.T0, m.T1)).Select(x => new Interval(Math.Round(x.Start, 3), Math.Round(x.End, 3))).ToList();
@@ -464,7 +464,7 @@ public sealed partial class Renderer(FFmpeg ff)
     {
         var ins = seq[s].Insert!; string D = F(ins.Duration);
         string fix = Frames(frames);
-        if (ins.Kind != "card")
+        if (!ins.IsFreeze)
         {
             int k = inp.Index["ins:" + ins.Id];
             g.Append($"[{k}:v]trim=duration={D},setpts=PTS-STARTPTS,fps={fps}");
@@ -512,6 +512,11 @@ public sealed partial class Renderer(FFmpeg ff)
             // pause look (§25): a plain card — the references use pure white; a viewer asked for something easier on the eyes at night, so warm off-white
             g.Append($"[{bg}]drawbox=x=0:y=0:w=iw:h=ih:color=0x{PausePaper}:t=fill[iv{j}];");
         }
+        else if (ins.Kind == "recap")
+        {
+            // chapter recap: the scene stays faintly visible behind the board (blurred and tinted) so the viewer knows where they are; libass draws the board
+            g.Append($"[{bg}]boxblur=20:2,drawbox=x=0:y=0:w=iw:h=ih:color=0x{RecapTint}@0.62:t=fill[iv{j}];");
+        }
         else if (ins.Bgm != null)
         {
             // no image: a full-screen panel with a yellow frame just inside the edges
@@ -528,6 +533,9 @@ public sealed partial class Renderer(FFmpeg ff)
     /// <summary>Pause card paper (RRGGBB) and ink (AssWriter.PauseInk): contrast 14.7 : 1 (WCAG 2.x).</summary>
     public const string PausePaper = "F2EFE8";
 
+    /// <summary>Tint (RRGGBB) laid over the blurred frozen scene behind a chapter recap board.</summary>
+    public const string RecapTint = "23164A";
+
     static string Silence(long samples, int rate, string label) => $"anullsrc=r={rate}:cl=stereo,atrim=end_sample={samples},asetpts=PTS-STARTPTS[{label}];";
 
     /// <summary>
@@ -538,7 +546,7 @@ public sealed partial class Renderer(FFmpeg ff)
     static string InsertAudio(EditPlan plan, Inputs inp, Insert ins, string label, long samples)
     {
         var sr = plan.Audio.SampleRate;
-        if (ins.Kind == "card")
+        if (ins.IsFreeze)
         {
             if (ins.Bgm == null) return Silence(samples, sr, label);
             int bk = inp.Index["cardbgm:" + ins.Bgm];
@@ -788,7 +796,7 @@ public sealed partial class Renderer(FFmpeg ff)
     public async Task<RenderOutput> RenderAsync(EditPlan plan, Preset preset, IReadOnlyDictionary<string, SourceAsset> assets, string outFile, bool preview, CancellationToken ct, IProgress<double>? progress = null)
     {
         var fontFile = plan.Language switch { "zh-CN" => "NotoSansCJKsc-Bold.otf", "ko-KR" => "NotoSansCJKkr-Bold.otf", _ => null };
-        bool hasText = plan.Telops.Any(t => t.Enabled) || InsertMap.Active(plan).Any(i => i.Kind is "card" or "speaker" && i.Text.Length > 0)
+        bool hasText = plan.Telops.Any(t => t.Enabled) || InsertMap.Active(plan).Any(i => i.Kind is "card" or "speaker" or "recap" && i.Text.Length > 0)
             || plan.SceneDescriptions is { Count: > 0 }
             || plan.TodayAgenda is { Count: > 0 }
             || plan.Demo is { Steps.Count: > 0 }
@@ -813,7 +821,7 @@ public sealed partial class Renderer(FFmpeg ff)
         plan = plan with { Audio = plan.Audio with { SampleRate = audio.SampleRate } };
         var cmds = new List<string>();
         var finalDur = InsertMap.ToFinal(plan, plan.Duration, end: true);
-        var hasBumperAudio = InsertMap.Active(plan).Any(i => i.Kind != "card" && i.HasAudio);
+        var hasBumperAudio = InsertMap.Active(plan).Any(i => !i.IsFreeze && i.HasAudio);
         var cues = HasCues(plan) && inp.Index.ContainsKey("bgmenv");
         var bumperEnd = hasBumperAudio || cues ? (preview ? 0.15 : 0.1) : 0;
         var measureEnd = preview ? bumperEnd : bumperEnd + 0.2;
@@ -850,7 +858,7 @@ public sealed partial class Renderer(FFmpeg ff)
                 cmds.Add(bm.CommandLine);
                 var mi = IntegratedEbuRe().Matches(bm.StdErr);
                 if (mi.Count > 0 && double.TryParse(mi[^1].Groups[1].Value, NumberStyles.Float, IC, out var bodyI) && bodyI > -70)
-                    plan = plan with { Inserts = plan.Inserts.Select(i => i.Kind != "card" && i.HasAudio ? i with { GainDb = Math.Round(Math.Clamp(i.GainDb + bodyI - plan.Audio.TargetLufs, -40, 20), 2) } : i).ToList() };
+                    plan = plan with { Inserts = plan.Inserts.Select(i => !i.IsFreeze && i.HasAudio ? i with { GainDb = Math.Round(Math.Clamp(i.GainDb + bodyI - plan.Audio.TargetLufs, -40, 20), 2) } : i).ToList() };
             }
             if (!preview)
             {

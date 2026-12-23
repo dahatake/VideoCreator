@@ -35,6 +35,10 @@ public sealed class PipelineServices
     public ITranscriber? Asr { get; init; }
     public Func<string, ITranscriber?>? AsrForLanguage { get; init; }
     public IHighlightSelector? Llm { get; init; }
+    /// <summary>Writes chapter recaps (null = <see cref="Llm"/>).</summary>
+    public IHighlightSelector? RecapLlm { get; init; }
+    /// <summary>Checks chapter recaps against the chapter's speech (null = checked by the user at approval only).</summary>
+    public IDecisionScorer? Decision { get; init; }
     public ITextEmbedder? Embedder { get; init; }
     public Func<string, IImageGenerator>? ImageGenerator { get; init; }
     public Func<string, string>? ResolveImageDeployment { get; init; }
@@ -1007,7 +1011,8 @@ public sealed class PipelineRunner(PipelineServices s)
         IReadOnlyList<BgmTrack>? bgmPool = null, IReadOnlyDictionary<string, SpeakerFaceMap>? speakerFaces = null)
         => await PlanBuilder.BuildAsync(new PlanRequest(c, tr, sig, p, assets, main, projectId, job, faces, bgm, s.Llm, overrideSegments, bursts, part, BrandKitFor(projectId), screen, bgmPool,
             KeepWholeTerms(projectId).Concat(tr.Terms?.Select(t => t.Text) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            IntroductionAssets: job.Options.SpeakerIntroduction is { Enabled: true } ? s.Store.Assets(projectId) : null, SpeakerFaces: speakerFaces), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
+            IntroductionAssets: job.Options.SpeakerIntroduction is { Enabled: true } ? s.Store.Assets(projectId) : null, SpeakerFaces: speakerFaces,
+            RecapLlm: s.RecapLlm ?? s.Llm, Decision: s.Decision), ct) is var (plan, notes) && SourceViews(assets) is { Count: > 0 } views ? (plan with { SourceViews = views }, notes) : (plan, notes);
 
     /// <summary>The picture each meeting recording was planned on: its crop ("meeting-x_y_w_h"), or "" for the frame as registered.</summary>
     static Dictionary<string, string> SourceViews(IEnumerable<SourceAsset> assets) =>

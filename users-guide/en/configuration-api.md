@@ -30,6 +30,7 @@ Use the `VideoCreator` section of [appsettings.json](../../src/VideoCreator.App/
 | Llm.Provider | `azure-openai`: `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | Empty / `gpt-chat-latest`; use your deployment name |
 | Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / empty. The first is the embedding used to find where the subject changes when splitting a series (empty = vocabulary only); the second is the optional image deployment that creates the Viva Engage banner |
+| Llm.RecapDeployment / DecisionDeployment | Empty / empty. The first is the chat deployment that writes chapter recaps ("Recap so far"; e.g. `model-router`, empty = the main Deployment); the second is the Microsoft Decision deployment that scores whether each recap is supported by that chapter's speech alone (e.g. `decision-1.1`, empty = no automatic check, a person confirms at approval). Microsoft Foundry only |
 | Llm.CopilotCliPath / CopilotModel | CLI autodetection / default model if unset |
 | Llm.SingleCallCharBudget | `12000`; character budget for Standard splitting, not a token limit |
 | Dictionary | `[]`; proper nouns for ASR phrase lists and unsupported-token checks |
@@ -174,6 +175,7 @@ QA review uses the plan GET `plan_hash` and each check's `review_hash`. Individu
 | short_count | Maximum candidates a Shorts pattern proposes (1–30, default 3). Other patterns always present 3 |
 | orientation | `auto` (default: 1920×1080 when the main video is landscape, otherwise 1080×1920) / `portrait` / `landscape` |
 | scene_descriptions / program_name / today_agenda | Always-visible topic strip, program name at its right end (up to 40 characters), agenda shown right after the opening |
+| chapter_recap | Chapter recaps (default false). At the end of each chapter (30 seconds or longer) adds an animated "Recap so far" board of about 10 seconds (title, a diagram of 2–4 points, a one-sentence summary). Written only from that chapter's speech, with a verbatim quote as evidence for every point. Cannot be exported until approved. Not used for shorts |
 | people_focus | bool. Center people in landscape conversation videos (default false) |
 | audio_gap_cut / audio_gap_ids | Handling of recording dropouts: `keep` (default) / `all` / `selected` (only those in `audio_gap_ids`) |
 | reuse_analysis | bool (default true). false redoes the analysis of the same source from scratch |

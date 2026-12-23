@@ -52,6 +52,8 @@ public sealed record ProjectGenerationSettings
     public bool SceneDescriptions { get; init; }
     public string ProgramName { get; init; } = "";
     public bool TodayAgenda { get; init; }
+    /// <summary>「ここまでのまとめ」: a ~10 s recap card at the end of each chapter, from that chapter's speech only. Off unless the user turns it on.</summary>
+    public bool ChapterRecap { get; init; }
     public SpeakerIntroduction? SpeakerIntroduction { get; init; }
     public string Orientation { get; init; } = "auto";
     /// <summary>Opt in to people-centred framing for supported landscape conversation videos.</summary>
@@ -856,7 +858,7 @@ public sealed record NewsTickerItem
 public sealed record Insert
 {
     public required string Id { get; init; }
-    public required string Kind { get; init; }       // opening | speaker | closing | card
+    public required string Kind { get; init; }       // opening | speaker | closing | card | recap
     /// <summary>Body-timeline time (a clip boundary) where the insert plays; body content from this time on starts after it.</summary>
     public double At { get; init; }
     public double Duration { get; init; }
@@ -894,9 +896,38 @@ public sealed record Insert
     /// (docs/IMPLEMENTATION.md §25): an off-white card with dark static text, no music, no effect, the body's music muted.
     /// </summary>
     public string? Look { get; init; }
+    /// <summary>Recap insert (<see cref="Kind"/> "recap"): the diagram and its evidence. <see cref="Text"/> holds the summary sentence (editable like card text).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ChapterRecap? Recap { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsPause => Kind == "card" && Look == "pause";
+    /// <summary>A text card drawn over the frozen last frame of the previous scene (scene card, tsukkomi card or chapter recap).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsFreeze => Kind is "card" or "recap";
 }
+
+/// <summary>
+/// 「ここまでのまとめ」 of one chapter. Everything shown is generated from <see cref="Sources"/> (the chapter's own speech) only, and each point
+/// carries a verbatim quote from it. <see cref="Verifier"/> names the groundedness model that scored the summary and points (null = not scored).
+/// </summary>
+public sealed record ChapterRecap
+{
+    /// <summary>Chapter heading shown under 「ここまでのまとめ」.</summary>
+    public string Title { get; init; } = "";
+    /// <summary>flow (A → B → C) | list (checklist) | cause (cause ↓ effect) | compare (two sides).</summary>
+    public string Layout { get; init; } = "list";
+    public List<RecapPoint> Points { get; init; } = [];
+    /// <summary>The chapter on the body timeline.</summary>
+    public Interval Chapter { get; init; } = new(0, 0);
+    /// <summary>The chapter's speech on the master timeline (what the AI read).</summary>
+    public List<Interval> Sources { get; init; } = [];
+    public double? SummarySupport { get; init; }
+    public string? Verifier { get; init; }
+}
+
+/// <param name="Evidence">A verbatim quote from the chapter's speech that supports the point.</param>
+/// <param name="Support">Probability that the chapter's speech alone supports the point (Verifier); null = not scored.</param>
+public sealed record RecapPoint(string Text, string Evidence, double? Support = null);
 
 // ---- Brand kit: the channel's opening / closing videos and card images (registered once, used by every project) ----
 public sealed record BrandFile
@@ -988,6 +1019,8 @@ public sealed record JobOptions
     public const int MaxProgramName = 40;
     /// <summary>Show the scene agenda over the body immediately after the opening (or at the body start).</summary>
     public bool TodayAgenda { get; init; }
+    /// <summary>「ここまでのまとめ」: after each chapter, a ~10 s animated recap (summary sentence + diagram) built only from that chapter's speech (Planning.ChapterRecapPlanner).</summary>
+    public bool ChapterRecap { get; init; }
     public SpeakerIntroduction? SpeakerIntroduction { get; init; }
     /// <summary>Output shape: auto (follow the master: landscape → 1920×1080, else 1080×1920) | portrait | landscape. See <see cref="Canvas.For"/>.</summary>
     public string Orientation { get; init; } = "auto";

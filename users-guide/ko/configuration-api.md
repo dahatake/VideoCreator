@@ -30,6 +30,7 @@ UI 표시 언어는 브라우저의 언어 선택으로 저장합니다. 동영�
 | Llm.Provider | `azure-openai`. `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 빈 값 / `gpt-chat-latest`. 본인 배포 이름 설정 |
 | Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / 빈 값. 전자는 시리즈 분할에서 화제가 바뀌는 곳을 찾는 임베딩(빈 값이면 어휘만으로 판정), 후자는 Viva Engage용 배너 이미지를 만드는 이미지 배포(선택) |
+| Llm.RecapDeployment / DecisionDeployment | 빈 값 / 빈 값. 전자는 챕터 요약(지금까지의 정리)을 쓰는 채팅 배포(예 `model-router`, 빈 값이면 기본 Deployment), 후자는 각 요약이 그 챕터의 발화만으로 뒷받침되는지 확률로 판정하는 Microsoft Decision 배포(예 `decision-1.1`, 빈 값이면 자동 검사 없이 승인 시 사람이 확인). 둘 다 Microsoft Foundry 전용 |
 | Llm.CopilotCliPath / CopilotModel | 미지정 시 CLI 탐지/기본 모델 |
 | Llm.SingleCallCharBudget | `12000`. 표준 분할 판단용 글자 수. 토큰 상한 자체가 아님 |
 | Dictionary | `[]`. ASR 구문 목록과 미등장 단어 검사에 쓰는 고유명사 |
@@ -174,6 +175,7 @@ QA 승인은 편집 계획 GET의 `plan_hash`와 각 검사의 `review_hash`를 
 | short_count | 쇼츠 패턴이 제안하는 후보 수 상한(1~30, 기본 3). 다른 패턴은 항상 3개 |
 | orientation | `auto`(기본. 메인 영상이 가로면 1920×1080, 그 외 1080×1920) / `portrait` / `landscape` |
 | scene_descriptions / program_name / today_agenda | 화제 상시 표시 띠, 그 오른쪽 끝의 프로그램 이름(40자까지), 오프닝 직후 아젠다 표시 |
+| chapter_recap | 챕터 요약(기본 false). 각 챕터(30초 이상) 끝에 약 10초의 애니메이션 "지금까지의 정리" 보드(제목, 2~4개 요점의 도식, 한 문장 요약)를 넣는다. 그 챕터의 발화만으로 만들고 요점마다 발화 인용을 근거로 붙인다. 승인 전에는 내보낼 수 없다. 쇼츠에서는 사용하지 않는다 |
 | people_focus | bool. 가로 대화 영상에서 인물을 중심으로 맞춤(기본 false) |
 | audio_gap_cut / audio_gap_ids | 녹음이 끊긴 구간 처리. `keep`(기본) / `all` / `selected`(`audio_gap_ids`의 구간만) |
 | reuse_analysis | bool(기본 true). false면 같은 소재의 분석을 처음부터 다시 함 |

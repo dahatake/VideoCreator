@@ -1053,7 +1053,7 @@ async function project(id, showSettings = false) {
     : [selected];
   if (selectedIds.length && !selectedIds.includes(selected)) selected = selectedIds[0];
   const opts = { scope: saved.scope ?? 'balanced', bgm: saved.bgm ?? 'auto', use_shared_bgm: saved.use_shared_bgm ?? true, sfx: saved.sfx ?? true, tsukkomi: saved.tsukkomi ?? false, tsukkomi_style: ['auto', 'telop', 'card'].includes(saved.tsukkomi_style) ? saved.tsukkomi_style : 'auto', orientation: ['auto', 'portrait', 'landscape'].includes(saved.orientation) ? saved.orientation : 'auto', short: ['off', 'with', 'only'].includes(saved.short) ? saved.short : 'off', short_count: Number.isInteger(saved.short_count) && saved.short_count >= 1 && saved.short_count <= 30 ? saved.short_count : 3, series: saved.series ?? false, series_by: saved.series_by ?? 'parts', parts: saved.parts ?? 2, part_minutes: saved.part_minutes ?? 15,
-    opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, program_name: typeof saved.program_name === 'string' ? saved.program_name : '', today_agenda: saved.today_agenda ?? false, people_focus: saved.people_focus ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
+    opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, program_name: typeof saved.program_name === 'string' ? saved.program_name : '', today_agenda: saved.today_agenda ?? false, chapter_recap: saved.chapter_recap ?? false, people_focus: saved.people_focus ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
     speaker_introduction: saved.speaker_introduction ?? { enabled: false, asset_id: assets.find(a => a.media.width > 0)?.id ?? '', source_t: 0, duration: 4, people: [] },
     audio_gap_cut: ['keep', 'all', 'selected'].includes(saved.audio_gap_cut) ? saved.audio_gap_cut : 'keep', audio_gap_ids: Array.isArray(saved.audio_gap_ids) ? saved.audio_gap_ids : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
@@ -1354,6 +1354,8 @@ async function project(id, showSettings = false) {
           <label class="caption" id="programNameRow" style="margin-left:16px" ${opts.scene_descriptions ? '' : 'hidden'}>${trUi('sceneDescription.program')}<input type="text" class="native" id="programName" maxlength="40" style="display:block;width:100%;margin-top:4px" value="${esc(opts.program_name)}" placeholder="${trUi('sceneDescription.programPlaceholder')}"></label>
           ${field(trUi('agenda.title'), `<fluent-switch slot="input" id="todayAgendaSw" aria-describedby="todayAgendaHelp" ${opts.today_agenda ? 'checked' : ''}></fluent-switch>`)}
           <p class="caption" id="todayAgendaHelp">${trUi('agenda.help')}</p>
+          ${field(trUi('recap.title'), `<fluent-switch slot="input" id="chapterRecapSw" aria-describedby="chapterRecapHelp" ${opts.chapter_recap ? 'checked' : ''}></fluent-switch>`)}
+          <p class="caption" id="chapterRecapHelp">${trUi('recap.help')}</p>
           ${field(trUi('m203'), `<fluent-switch slot="input" id="tsukkomi" ${opts.tsukkomi ? 'checked' : ''}></fluent-switch>`)}
           <div class="stack" id="tsukkomiStyleBox" style="margin-left:16px" ${opts.tsukkomi ? '' : 'hidden'}>
             <span class="caption" id="tsukkomiStyleLabel">${trUi('m218')}</span>
@@ -1608,6 +1610,7 @@ async function project(id, showSettings = false) {
       trUi('m333', [unusedPack ?? (opts.scene_cards ? trUi('m330') : trUi('m041'))]),
       trUi('sceneDescription.summary', [opts.scene_descriptions ? (opts.program_name ? `${trUi('m330')} (${trUi('sceneDescription.programSummary', [opts.program_name])})` : trUi('m330')) : trUi('m041')]),
       trUi('agenda.summary', [opts.today_agenda ? trUi('m330') : trUi('m041')]),
+      trUi('recap.summary', [unusedPack ?? (opts.chapter_recap ? trUi('m330') : trUi('m041'))]),
       shortOnly && !shortPreset.telop.types.includes('tsukkomi') ? trUi('m326', [unusedPack]) :
         opts.tsukkomi ? trUi('m326', [shortOnly ? trUi('m177') : { telop: trUi('m177'), card: trUi('m325') }[opts.tsukkomi_style] ?? trUi('m169')]) : trUi('m327'),
     ].join(trUi('m329')));
@@ -1761,6 +1764,7 @@ async function project(id, showSettings = false) {
     clearTimeout(maskSaveTimer); maskSaveTimer = setTimeout(saveOpts, 250);
   });
   $('#todayAgendaSw').addEventListener('change', (e) => { opts.today_agenda = e.target.checked; saveOpts(); });
+  $('#chapterRecapSw').addEventListener('change', (e) => { opts.chapter_recap = e.target.checked; saveOpts(); });
   refreshSpeakerAvailability = wireSpeakerIntroduction($('#speakerIntroduction'), {
     value: opts.speaker_introduction, assets, esc, api, errorMessage, onChange: () => saveOpts(),
     landscape: () => {
@@ -2205,6 +2209,7 @@ function patternSummary(j, presets) {
   if (o.scene_cards) bits.push(trUi('m384')); if (o.tsukkomi) bits.push(trUi('m385', [{ telop: trUi('m177'), card: trUi('m325') }[o.tsukkomi_style] ?? trUi('m169')]));
   if (o.scene_descriptions) bits.push(o.program_name ? `${trUi('sceneDescription.title')} (${trUi('sceneDescription.programSummary', [o.program_name])})` : trUi('sceneDescription.title'));
   if (o.today_agenda) bits.push(trUi('agenda.title'));
+  if (o.chapter_recap) bits.push(trUi('recap.title'));
   if (o.speaker_introduction?.enabled) bits.push(trUi('speaker.summary', [o.speaker_introduction.people.length]));
   if (o.people_focus) bits.push(trUi('peopleFocus.label'));
   if (o.orientation === 'portrait') bits.push(trUi('out.portrait')); else if (o.orientation === 'landscape') bits.push(trUi('out.landscape'));
@@ -2256,7 +2261,7 @@ async function loadPatterns(projectId, presets) {
       await api(`/api/projects/${projectId}/generation-settings`, { method: 'PUT', body: {
         preset_id: base ? base.preset_ids[0] : kept.preset_id ?? 'P4', preset_ids: base ? [base.preset_ids[0]] : kept.preset_ids, short, short_count: o.short_count ?? kept.short_count ?? 3, scope: o.scope ?? 'balanced', bgm: o.bgm ?? 'auto', sfx: o.sfx ?? true, tsukkomi: !!o.tsukkomi, tsukkomi_style: o.tsukkomi_style ?? 'auto', orientation: o.orientation ?? 'auto',
         series: !!(o.parts || o.part_minutes), series_by: o.parts ? 'parts' : 'minutes', parts: o.parts ?? 2, part_minutes: o.part_minutes ?? 15,
-        opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, program_name: typeof o.program_name === 'string' ? o.program_name : '', today_agenda: !!o.today_agenda, speaker_introduction: o.speaker_introduction ?? null, people_focus: !!o.people_focus, mask_words: o.mask_words ?? [],
+        opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, program_name: typeof o.program_name === 'string' ? o.program_name : '', today_agenda: !!o.today_agenda, chapter_recap: !!o.chapter_recap, speaker_introduction: o.speaker_introduction ?? null, people_focus: !!o.people_focus, mask_words: o.mask_words ?? [],
         audio_gap_cut: ['keep', 'all', 'selected'].includes(o.audio_gap_cut) ? o.audio_gap_cut : 'keep', audio_gap_ids: o.audio_gap_ids ?? [],
         make_engage_image: o.make_engage_image ?? false, engage_image_deployment: o.engage_image_deployment ?? '' } });
       derivedFrom = { project: projectId, job: x.job.id };
@@ -2785,11 +2790,11 @@ async function review(epId) {
   const typeLabel = { caption: trUi('m508'), emphasis: trUi('m509'), hook: trUi('m510'), headline: trUi('m511'), tsukkomi: trUi('m512'), sfx: trUi('m513'), counter: trUi('m514') };
   const width = (s) => [...s].reduce((a, c) => a + (c.charCodeAt(0) < 0x2e80 || (c.charCodeAt(0) >= 0xff61 && c.charCodeAt(0) <= 0xffdc) ? 0.5 : 1), 0);
   // body time → time in the rendered video (mirrors Planning.InsertMap: inserts push later content back)
-  const kindOrder = { opening: 0, speaker: 1, card: 2, closing: 3 };
+  const kindOrder = { opening: 0, speaker: 1, recap: 2, card: 3, closing: 4 };
   const active = () => (plan.inserts ?? []).filter(i => i.enabled && i.duration > 0).sort((a, b) => a.at - b.at || kindOrder[a.kind] - kindOrder[b.kind]);
   const finalT = (t, end = false) => t + active().filter(i => i.at < t - 1e-3 || (!end && i.at <= t + 1e-3)).reduce((a, i) => a + i.duration, 0);
   const insertStart = (ins) => { let off = 0; for (const i of active()) { if (i.id === ins.id) break; off += i.duration; } return ins.at + off; };
-  const insertName = { opening: trUi('m255'), speaker: trUi('speaker.title'), closing: trUi('m256'), card: trUi('m384') };
+  const insertName = { opening: trUi('m255'), speaker: trUi('speaker.title'), closing: trUi('m256'), card: trUi('m384'), recap: trUi('recap.name') };
   const llmDest = (await api('/api/settings').catch(() => null))?.transmission?.llm_destination ?? null;
   if (gone()) return;
   let lastRepair = null, repairing = false, approvingQa = false, optimizing = null, lastOpt = null;
@@ -2800,7 +2805,7 @@ async function review(epId) {
   // one list for telops and inserts; the type switches turn a whole type on/off (tsukkomi = overlay telops + pause cards)
   const isTsukkomiCard = (i) => i.kind === 'card' && i.id.startsWith('tsukkomi');
   const groupOf = (i) => isTsukkomiCard(i) ? 'tsukkomi' : i.kind;
-  const filterTypes = ['caption', 'emphasis', 'headline', 'counter', 'sfx', 'tsukkomi', 'opening', 'speaker', 'card', 'closing'];
+  const filterTypes = ['caption', 'emphasis', 'headline', 'counter', 'sfx', 'tsukkomi', 'opening', 'speaker', 'card', 'recap', 'closing'];
   const textSearchState = { query: '', replacement: '', matchCase: false, last: null, result: null };
   const textSearchMarkup = () => `<div class="telop-search row" role="search" aria-label="${trUi('textSearch.label')}">
       <label class="caption">${trUi('textSearch.find')}<input class="native" id="telopFind" type="search" value="${esc(textSearchState.query)}"></label>
@@ -2830,11 +2835,18 @@ async function review(epId) {
       </tbody></table></section>`;
   };
   const itemsOf = (type) => [...plan.telops.filter(t => t.type === type), ...(plan.inserts ?? []).filter(i => groupOf(i) === type)];
+  // chapter recap: the diagram's points, each with the transcript words it rests on and the Decision model's support score
+  const recapLayoutName = { flow: trUi('recap.layout.flow'), list: trUi('recap.layout.list'), cause: trUi('recap.layout.cause'), compare: trUi('recap.layout.compare') };
+  const recapVerifier = (i) => i.recap?.verifier ? trUi('recap.verifier', [i.recap.verifier]) : (i.recap ? trUi('recap.unverified') : '');
+  const recapScore = (v) => v == null ? '-' : Number(v).toFixed(2);
+  const recapDetails = (i) => !i.recap ? '' : `<details class="recap-details"><summary class="caption">${trUi('recap.detail', [esc(i.recap.title), recapLayoutName[i.recap.layout] ?? esc(i.recap.layout), i.recap.points.length, recapScore(i.recap.summary_support)])}</summary>
+      <ol class="caption">${i.recap.points.map(p => `<li><b>${esc(p.text)}</b> <span class="${p.support != null && p.support < 0.6 ? 'warn' : ''}">(${trUi('recap.support', [recapScore(p.support)])})</span><br>${trUi('recap.evidence', [esc(p.evidence)])}</li>`).join('')}</ol></details>`;
   const insertRow = (i) => {
     const start = insertStart(i), end = start + Number(i.duration), name = isTsukkomiCard(i) ? trUi('m512') : insertName[i.kind] ?? i.kind;
     const file = (i.path ?? '').split(/[\\/]/).pop();
     const notes = i.kind === 'card'
       ? [isTsukkomiCard(i) ? trUi('m515') : '', i.path ? trUi('m516', [file]) : '', trUi('m517', [Number(i.duration).toFixed(1)]), i.text_source === 'ai' ? trUi('m518') : ''].filter(Boolean)
+      : i.kind === 'recap' ? [trUi('m517', [Number(i.duration).toFixed(1)]), i.text_source === 'ai' ? trUi('m518') : '', recapVerifier(i)].filter(Boolean)
       : [file, trUi('m519', [Number(i.duration).toFixed(1)])];
     return `<tr class="insert ${i.enabled ? '' : 'off'}" data-insert="${esc(i.id)}">
       <td><div class="row telop-actions">${i.approved || !i.text ? '' : `<fluent-button size="small" data-approve-card="${esc(i.id)}">${trUi('m524')}</fluent-button>`}<fluent-switch class="ins-en" data-id="${esc(i.id)}" ${i.enabled ? 'checked' : ''} aria-label="${trUi('m525', [esc(name), esc(i.id)])}"></fluent-switch></div></td>
@@ -2842,8 +2854,9 @@ async function review(epId) {
       <td>${i.enabled ? `<button class="timestamp-seek" type="button" data-time="${start.toFixed(3)}" aria-label="${trUi('m520', [start.toFixed(1), end.toFixed(1), esc(name)])}">${start.toFixed(1)}–${end.toFixed(1)}</button>` : `<span class="caption">${trUi('m521')}</span>`}</td>
       <td>${i.kind === 'card' ? `<input class="card-text" data-id="${esc(i.id)}" value="${esc(i.text)}" maxlength="20" aria-label="${trUi('m523', [esc(name), esc(i.id)])}" placeholder="${i.path ? trUi('m522') : ''}">` : ''}
         ${i.kind === 'speaker' ? `<p>${esc(i.text)}<br>${esc(i.speaker_title)}</p>` : ''}
+        ${i.kind === 'recap' ? `<input class="card-text" data-id="${esc(i.id)}" value="${esc(i.text)}" maxlength="60" aria-label="${trUi('recap.summaryAria', [esc(i.id)])}">${recapDetails(i)}` : ''}
         <p class="caption insert-notes">${esc(notes.join(' · '))}</p></td>
-      <td>${i.kind === 'card' ? [...(i.text ?? '')].length : ''}</td><td></td></tr>`;
+      <td>${i.kind === 'card' ? [...(i.text ?? '')].length : i.kind === 'recap' ? width(i.text ?? '') : ''}</td><td></td></tr>`;
   };
 
   // ---- BGM: scene-by-scene music and the level automation (Planning.BgmPlanner) ----
@@ -2953,7 +2966,7 @@ async function review(epId) {
     const displayQa = qa.map(localizeQa);
     const reviewed = qa.filter(q => q.status !== 'not_run' && q.review_hash);
     const pending = reviewed.filter(q => !q.review_approval);
-    const pendingContent = plan.telops.some(t => !t.approved) || (plan.inserts ?? []).some(i => i.kind === 'card' && !i.approved)
+    const pendingContent = plan.telops.some(t => !t.approved) || (plan.inserts ?? []).some(i => (i.kind === 'card' || i.kind === 'recap') && !i.approved)
       || (plan.ticker?.items ?? []).some(i => !i.approved) || approval?.stale;
     const approvalControl = (q) => q.status === 'not_run' || !q.review_hash ? '' : `<div class="row qa-approval">
       <span class="caption">${q.review_approval ? trUi('m578', [esc(formatDate(q.review_approval.at))]) : trUi('m473')}</span>
@@ -3318,6 +3331,7 @@ async function review(epId) {
     return `${inspHead(name, groupOf(i), `<span class="caption">${esc(i.id)}</span>`)}
       <p class="caption">${on ? trUi('insp.range', [tc(start), tc(start + Number(i.duration)), Number(i.duration).toFixed(2)]) : trUi('insp.insertOff', [tc(start)])}</p>
       ${i.kind === 'card' ? inspText(trUi('m656'), 'insp-card', i.text, 20, i.path ? trUi('m522') : '') : ''}
+      ${i.kind === 'recap' ? `${inspText(trUi('recap.summaryLabel'), 'insp-card', i.text, 40, '')}${recapDetails(i)}` : ''}
       ${i.kind === 'speaker' ? `<p>${esc(i.text)}<br>${esc(i.speaker_title)}</p>` : ''}
       ${file ? `<p class="caption">${esc(file)}</p>` : ''}
       <div class="row">${i.approved || !i.text ? '' : `<fluent-button size="small" appearance="primary" id="inspApproveCard">${trUi('m524')}</fluent-button>`}
@@ -3394,7 +3408,7 @@ async function review(epId) {
   });
 
   const draw = () => {
-    const unapprovedText = plan.telops.some(t => t.enabled && !t.approved) || active().some(i => i.kind === 'card' && i.text && !i.approved);
+    const unapprovedText = plan.telops.some(t => t.enabled && !t.approved) || active().some(i => (i.kind === 'card' || i.kind === 'recap') && i.text && !i.approved);
     const hardFail = qa.some(q => q.check_id.startsWith('H-') && q.status === 'fail'
       && !(q.check_id === 'H-08' && approval?.stale && !unapprovedText));
     const maxW = capStyle.max_chars_per_line ?? 14, maxCps = capStyle.max_cps ?? 6, maxLines = capStyle.max_lines ?? 1;
@@ -3468,7 +3482,7 @@ async function review(epId) {
         ${qaPanel(panelOpen('.qa-panel'))}
         <details class="card review-panel telop-panel" ${panelOpen('.telop-panel')}>
           <summary><h2>${trUi('m653')}</h2></summary>
-          <div class="row telop-bulk">${plan.telops.some(t => t.type === 'tsukkomi' && !t.approved) || (plan.inserts ?? []).some(i => isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveAll">${trUi('m635')}</fluent-button>` : ''}${(plan.inserts ?? []).some(i => i.kind === 'card' && !isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveCards">${trUi('m636')}</fluent-button>` : ''}${optBtn('telops')}</div>
+          <div class="row telop-bulk">${plan.telops.some(t => t.type === 'tsukkomi' && !t.approved) || (plan.inserts ?? []).some(i => isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveAll">${trUi('m635')}</fluent-button>` : ''}${(plan.inserts ?? []).some(i => (i.kind === 'card' || i.kind === 'recap') && !isTsukkomiCard(i) && i.text && !i.approved) ? `<fluent-button size="small" id="approveCards">${trUi('m636')}</fluent-button>` : ''}${optBtn('telops')}</div>
           ${textSearchMarkup()}
           <div class="row">${filterTypes.filter(t => itemsOf(t).length || ['caption', 'emphasis', 'headline'].includes(t)).map(t => field(typeLabel[t], `<fluent-switch slot="input" data-type="${t}" ${itemsOf(t).some(x => x.enabled) || !itemsOf(t).length ? 'checked' : ''}></fluent-switch>`)).join('')}</div>
           <p class="caption">${trUi('m654', [maxW, maxLines > 1 ? trUi('m637', [maxLines]) : '', maxCps])}</p>

@@ -263,6 +263,7 @@ public static partial class AssWriter
         ass = AddSceneDescriptions(ass, plan, p, layout, agenda);
         ass = AddAgenda(ass, plan, agenda);
         ass = AddSpeakerIntroductions(ass, plan);
+        ass = AddRecaps(ass, plan);
         ass = AddDemo(ass, plan, layout);
         var font = FontFor(plan.Language);
         return string.Join("\n", ass.Split('\n').Select(line => line.StartsWith("Style:", StringComparison.Ordinal)

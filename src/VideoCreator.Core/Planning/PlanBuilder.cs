@@ -11,7 +11,7 @@ public sealed record PlanRequest(
     IReadOnlyDictionary<string, List<FaceSample>> Faces, BgmTrack? Bgm, IHighlightSelector? Llm,
     IReadOnlyList<Interval>? OverrideSegments = null, IReadOnlyList<Interval>? Bursts = null, SeriesPart? Part = null, BrandKit? Kit = null, ScreenContext? Screen = null,
     IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null, IReadOnlyList<SourceAsset>? IntroductionAssets = null,
-    IReadOnlyDictionary<string, SpeakerFaceMap>? SpeakerFaces = null);
+    IReadOnlyDictionary<string, SpeakerFaceMap>? SpeakerFaces = null, IHighlightSelector? RecapLlm = null, IDecisionScorer? Decision = null);
 
 /// <summary>Candidate → EditPlan. Dispatches on preset.Planner, then reframes, adds telops, BGM and SFX (PRD FR-SOL, FR-SWT, FR-SPD, FR-BGM, FR-AUD).</summary>
 public static class PlanBuilder
@@ -272,6 +272,11 @@ public static class PlanBuilder
             catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add("場面転換カードのツッコミの生成に失敗しました（定型の文を使います）: " + ex.Message); }
         }
         if (maskWords.Count > 0) inserts = inserts.Select(i => i with { Text = Masking.MaskText(i.Text, maskWords) }).ToList();
+        var sceneChapters = r.Job.Options.SceneDescriptions || r.Job.Options.TodayAgenda || r.Job.Options.ChapterRecap && !p.Short
+            ? SceneDescriptionPlanner.Build(packed, telopTr, sig, series, r.Candidate.Headline, maskWords, notes) : null;
+        // the same chapters as the agenda / scene descriptions; recaps are already masked, so they are added after the card text pass
+        if (r.Job.Options.ChapterRecap && !p.Short && sceneChapters != null)
+            await ChapterRecapPlanner.AddAsync(packed, inserts, sceneChapters, telopTr, canvas, p.Audio.BgmDb, maskWords, r.RecapLlm ?? r.Llm, r.Decision, notes, ct);
         if (maskWords.Count > 0 && series != null)
             series = series with { SeriesTitle = Masking.MaskText(series.SeriesTitle, maskWords), Chapters = series.Chapters.Select(c => c with { Title = Masking.MaskText(c.Title, maskWords) }).ToList() };
         var headlines = telops.Where(t => t.Type == TelopType.Headline && !TelopGrounding.IsSeriesStructure(t, series)).ToList();
@@ -305,8 +310,7 @@ public static class PlanBuilder
             audio = BgmPlanner.Build(audio, packed, inserts, series, tr, sig, bursts, bgmMode, bgmPool, audio.BgmPhase, p.Audio.BgmGapLu, p.Audio.BgmSpeechLd, notes);
             audio = BgmPlanner.Recompute(audio, inserts, packed.Sum(c => c.Length), id => bgmPool.FirstOrDefault(t => t.Id == id));
         }
-        var scenes = r.Job.Options.SceneDescriptions || r.Job.Options.TodayAgenda
-            ? SceneDescriptionPlanner.Build(packed, telopTr, sig, series, r.Candidate.Headline, maskWords, notes) : null;
+        var scenes = r.Job.Options.SceneDescriptions || r.Job.Options.TodayAgenda ? sceneChapters : null;
         // The agenda lists the same scenes, so it shows the same grounded summaries instead of raw transcript-derived headings.
         var summaries = scenes != null
             ? await SceneDescriptionPlanner.DescribeAsync(scenes, packed, telopTr, maskWords, r.Llm, notes, ct) : null;

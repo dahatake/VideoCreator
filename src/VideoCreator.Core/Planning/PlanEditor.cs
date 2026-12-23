@@ -52,7 +52,7 @@ public static partial class PlanEditor
                 "approve_card" => UpdateInsert(plan, op.Target ?? throw new ArgumentException("target required"), i => i with { Approved = true }, "approve_card", null, "true"),
                 "approve_all_cards" => plan with
                 {
-                    Inserts = plan.Inserts.Select(i => i.Kind == "card" ? i with { Approved = true } : i).ToList(),
+                    Inserts = plan.Inserts.Select(i => i.IsFreeze ? i with { Approved = true } : i).ToList(),
                     Provenance = plan.Provenance with { Edits = [.. plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "approve_all_cards", "cards", null, "true")] },
                 },
                 "approve_ticker" => UpdateTicker(plan, op.Target ?? throw new ArgumentException("target required"), i => i with { Approved = true }, "approve_ticker", "true"),
@@ -82,12 +82,12 @@ public static partial class PlanEditor
 
     static EditPlan ApproveAllReviewItems(EditPlan plan)
     {
-        if (plan.Telops.All(t => t.Approved) && plan.Inserts.All(i => i.Kind != "card" || i.Approved)
+        if (plan.Telops.All(t => t.Approved) && plan.Inserts.All(i => !i.IsFreeze || i.Approved)
             && (plan.Ticker?.Items.All(i => i.Approved) ?? true)) return plan;
         return plan with
         {
             Telops = plan.Telops.Select(t => t.Approved ? t : t with { Approved = true }).ToList(),
-            Inserts = plan.Inserts.Select(i => i.Kind == "card" && !i.Approved ? i with { Approved = true } : i).ToList(),
+            Inserts = plan.Inserts.Select(i => i.IsFreeze && !i.Approved ? i with { Approved = true } : i).ToList(),
             Ticker = plan.Ticker is { } ticker ? ticker with { Items = ticker.Items.Select(i => i.Approved ? i : i with { Approved = true }).ToList() } : null,
             Provenance = plan.Provenance with { Edits = [.. plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "approve_all_review_items", "review", null, "true")] },
         };
@@ -201,8 +201,15 @@ public static partial class PlanEditor
     static EditPlan ReplaceCardText(EditPlan plan, string target, string text)
     {
         text = text.Replace("\r", "").Replace("\n", " ").Trim();
-        if (text.Length > MaxCardTextLength) throw new ArgumentException($"カードの文字は{MaxCardTextLength}文字以内にしてください（2〜3秒で読める長さ）");
         var old = plan.Inserts.FirstOrDefault(i => i.Id == target);
+        if (old?.Kind == "recap")
+        {
+            // the recap's summary sentence: the user's own wording, shown as the board's bottom line
+            if (text.Length == 0 || JapaneseText.DisplayWidth(text) > ChapterRecapPlanner.MaxSummaryWidth)
+                throw new ArgumentException($"章のまとめの文は空にせず、全角換算{ChapterRecapPlanner.MaxSummaryWidth}字以内にしてください");
+            return UpdateInsert(plan, target, i => i with { Text = text, TextSource = "user", Approved = true }, "replace_card_text", old.Text, text);
+        }
+        if (text.Length > MaxCardTextLength) throw new ArgumentException($"カードの文字は{MaxCardTextLength}文字以内にしてください（2〜3秒で読める長さ）");
         if (old?.Kind != "card") throw new KeyNotFoundException($"card {target} not found");
         // text the user typed is the user's own words: no AI approval needed (an emptied text leaves an image-only / silent still)
         return UpdateInsert(plan, target, i => i with { Text = text, TextSource = "user", Approved = true }, "replace_card_text", old.Text, text);
@@ -252,7 +259,7 @@ public static partial class PlanEditor
         static bool Tsukkomi(Insert i) => i.Kind == "card" && i.Id.StartsWith("tsukkomi", StringComparison.Ordinal);
         Func<Insert, bool>? insert = type switch
         {
-            "opening" or "closing" or "speaker" => i => i.Kind == type,
+            "opening" or "closing" or "speaker" or "recap" => i => i.Kind == type,
             "card" => i => i.Kind == "card" && !Tsukkomi(i),
             "tsukkomi" => Tsukkomi,
             _ => null,
@@ -298,6 +305,11 @@ public static partial class PlanEditor
                 ? previous.Inserts.FirstOrDefault(o => o.Kind == "card" && o.SourceT is double a && i.SourceT is double b && Math.Abs(a - b) < 0.5)
                 : previous.Inserts.FirstOrDefault(o => o.Id == i.Id);
             if (old == null) return i;
+            // a recap is kept only while its chapter's speech is unchanged (a recap of other words would no longer be grounded)
+            if (i.Kind == "recap")
+                return old.Kind == "recap" && old.Recap is { } r && i.Recap is { } n && r.Sources.SequenceEqual(n.Sources)
+                    ? i with { Text = old.Text, TextSource = old.TextSource, Approved = old.Approved, Enabled = old.Enabled, Recap = r with { Chapter = n.Chapter } }
+                    : i with { Enabled = old.Enabled };
             return i.Kind == "card" && (old.TextSource == "user" || old.TextSource == "ai" && old.Approved)
                 ? i with { Text = old.Text, TextSource = old.TextSource, Approved = old.Approved, Enabled = old.Enabled }
                 : i with { Enabled = old.Enabled };

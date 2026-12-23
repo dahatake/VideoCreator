@@ -191,6 +191,14 @@ public sealed class Runtime
     public ITextEmbedder? Embedder => LlmProvider == "azure-openai" && Foundry is { } f && TryEndpoint(f) != null && !string.IsNullOrWhiteSpace(f.EmbeddingDeployment) && (!f.UsesKey || f.ApiKey != null)
         ? FoundryEmbedder(f) : null;
 
+    /// <summary>Writes chapter recaps: <see cref="LlmOptions.RecapDeployment"/> (e.g. Model Router) on the same Foundry resource, else the main chat model.</summary>
+    public IHighlightSelector? RecapLlm => LlmProvider == "azure-openai" && !string.IsNullOrWhiteSpace(_o.Llm.RecapDeployment) && Foundry is { } f && TryEndpoint(f) != null && (!f.UsesKey || f.ApiKey != null)
+        ? FoundrySelector(f with { Deployment = _o.Llm.RecapDeployment.Trim() }) : Llm;
+
+    /// <summary>Microsoft Decision on the same Foundry resource; checks that each recap is supported by its chapter's speech. Null = not configured.</summary>
+    public IDecisionScorer? Decision => LlmProvider == "azure-openai" && !string.IsNullOrWhiteSpace(_o.Llm.DecisionDeployment) && Foundry is { } f && TryEndpoint(f) is { } endpoint && (!f.UsesKey || f.ApiKey != null)
+        ? new FoundryDecisionScorer(endpoint, _o.Llm.DecisionDeployment.Trim(), f, Credential, _http, TimeSpan.FromSeconds(60)) : null;
+
     /// <summary>Free bytes on the drive of a folder (tests replace it to simulate a full drive).</summary>
     internal Func<string, long?> FreeSpace { get; set; } = DiskSpace.Free;
 
@@ -223,6 +231,7 @@ public sealed class Runtime
     public PipelineRunner CreateRunner() => new(new PipelineServices
     {
         Ff = Ff, Store = Store, Presets = Presets, DataDir = _o.ResolvedDataDir, Asr = Asr, AsrForLanguage = AsrForLanguage, Llm = Llm, Embedder = Embedder, Dictionary = _o.Dictionary, SelectionCharBudget = _o.Llm.SingleCallCharBudget,
+        RecapLlm = RecapLlm, Decision = Decision,
         Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, AudioRepairer = AudioRepairer, ImageGenerator = ImageGenerator,
         ResolveImageDeployment = legacy => !string.IsNullOrWhiteSpace(Foundry?.ImageDeployment) ? Foundry.ImageDeployment.Trim() : legacy,
     });

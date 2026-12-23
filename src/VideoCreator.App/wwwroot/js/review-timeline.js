@@ -6,7 +6,7 @@ import { trUi } from './i18n.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EPS = 1e-3;
-const ORDER = { opening: 0, speaker: 1, card: 2 };
+const ORDER = { opening: 0, speaker: 1, recap: 2, card: 3 };
 export const MIN_TELOP_SEC = 0.3; // PlanEditor.MinTelopSec
 const MAX_PPS = 240;
 const TICK_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
@@ -20,7 +20,7 @@ export const timecode = (t, fps = 30) => {
 
 /** Planning.InsertMap: body time ↔ rendered-file time. */
 export function insertMap(inserts) {
-  const active = (inserts ?? []).filter(i => i.enabled && i.duration > 0).sort((a, b) => a.at - b.at || (ORDER[a.kind] ?? 3) - (ORDER[b.kind] ?? 3));
+  const active = (inserts ?? []).filter(i => i.enabled && i.duration > 0).sort((a, b) => a.at - b.at || (ORDER[a.kind] ?? 4) - (ORDER[b.kind] ?? 4));
   // a start exactly at an insert plays after it; an end there plays before it
   const toFinal = (t, end = false) => t + active.reduce((a, i) => a + (i.at < t - EPS || (!end && i.at <= t + EPS) ? i.duration : 0), 0);
   const startOf = (ins) => { let off = 0; for (const i of active) { if (i.id === ins.id) break; off += i.duration; } return ins.at + off; };
@@ -114,7 +114,7 @@ export function buildTimeline(plan, ctx) {
   for (const i of plan.inserts ?? []) {
     const on = i.enabled && i.duration > 0, s = on ? startOf(i) : toFinal(i.at), e = on ? s + i.duration : s;
     const name = ctx.insertName(i), finding = flagged.get(`insert:${i.id}`);
-    const unapproved = i.kind === 'card' && i.text && !i.approved;
+    const unapproved = (i.kind === 'card' || i.kind === 'recap') && i.text && !i.approved;
     v1.push({ key: `insert:${i.id}`, kind: 'insert', id: i.id, start: s, end: e, min: on ? 2 : 10, off: !on,
       cls: `ins-${ctx.insertGroup(i)}${on ? '' : ' notch'}${unapproved ? ' unapproved' : ''}${finding ? ` has-${finding}` : ''}`,
       label: i.text ? `${name} ${i.text}` : name,

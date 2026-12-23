@@ -48,6 +48,10 @@ public sealed class LlmOptions
     public string EmbeddingDeployment { get; set; } = "text-embedding-3-large";
     /// <summary>Optional Microsoft Foundry image deployment used to create the Viva Engage banner.</summary>
     public string ImageDeployment { get; set; } = "";
+    /// <summary>Chat deployment that writes chapter recaps (「ここまでのまとめ」), e.g. "model-router". Empty = the main <see cref="Deployment"/>. Microsoft Foundry only.</summary>
+    public string RecapDeployment { get; set; } = "";
+    /// <summary>Microsoft Decision deployment that checks each recap against the chapter's speech (e.g. "decision-1.1"). Empty = no automatic check. Microsoft Foundry only.</summary>
+    public string DecisionDeployment { get; set; } = "";
     public string? TenantId { get; set; }
     public string? CopilotCliPath { get; set; }
     public string? CopilotModel { get; set; }

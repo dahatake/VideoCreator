@@ -41,7 +41,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       seek.value = max === null || !Number.isFinite(value.source_t) ? 0 : Math.max(0, Math.min(max, value.source_t));
     }
     for (const id of ['#speakerEarlier', '#speakerLater']) if ($(id)) $(id).disabled = max === null;
-    if ($('#speakerDetect')) $('#speakerDetect').disabled = !!detecting || !value.enabled || max === null;
+    if ($('#speakerDetectPeople')) $('#speakerDetectPeople').disabled = !!detecting || !value.enabled || max === null;
     if (find) {
       find.disabled = (!search || search.frameOnly) && !canSearch();
       find.textContent = search && !search.frameOnly ? trUi('speaker.cancelSearch') : trUi('speaker.findScene');
@@ -262,7 +262,7 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       <div id="speakerFields" class="stack" ${value.enabled ? '' : 'hidden'}>
         <p class="caption">${trUi('speaker.help')}</p>
         <label>${trUi('speaker.source')} <select id="speakerSource" class="native"><option value="">${trUi('speaker.choose')}</option>${videos.map(a => `<option value="${esc(a.id)}" ${value.asset_id === a.id ? 'selected' : ''}>${esc(a.path.split(/[\\/]/).pop())}</option>`).join('')}</select></label>
-        <button id="speakerDetect" type="button" class="native">${trUi('speaker.detect')}</button>
+        <button id="speakerDetectPeople" type="button" class="native">${trUi('speaker.detect')}</button>
         <p class="caption">${trUi('speaker.detectHelp')}</p>
         <p id="speakerDetectMsg" class="caption" role="status"></p>
         <div class="row"><label>${trUi('speaker.time')} <input id="speakerTime" class="native" type="number" min="0" step="0.001" value="${esc(value.source_t)}"></label>
@@ -347,12 +347,14 @@ export function wireSpeakerIntroduction(root, { value, assets, esc, onChange, la
       if ($('#speakerTime').getAttribute('aria-invalid') === 'true') $('#speakerFrameMsg').textContent = trUi('speaker.invalidTime');
       else loadFrame();
     }
-    else if (button.id === 'speakerDetect') detectPeople();
-    else if (button.id === 'speakerFind') {
-      if (search?.frameOnly === false) {
+    else if (button.id === 'speakerDetectPeople') detectPeople();
+    else if (button.id === 'speakerFind' || button.id === 'speakerDetect') {
+      const frameOnly = button.id === 'speakerDetect';
+      if (search?.frameOnly === frameOnly) {
         cancelSearch();
-        $('#speakerSearchMsg').textContent = trUi('speaker.searchCancelled');
-      } else findScene(false);
+        $(frameOnly ? '#speakerRegionMsg' : '#speakerSearchMsg').textContent =
+          frameOnly ? trUi('speaker.regionsCancelled') : trUi('speaker.searchCancelled');
+      } else findScene(frameOnly);
     } else if (button.id === 'speakerUseScene' && candidate && candidate.signature === searchSignature()) {
       const time = candidate.time;
       setTime(time);

@@ -30,6 +30,7 @@
 | Llm.Provider | `azure-openai`。可选 `azure-openai` / `copilot` / `none` |
 | Llm.Endpoint / Deployment | 空 / `gpt-chat-latest`。填写自己的部署名称 |
 | Llm.EmbeddingDeployment / ImageDeployment | `text-embedding-3-large` / 空。前者是系列分割时查找话题转换处的嵌入（为空则只按词汇判断），后者是生成 Viva Engage 横幅图像的图像部署（可选） |
+| Llm.RecapDeployment / DecisionDeployment | 空 / 空。前者是编写章节小结（到这里的小结）的聊天部署（例 `model-router`，为空则使用主 Deployment），后者是以概率判定每个小结是否仅凭该章节发言即可支撑的 Microsoft Decision 部署（例 `decision-1.1`，为空则不自动检查，由人在批准时确认）。仅限 Microsoft Foundry |
 | Llm.CopilotCliPath / CopilotModel | 未指定时检测 CLI／使用默认模型 |
 | Llm.SingleCallCharBudget | `12000`。标准分块判断的字符量，不是令牌上限本身 |
 | Dictionary | `[]`。用于 ASR 短语列表和未出现词检查的专有名词 |
@@ -174,6 +175,7 @@ QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_ha
 | short_count | 短视频模式提出的候选数上限（1～30，默认 3）。其他模式始终为 3 个 |
 | orientation | `auto`（默认。主视频为横向时 1920×1080，否则 1080×1920）/ `portrait` / `landscape` |
 | scene_descriptions / program_name / today_agenda | 常驻话题条、其右端的节目名称（最多 40 字）、片头后显示议程 |
+| chapter_recap | 章节小结（默认 false）。在每个章节（30 秒以上）结尾加入约 10 秒带动画的“到这里的小结”看板（标题、2～4 个要点的图示、一句话总结）。仅根据该章节的发言生成，每个要点都附有发言原文引用作为依据。批准前无法导出。短视频不使用 |
 | people_focus | bool。横向对话视频中以人物为中心（默认 false） |
 | audio_gap_cut / audio_gap_ids | 录音中断处的处理：`keep`（默认）/ `all` / `selected`（仅 `audio_gap_ids` 中的） |
 | reuse_analysis | bool（默认 true）。false 时从头重新分析同一素材 |

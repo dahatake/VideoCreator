@@ -111,6 +111,8 @@ public sealed class QaEngine(FFmpeg ff)
             .Concat(plan.Inserts.Where(i => i.Enabled && i.Kind == "card" && i.Text.Length > 0).Select(i => (id: i.Id, claims:
                 i.TextSource == "fixed" && Enumerable.Range(0, 4).Any(k => i.Text == InsertPlanner.FixedPhrase(plan.Language, k)) ? new List<string>()
                 : claimsSource.Ungrounded(i.Text, TsukkomiService.ReactionWords), item: (Func<string, QaItem>)(d => InsertItem(i, d)))))
+            .Concat(plan.Inserts.Where(i => i.Enabled && i.Kind == "recap").Select(i => (id: i.Id, claims:
+                RecapTexts(i).SelectMany(text => claimsSource.Ungrounded(text)).Distinct().ToList(), item: (Func<string, QaItem>)(d => InsertItem(i, d)))))
             .Where(x => x.claims.Count > 0).ToList();
         var ungrounded = ungroundedHits.SelectMany(x => x.claims.Select(c => $"{x.id}:{c}")).ToList();
         res.Add(new("H-07", ungrounded.Count == 0 ? QaStatus.Pass : QaStatus.Fail, ungrounded.Count == 0 ? "0" : string.Join(", ", ungrounded), "0 ungrounded claims", "テロップの未出現語（内容の忠実性は別途確認）")
@@ -129,6 +131,7 @@ public sealed class QaEngine(FFmpeg ff)
 
         var unapprovedItems = plan.Telops.Where(t => t.Enabled && !t.Approved).Select(t => TelopItem(t, "未承認"))
             .Concat(plan.Inserts.Where(i => i.Enabled && i.Kind == "card" && i.Text.Length > 0 && !i.Approved).Select(i => InsertItem(i, "未承認のカード")))
+            .Concat(plan.Inserts.Where(i => i.Enabled && i.Kind == "recap" && !i.Approved).Select(i => InsertItem(i, "未承認の章のまとめ（章の発話と照合して承認してください）")))
             .Concat(p.HasTelop("ticker") ? (plan.Ticker?.Items ?? []).Where(i => i.Enabled && !i.Approved).Select(i => new QaItem(i.Id, "ticker", "未承認の速報項目（出典を確認して承認してください）")) : []).ToList();
         var unapproved = unapprovedItems.Count;
         bool staleApproval = ctx.Approval != null && ctx.Approval.PlanHash != hash;
@@ -173,7 +176,7 @@ public sealed class QaEngine(FFmpeg ff)
         // S-08 禁則: every displayed caption line (incl. hand edits) obeys JIS X 4051 line-start/line-end rules, and a caption never starts with a particle/auxiliary of the previous caption
         var kinsoku = caps.Select(t => (t, why: cc.Kinsoku(t, caps))).Where(x => x.why != null).ToList();
         var otherKinsoku = plan.Telops.Where(t => t.Enabled && t.Type != TelopType.Caption).Select(t => (t, why: CaptionChecks.EdgeKinsoku(t.Text))).Where(x => x.why != null).ToList();
-        var cardKinsoku = plan.Inserts.Where(i => i.Enabled && i.Kind == "card").Select(i => (i, why: CaptionChecks.EdgeKinsoku(i.Text))).Where(x => x.why != null).ToList();
+        var cardKinsoku = plan.Inserts.Where(i => i.Enabled && i.IsFreeze).Select(i => (i, why: CaptionChecks.EdgeKinsoku(i.Text))).Where(x => x.why != null).ToList();
         int kinsokuCount = kinsoku.Count + otherKinsoku.Count + cardKinsoku.Count;
         res.Add(new("S-08", kinsokuCount == 0 ? QaStatus.Pass : QaStatus.Warn, kinsokuCount == 0 ? "ok" : string.Join(", ", kinsoku.Select(x => $"{x.t.Id} {x.why}").Concat(otherKinsoku.Select(x => $"{x.t.Id} {x.why}")).Concat(cardKinsoku.Select(x => $"{x.i.Id} {x.why}")).Take(3)), "行頭・行末の禁則を守る", "字幕の禁則")
             { Items = kinsoku.Select(x => TelopItem(x.t, x.why!)).Concat(otherKinsoku.Select(x => TelopItem(x.t, x.why!))).Concat(cardKinsoku.Select(x => InsertItem(x.i, x.why!))).ToList() });
@@ -392,6 +395,10 @@ public sealed class QaEngine(FFmpeg ff)
         var spread = telops.OrderBy(t => t.Start).Where((_, i) => i % step == 0);
         return widest.Concat(spread).Concat(telops.Where(t => t.Type != TelopType.Caption).Take(MaxSafeZoneSamples / 4)).Distinct().OrderBy(t => t.Start).ToList();
     }
+
+    /// <summary>Every string a chapter recap shows: title, summary sentence and diagram points.</summary>
+    static IEnumerable<string> RecapTexts(Insert i) =>
+        new[] { i.Recap?.Title ?? "", i.Text }.Concat(i.Recap?.Points.Select(p => p.Text) ?? []).Where(s => s.Length > 0);
 
     /// <summary>H-05 measured: render the telop layer alone (half resolution, 10 fps) and compute glyph bounding boxes from raw pixels. Scene-card text is measured at its place on the final timeline.</summary>
     public async Task<QaResult> SafeZoneAsync(QaContext ctx, string workDir, CancellationToken ct)
