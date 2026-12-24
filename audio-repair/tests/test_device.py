@@ -23,10 +23,12 @@ class DeviceTests(unittest.TestCase):
         torch = MagicMock(__version__="test")
         torch.cuda.is_available.return_value = True
         torch.cuda.get_device_name.return_value = "test GPU"
-        with patch.dict(sys.modules, {"torch": torch, "torchaudio": self.audio_mock()}), patch("vcrepair.sidon.Sidon") as sidon, \
+        with patch("vcrepair.clarity.Denoiser") as denoiser, patch("vcrepair.sidon.Sidon") as sidon, \
+             patch.dict(sys.modules, {"torch": torch, "torchaudio": self.audio_mock()}), \
              contextlib.redirect_stdout(io.StringIO()) as output:
             worker.main(["vcrepair", "prepare", "cpu"])
         sidon.assert_called_once_with(device="cpu")
+        denoiser.assert_called_once_with(device="cpu")
         torch.ones.assert_not_called()
         self.assertIn('"device": "cpu"', output.getvalue())
 
@@ -41,12 +43,14 @@ class DeviceTests(unittest.TestCase):
         torch = MagicMock(__version__="test")
         torch.cuda.is_available.return_value = True
         torch.cuda.get_device_name.return_value = "test GPU"
-        with patch.dict(sys.modules, {"torch": torch, "torchaudio": self.audio_mock()}), patch("vcrepair.sidon.Sidon") as sidon, \
+        with patch("vcrepair.clarity.Denoiser") as denoiser, patch("vcrepair.sidon.Sidon") as sidon, \
+             patch.dict(sys.modules, {"torch": torch, "torchaudio": self.audio_mock()}), \
              contextlib.redirect_stdout(io.StringIO()) as output:
             worker.main(["vcrepair", "prepare", "cuda"])
         torch.ones.assert_called_once_with(1, device="cuda")
         torch.ones.return_value.item.assert_called_once()
         sidon.assert_called_once_with(device="cuda")
+        denoiser.assert_called_once_with(device="cuda")
         self.assertIn('"device": "cuda"', output.getvalue())
 
 

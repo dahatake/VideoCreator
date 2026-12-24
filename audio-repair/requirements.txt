@@ -5,4 +5,8 @@ soxr
 transformers
 huggingface_hub
 pystoi
-
+# speech clarity (ClearerVoice-Studio's MossFormer2_SE_48K; the clearvoice package itself is installed with --no-deps)
+einops
+rotary-embedding-torch==0.8.3
+torchinfo
+yamlargparse

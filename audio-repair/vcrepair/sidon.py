@@ -2,6 +2,7 @@
 vocoder that renders them at 48 kHz. Both ship as TorchScript with frozen weights, so the speaker adaptation (adapt.py) is a small residual
 network between the two stages rather than a change inside w2v-BERT.
 """
+import contextlib
 import os
 import sys
 import time
@@ -28,8 +29,18 @@ def _download(fetch, *args, attempts=5, wait=5.0):
             time.sleep(wait * 2 ** attempt)
 
 
+def _cached(fetch, *args):
+    """Use the local Hugging Face cache without asking the hub; only a missing file goes to the network (a slow hub can otherwise cost minutes per load)."""
+    try:
+        return fetch(*args, local_files_only=True)
+    except Exception:
+        return _download(fetch, *args)
+
+
 class Sidon:
-    def __init__(self, device=None, adapter=None):
+    def __init__(self, device=None, adapter=None, stable_cuda=False):
+        """stable_cuda: run the TorchScript graphs unoptimised (the profiling executor otherwise switches graphs, and output, after the first call)
+        with cuDNN's default algorithms even when a caller made cuDNN deterministic, which makes the decoder ~9x slower and over twice as large."""
         import torch
         import transformers
         from huggingface_hub import hf_hub_download
@@ -40,9 +51,10 @@ class Sidon:
         if self.dev == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA was selected for audio repair, but PyTorch cannot use it")
         suffix = "cuda" if self.dev == "cuda" else "cpu"
-        self.fe = torch.jit.load(_download(hf_hub_download, REPO, f"feature_extractor_{suffix}.pt"), map_location=self.dev).to(self.dev)
-        self.dec = torch.jit.load(_download(hf_hub_download, REPO, f"decoder_{suffix}.pt"), map_location=self.dev).to(self.dev)
-        self.pre = _download(transformers.SeamlessM4TFeatureExtractor.from_pretrained, EXTRACTOR)
+        self.fe = torch.jit.load(_cached(hf_hub_download, REPO, f"feature_extractor_{suffix}.pt"), map_location=self.dev).to(self.dev)
+        self.dec = torch.jit.load(_cached(hf_hub_download, REPO, f"decoder_{suffix}.pt"), map_location=self.dev).to(self.dev)
+        self.pre = _cached(transformers.SeamlessM4TFeatureExtractor.from_pretrained, EXTRACTOR)
+        self.stable = stable_cuda and self.dev == "cuda"
         self.adapter = None
         if adapter:
             self.adapter = load_adapter(adapter, self.dev)
@@ -69,7 +81,11 @@ class Sidon:
         w16 = t.nn.functional.pad(w16, (0, 24000))
         outs, cache = [], None
         chunks = list(w16.split(16000 * CHUNK_SECONDS))
-        with t.inference_mode():
+        scope = contextlib.ExitStack()
+        if self.stable:
+            scope.enter_context(t.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=False, allow_tf32=False))
+            scope.enter_context(t.jit.optimized_execution(False))
+        with scope, t.inference_mode():
             for i, chunk in enumerate(chunks):
                 f = self.features(chunk)
                 if cache is not None:

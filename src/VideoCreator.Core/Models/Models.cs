@@ -58,6 +58,8 @@ public sealed record ProjectGenerationSettings
     public string Orientation { get; init; } = "auto";
     /// <summary>Opt in to people-centred framing for supported landscape conversation videos.</summary>
     public bool PeopleFocus { get; init; }
+    /// <summary>「音声のクリア化」: make the voice clearer (<see cref="VideoCreator.Audio.SpeechClarity"/>) before anything is generated. Off unless the user turns it on.</summary>
+    public bool SpeechClarity { get; init; }
     /// <summary>The Shorts template (Preset.Short): off | with (also made, next to <see cref="PresetId"/>) | only (instead of it).</summary>
     public string Short { get; init; } = "off";
     /// <summary>How many short videos to propose (1..<see cref="VideoCreator.Selection.SelectionService.MaxShortCount"/>).</summary>
@@ -199,8 +201,10 @@ public sealed record AudioRepairView
     public bool SoundRepaired { get; init; } = true;
     /// <summary>The two channels were matched with this correction (null = not matched).</summary>
     public VideoCreator.Audio.ChannelBalanceReport? Balance { get; init; }
+    /// <summary>The voice was made clearer (<see cref="VideoCreator.Audio.SpeechClarity"/>) after the repair and the matching (null = not done).</summary>
+    public VideoCreator.Audio.SpeechClarityReport? Clarity { get; init; }
     /// <summary>The working copy's folder inside the file's cache folder: what was done, with its versions.</summary>
-    [JsonIgnore] public string Folder => VideoCreator.Audio.AudioRepair.Folder(SoundRepaired ? Version : null, Balance?.Version);
+    [JsonIgnore] public string Folder => VideoCreator.Audio.AudioRepair.Folder(SoundRepaired ? Version : null, Balance?.Version, Clarity?.Version);
 }
 
 /// <summary>A gap whose sound is estimated or still missing after the repair (own time of the recording; channel 0 = left / mono).</summary>
@@ -662,7 +666,23 @@ public sealed record Telop
     public bool Approved { get; init; } = true;
     public bool Enabled { get; init; } = true;
     public int? Speaker { get; init; }
+    /// <summary>Text colour chosen in review ("#RRGGBB"); null = the style's (or speaker's) colour.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Color { get; init; }
 }
+
+/// <summary>
+/// A stretch of the body removed in review (MASTER time, inside <see cref="EditPlan.BodyRange"/>). Source "user" = deleted by hand, "ai" = an accepted suggestion
+/// (<see cref="Reason"/> keeps why). The plan is rebuilt without it, so captions, music and chapters follow.
+/// </summary>
+public sealed record PlanCut(string Id, double T0, double T1, string Source = "user", string? Reason = null);
+
+/// <summary>
+/// A scene switch (「切り替え」) placed in review: a scene card played where the content from MASTER time <see cref="T"/> on starts. Source "user" = placed by hand
+/// (or a moved automatic switch), "cue" = a detected topic-change phrase such as 「さて、次に」, "ai" = an accepted AI suggestion; <see cref="Reason"/> keeps why.
+/// The card itself is the insert with the same <see cref="Id"/>; master time lets it survive rebuilds (deleted ranges, ±1 sentence).
+/// </summary>
+public sealed record PlanSwitch(string Id, double T, string Source = "user", string? Reason = null);
 
 public sealed record SfxEvent(string Kind, double T, double GainDb = 0);
 
@@ -784,6 +804,12 @@ public sealed record EditPlan
     public Interval? BodyRange { get; init; }
     /// <summary>Seconds of <see cref="BodyRange"/> cut out on request (stretches where the recording dropped out); the body is that much shorter than its range.</summary>
     public double BodyCutSeconds { get; init; }
+    /// <summary>Ranges deleted in review (master time); counted in <see cref="BodyCutSeconds"/>. Null = none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PlanCut>? Cuts { get; init; }
+    /// <summary>Scene switches placed or moved in review (see <see cref="PlanSwitch"/>); each has its card in <see cref="Inserts"/>. Null = none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PlanSwitch>? Switches { get; init; }
     /// <summary>Opening / closing videos and scene-change cards placed between timeline clips. Telops, SFX and chapters stay on the BODY timeline; see Planning.InsertMap.</summary>
     public List<Insert> Inserts { get; init; } = [];
     /// <summary>Review acknowledgements, excluded from the rendered-content fingerprint.</summary>
@@ -1036,6 +1062,8 @@ public sealed record JobOptions
     public string Orientation { get; init; } = "auto";
     /// <summary>Opt in to people-centred framing for supported landscape conversation videos.</summary>
     public bool PeopleFocus { get; init; }
+    /// <summary>Make the voice of each recording clearer before the analysis (<see cref="VideoCreator.Audio.SpeechClarity"/>): noise and room removed by a model, a gentle finish.</summary>
+    public bool SpeechClarity { get; init; }
     /// <summary>伏せ字: words hidden as ● in every telop/SRT/card, with the dialogue under them replaced by a tone (Planning.Masking).</summary>
     public List<string> MaskWords { get; init; } = [];
     /// <summary>
@@ -1049,6 +1077,11 @@ public sealed record JobOptions
     /// topic vectors, automatic sync). False: redo all of it from the source (e.g. after an app update); manual sync offsets and speakers are kept.
     /// </summary>
     public bool ReuseAnalysis { get; init; } = true;
+    /// <summary>
+    /// Edit the source as it is, without any analysis (no speech recognition, signals, faces or AI): one body candidate over the whole source
+    /// (or the body range), no captions, no music or effects. Telops, range cuts and colours are then edited by hand. Not with series or Shorts templates.
+    /// </summary>
+    public bool SkipAnalysis { get; init; }
 }
 
 public sealed record Job

@@ -22,6 +22,18 @@ public static partial class TelopExtras
         return -1;
     }
 
+    /// <summary>The inverse of <see cref="OutputTime"/>: the master time shown at output (body) time <paramref name="outputT"/>; -1 outside the clips.</summary>
+    public static double MasterTime(IReadOnlyList<Clip> clips, double outputT)
+    {
+        double off = 0;
+        foreach (var c in clips)
+        {
+            if (outputT >= off - 1e-6 && outputT <= off + c.Length + 1e-6) return c.MasterIn + Math.Clamp(outputT - off, 0, c.Length) * c.Speed;
+            off += c.Length;
+        }
+        return -1;
+    }
+
     /// <summary>⑥ Number/unit counters straight from the spoken words (so they are grounded by construction).</summary>
     public static List<Telop> Counters(IReadOnlyList<TelopBuilder.Mapped> mapped, IReadOnlyList<Telop> existing, double total, ref int n, int max = 3)
     {

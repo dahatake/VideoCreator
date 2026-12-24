@@ -47,7 +47,7 @@ public sealed class AssetUploadTests : IAsyncLifetime
         var store = _app.Services.GetRequiredService<Runtime>().Store;
         await _app.DisposeAsync();
         store.Dispose();
-        Directory.Delete(_root, true);
+        await Fixtures.DeleteDirectoryAsync(_root);
     }
 
     [Theory]

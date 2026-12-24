@@ -28,6 +28,16 @@ class DownloadTests(unittest.TestCase):
                 sidon._download(missing, "repo")
         self.assertEqual(missing.call_count, 1)
 
+    def test_cached_models_load_without_the_hub(self):
+        fetch = MagicMock(return_value="cached.pt")
+        self.assertEqual(sidon._cached(fetch, "repo", "model.pt"), "cached.pt")
+        fetch.assert_called_once_with("repo", "model.pt", local_files_only=True)
+
+    def test_missing_cache_entries_are_downloaded(self):
+        fetch = MagicMock(side_effect=[OSError("not cached"), "model.pt"])
+        self.assertEqual(sidon._cached(fetch, "repo", "model.pt"), "model.pt")
+        self.assertEqual(fetch.call_args_list[1].kwargs, {})
+
 
 if __name__ == "__main__":
     unittest.main()

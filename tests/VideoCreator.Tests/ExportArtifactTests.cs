@@ -72,7 +72,7 @@ public sealed class ExportArtifactTests : IAsyncLifetime
         _http.Dispose();
         await _app.DisposeAsync();
         store.Dispose();
-        Directory.Delete(_root, true);
+        await Fixtures.DeleteDirectoryAsync(_root);
     }
 
     [Fact]

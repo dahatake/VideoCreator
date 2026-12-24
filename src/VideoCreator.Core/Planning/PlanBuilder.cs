@@ -11,11 +11,15 @@ public sealed record PlanRequest(
     IReadOnlyDictionary<string, List<FaceSample>> Faces, BgmTrack? Bgm, IHighlightSelector? Llm,
     IReadOnlyList<Interval>? OverrideSegments = null, IReadOnlyList<Interval>? Bursts = null, SeriesPart? Part = null, BrandKit? Kit = null, ScreenContext? Screen = null,
     IReadOnlyList<BgmTrack>? BgmPool = null, IReadOnlyList<string>? ProperNouns = null, IReadOnlyList<SourceAsset>? IntroductionAssets = null,
-    IReadOnlyDictionary<string, SpeakerFaceMap>? SpeakerFaces = null, IHighlightSelector? RecapLlm = null, IDecisionScorer? Decision = null);
+    IReadOnlyDictionary<string, SpeakerFaceMap>? SpeakerFaces = null, IHighlightSelector? RecapLlm = null, IDecisionScorer? Decision = null,
+    IReadOnlyList<PlanCut>? Cuts = null);
 
 /// <summary>Candidate → EditPlan. Dispatches on preset.Planner, then reframes, adds telops, BGM and SFX (PRD FR-SOL, FR-SWT, FR-SPD, FR-BGM, FR-AUD).</summary>
 public static class PlanBuilder
 {
+    /// <summary>Seconds of body that deleting ranges in review must leave.</summary>
+    public const double MinBodyAfterCuts = 1.0;
+
     public static string DefaultBgmId(Preset p) => p.Audio.Bgm switch { "auto" => p.Planner == "beat" ? "hype" : "upbeat", var x => x };
 
     /// <summary>The strip's program name: one trimmed line, capped, with masked words hidden. Null when empty.</summary>
@@ -59,6 +63,16 @@ public static class PlanBuilder
                 notes.Add($"録音が途切れていた {applied.Count} か所を編集から除きました");
                 segs = cutSegs;
             }
+        }
+        // ranges deleted in review (body plans only): the body keeps its range, the deleted seconds count as cut
+        var reviewCuts = keepBody && r.Cuts is { Count: > 0 } ? r.Cuts.OrderBy(c => c.T0).ToList() : null;
+        if (reviewCuts != null)
+        {
+            var removed = MergeCuts(reviewCuts.Select(c => new Interval(c.T0, c.T1)));
+            var remaining = VideoCreator.Audio.AudioGapCuts.Subtract(segs, removed);
+            if (remaining.Sum(x => x.Length) < MinBodyAfterCuts)
+                throw new PlanException("E-CUT-RANGE", "削除すると本編が残りません。");
+            segs = remaining;
         }
         var planningTr = window != null && !keepBody ? window.Slice(tr) : tr;
         var planningSig = window != null && !keepBody ? window.Slice(sig) : sig;
@@ -330,6 +344,7 @@ public static class PlanBuilder
             },
             BodyRange = keepBody ? new Interval(uncutSegs.Min(s => s.T0), uncutSegs.Max(s => s.T1)) : null,
             BodyCutSeconds = keepBody ? Math.Max(0, uncutSegs.Sum(s => s.Length) - segs.Sum(s => s.Length)) : 0,
+            Cuts = reviewCuts,
             TelopFaces = r.Assets.ToDictionary(a => a.Id, a => new TelopFaceSource(a.Media, r.Faces.GetValueOrDefault(a.Id) ?? [])),
         };
         var layout = Rendering.TelopLayout.Resolve(plan, p);
@@ -340,6 +355,16 @@ public static class PlanBuilder
         if (plan.Duration < min - 0.05 || plan.Duration > max + 0.05 || plan.TotalDuration > durationCap + 0.05)
             throw new PlanException("E-SOL-INFEASIBLE", $"編集後の尺（本編{plan.Duration:0.##}秒・全体{plan.TotalDuration:0.##}秒）が条件を満たしません");
         return (plan, notes);
+    }
+
+    /// <summary>Sorted, overlapping or touching intervals joined.</summary>
+    public static List<Interval> MergeCuts(IEnumerable<Interval> cuts)
+    {
+        var merged = new List<Interval>();
+        foreach (var c in cuts.Where(c => c.T1 > c.T0).OrderBy(c => c.T0))
+            if (merged.Count > 0 && c.T0 <= merged[^1].T1 + 1e-6) merged[^1] = new Interval(merged[^1].T0, Math.Max(merged[^1].T1, c.T1));
+            else merged.Add(c);
+        return merged;
     }
 
     static List<Clip> Screen(List<Clip> clips, PlanRequest r, Canvas canvas, List<string> notes)

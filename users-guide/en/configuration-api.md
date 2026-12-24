@@ -177,6 +177,7 @@ QA review uses the plan GET `plan_hash` and each check's `review_hash`. Individu
 | scene_descriptions / program_name / today_agenda | Always-visible topic strip, program name at its right end (up to 40 characters), agenda shown right after the opening |
 | chapter_recap | Chapter recaps (default false). At the end of each chapter (30 seconds or longer) adds an animated "Recap so far" board of about 10 seconds (title, a diagram of 2–4 points, a one-sentence summary). Written only from that chapter's speech, with a verbatim quote as evidence for every point. Cannot be exported until approved. Not used for shorts |
 | people_focus | bool. Center people in landscape conversation videos (default false) |
+| speech_clarity | bool. Before generation, remove noise and room echo around the voice with AI so it is easier to hear (default false; needs the audio repair component) |
 | audio_gap_cut / audio_gap_ids | Handling of recording dropouts: `keep` (default) / `all` / `selected` (only those in `audio_gap_ids`) |
 | reuse_analysis | bool (default true). false redoes the analysis of the same source from scratch |
 | make_engage_image / engage_image_deployment | Whether to create the Viva Engage image, and the image deployment name (up to 200 characters) |

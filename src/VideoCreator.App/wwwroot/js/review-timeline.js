@@ -1,7 +1,7 @@
 // Review timeline (確認・修正): an NLE-style multi-track view of one edit plan on the RENDERED-FILE time axis.
 // Telops, SFX, chapters, BGM cues and speech live on the body timeline and are mapped with the rules of Planning.InsertMap
-// (enabled inserts push later content back). Only telop timing is edited here (set_telop_time, already editable as numbers):
-// the cut structure stays the AI's plan (PRD NG-1).
+// (enabled inserts push later content back). Only telop timing is edited here (set_telop_time, already editable as numbers);
+// whole ranges are deleted from the 区間を削除 form (cut_range, sentence-free seconds) rather than by dragging clips.
 import { trUi } from './i18n.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

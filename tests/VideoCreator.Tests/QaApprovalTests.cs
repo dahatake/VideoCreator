@@ -67,7 +67,7 @@ public sealed class QaApprovalTests : IAsyncLifetime
         _http.Dispose();
         await _app.DisposeAsync();
         store.Dispose();
-        if (Directory.Exists(_root)) Directory.Delete(_root, true);
+        await Fixtures.DeleteDirectoryAsync(_root);
     }
 
     async Task<JsonElement> View() => await _http.GetFromJsonAsync<JsonElement>($"/api/editplans/{PlanId}", Ct);

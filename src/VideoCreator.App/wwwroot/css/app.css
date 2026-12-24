@@ -273,6 +273,16 @@ body.fit .fit-top.all-collapsed .cols-steps { flex: none; }
 .insp-field :is(input, select) { width: 100%; }
 .insp-times { flex-wrap: nowrap; align-items: flex-start; }
 .insp-times .insp-field { flex: 1 1 0; }
+.insp-color { align-items: center; }
+.insp-color .insp-field { margin-bottom: 0; }
+.insp-color input[type=color] { width: 44px; height: 28px; padding: 0; border: 1px solid var(--colorNeutralStroke1, #d1d1d1); }
+.cut-form { align-items: center; }
+.cut-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); }
+.switch-list li, .switch-cands li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); }
+.switch-list li.off > b { opacity: .55; text-decoration: line-through; }
+#suggestInstruction { flex: 1 1 200px; min-width: 0; }
+.qa-changes li.suggest-item { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.suggest-reason { display: block; }
 dl.insp-props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--s12); margin: 0 0 var(--s8); font-size: 13px; }
 dl.insp-props dt { color: var(--colorNeutralForeground3, #616161); }
 dl.insp-props dd { margin: 0; }

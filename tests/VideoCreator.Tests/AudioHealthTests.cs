@@ -123,6 +123,66 @@ public sealed class AudioHealthTests : IDisposable
     }
 
     [Fact]
+    public void Clarity_is_reported_by_the_channel_cleaned_least_and_a_missing_clarity_model_does_not_stop_the_repair()
+    {
+        Assert.Null(PythonAudioRepairer.ClarityProblem("log\nVC {\"models\":\"ready\",\"clarity\":\"ready\"}\n"));
+        Assert.Equal("No module named 'clearvoice'", PythonAudioRepairer.ClarityProblem("VC {\"clarity\":\"No module named 'clearvoice'\"}"));
+        Assert.Equal("not checked", PythonAudioRepairer.ClarityProblem("VC {\"models\":\"ready\"}"));
+        Assert.Equal("no result", PythonAudioRepairer.ClarityProblem("only a log"));
+
+        using var doc = JsonDocument.Parse("""
+            {"kind":"result","output":"x","device":"cuda","seconds":{"total":12.5},"channels":{
+              "0":{"bandwidth_hz":3900,"generative":{"applied":true},"noise_floor_db":{"before":-50,"after":-80}},
+              "1":{"bandwidth_hz":20000,"generative":{"applied":false,"reason":"wide band"},"noise_floor_db":{"before":-60,"after":-72}}}}
+            """);
+        var r = PythonAudioRepairer.ReadClarity(doc.RootElement);
+        Assert.Equal(new SpeechClarityReport(SpeechClarity.Version, "cuda", 12.5, -60, -72, 3900), r);
+        Assert.Equal(12, r.NoiseReductionDb);
+        using var plain = JsonDocument.Parse("""{"output":"x","seconds":{"total":1},"channels":{"0":{"bandwidth_hz":20000,"generative":{"applied":false},"noise_floor_db":{"before":-40,"after":-70}}}}""");
+        var old = PythonAudioRepairer.ReadClarity(plain.RootElement);
+        Assert.Null(old.BandExtended);
+        Assert.Null(old.Runtime);
+        Assert.Null(old.Timing);
+
+        // the folders made before the clarity keep their names
+        Assert.Equal("audio-repair-v2-balance-v1", AudioRepair.Folder(2, 1));
+        Assert.Equal("audio-clarity-v1", AudioRepair.Folder(null, null, 1));
+        Assert.Equal("audio-repair-v2-balance-v1-clarity-v1", AudioRepair.Folder(2, 1, 1));
+    }
+
+    [Fact]
+    public void Clarity_reports_the_gpu_attempt_when_it_restarts_on_cpu()
+    {
+        using var doc = JsonDocument.Parse("""
+            {"device":"cpu","seconds":{"total":12.5},"channels":{"0":{"noise_floor_db":{"before":-50,"after":-80}}},
+             "runtime":{"torch":"2.6.0+cu124","arch":"amd64","gpu":"RTX 4060","batch":1,"precision":"fp32",
+                        "fallback":"CUDA out of memory","retries":["8 -> 4"]},
+             "vram_peak_mb":{"allocated":900,"reserved":975},"timing":{"model":10.2},"rtf":0.5}
+            """);
+        var report = PythonAudioRepairer.ReadClarity(doc.RootElement);
+        Assert.Equal("cpu", report.Device);
+        Assert.Equal("RTX 4060", report.Runtime!.Gpu);
+        Assert.Equal("CUDA out of memory", report.Runtime.Fallback);
+        Assert.Equal(["8 -> 4"], report.Runtime.Retries);
+        Assert.Equal(975, report.VramPeakMb!.Reserved);
+        Assert.Equal(10.2, report.Timing!["model"]);
+        Assert.Equal(0.5, report.Rtf);
+    }
+
+    [Fact]
+    public void Clarity_estimates_from_the_slower_median_for_the_selected_device()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "vcrepair"));
+        File.WriteAllText(Path.Combine(_root, "rtf.json"), """
+            {"configured:cpu:denoise":[0.9,0.8,1.4,1,1.1],
+             "configured:cpu:sidon":[20,2,2.1,1.8,1.9],
+             "configured:cuda:sidon":[0.1]}
+            """);
+        var worker = new PythonAudioRepairer(Fixtures.Ff!, new AudioRepairOptions { PythonExe = Environment.ProcessPath, Device = "cpu" }, _root, _root);
+        Assert.Equal(new SpeechClarityEstimate("cpu", 120, false, true), worker.EstimateClarity(60));
+    }
+
+    [Fact]
     public async Task Setup_failure_keeps_stderr_when_stdout_is_long()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -349,6 +409,76 @@ public sealed class AudioHealthTests : IDisposable
         Assert.Equal([new Interval(0, 5)], AudioGapCuts.Subtract([new Interval(0, 5)], all)); // cuts outside the segments change nothing
     }
 
+    [Fact]
+    public async Task Clarity_makes_a_working_copy_of_a_healthy_recording_that_is_kept_until_switched_off()
+    {
+        const double duration = 20;
+        var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
+        Directory.CreateDirectory(_root);
+        var raw = Path.Combine(_root, "voice.f32");
+        await File.WriteAllBytesAsync(raw, MemoryMarshal.AsBytes<float>(Interleave(Voice(duration, 40), Voice(duration, 41))).ToArray(), Ct);
+        var src = Path.Combine(_root, "talk.mkv");
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", $"testsrc2=s=640x360:r=30:d={duration}", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", raw,
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "flac", "-sample_fmt", "s32", "-shortest", src], Ct);
+        var media = await new MediaProbe(ff).ProbeAsync(src, Ct);
+        var data = Path.Combine(_root, "data");
+        using var store = new Store(Path.Combine(data, "db.sqlite"));
+        var asset = new SourceAsset { Id = "a", ProjectId = "p", Path = src, Sha256 = new string('c', 64), Media = media };
+        var repairer = new FakeRepairer();
+        var runner = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, AudioRepairer = repairer });
+
+        // off: nothing is done to a healthy recording
+        var untouched = await runner.AudioRepairAsync(asset, [], Ct);
+        Assert.Null(untouched.AudioRepair);
+        Assert.Equal(src, untouched.Path);
+        Assert.Equal(0, repairer.Clarified);
+
+        var warnings = new List<string>();
+        var fractions = new List<double>();
+        var used = await runner.AudioRepairAsync(asset, warnings, Ct, new SyncProgress<AudioRepairProgress>(p => fractions.Add(p.Fraction)), clarity: true);
+        Assert.Equal(0, repairer.Calls);
+        Assert.Equal(1, repairer.Clarified);
+        Assert.False(File.Exists(repairer.ClarityInput));                         // the decoded sound is a temporary file
+        Assert.Equal($"audio-clarity-v{SpeechClarity.Version}", used.ViewFolder);
+        Assert.Contains(used.ViewFolder, used.Path);
+        Assert.Equal(src, used.OriginalPath);
+        Assert.False(used.AudioRepair!.SoundRepaired);
+        Assert.Null(used.AudioRepair.Balance);
+        Assert.Equal(-78, used.AudioRepair.Clarity!.NoiseFloorAfterDb);
+        Assert.Contains(warnings, w => w.StartsWith("talk.mkv: 生成の前に音声をクリア化します"));
+        Assert.Contains("E-AUDIO-SETUP: 初回のみ準備します。", warnings);
+        Assert.Contains("talk.mkv: 音声をクリア化しました（声以外の音を約28 dB 下げ、声の聞き取りやすさを整えました）。クリア化した音声で字幕と音量を取り直しています", warnings);
+        Assert.DoesNotContain(warnings, w => w.StartsWith("E-AUDIO-PLAN:") || w.Contains("自動修復"));
+        Assert.Equal(fractions.Order(), fractions);
+        Assert.InRange(fractions[^1], 0.97, 1);
+        Assert.InRange(used.Media.Duration, duration - 0.25, duration + 0.25);
+        // the working copy carries the clarified sound (the fake doubles it: +6 dB)
+        double Rms(string path)
+        {
+            var o = ff.RunFfmpegAsync(["-hide_banner", "-i", path, "-vn", "-af", "astats=measure_perchannel=none", "-f", "null", "-"], Ct).GetAwaiter().GetResult();
+            return double.Parse(System.Text.RegularExpressions.Regex.Match(o.StdErr, @"RMS level dB: (-?[\d.]+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Assert.InRange(Rms(used.Path) - Rms(src), 5.5, 6.5);
+
+        // kept the next time, and while the worker is unavailable
+        var again = new List<string>();
+        Assert.Same(used, await runner.AudioRepairAsync(used, again, Ct, clarity: true));
+        Assert.Equal(1, repairer.Clarified);
+        Assert.Contains(again, w => w.StartsWith("talk.mkv: 音声をクリア化しました"));
+        var noWorker = new PipelineRunner(new PipelineServices { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data });
+        Assert.Same(used, await noWorker.AudioRepairAsync(used, [], Ct, clarity: true));
+        // switched off: the registered file again
+        var plain = await runner.AudioRepairAsync(used, [], Ct);
+        Assert.Null(plain.AudioRepair);
+        Assert.Equal(src, plain.Path);
+        // asked for without the worker and no copy made: said so, the sound is used as it is
+        var missing = new List<string>();
+        var asIs = await noWorker.AudioRepairAsync(plain, missing, Ct, clarity: true);
+        Assert.Null(asIs.AudioRepair);
+        Assert.Equal(src, asIs.Path);
+        Assert.Contains("talk.mkv: 音声修復の部品が無効なため、音声をクリア化できません", missing);
+    }
+
     sealed class FakeRepairer : IAudioRepairer
     {
         public int Calls;
@@ -364,6 +494,20 @@ public sealed class AudioHealthTests : IDisposable
             progress?.Report(new AudioRepairProgress(0.5, "half way"));
             return new AudioRepairOutcome(raw, 1, "cpu", true, null, [new AudioRepairReview(0, 13.2, 190, "could-not-fill")],
                 [new AudioGap(0, 13.1, 13.42), new AudioGap(1, 20.0, 20.3)]);
+        }
+        public int Clarified;
+        public string? ClarityInput;
+        // "clarifies" by doubling the level of what it is given
+        public async Task<SpeechClarityOutcome> ClarifyAsync(string inputF32, int channels, string workDir, IProgress<AudioRepairProgress>? progress, CancellationToken ct)
+        {
+            Clarified++;
+            ClarityInput = inputF32;
+            var samples = MemoryMarshal.Cast<byte, float>(await File.ReadAllBytesAsync(inputF32, ct)).ToArray();
+            for (int i = 0; i < samples.Length; i++) samples[i] *= 2;
+            var output = Path.Combine(workDir, "clear.f32");
+            await File.WriteAllBytesAsync(output, MemoryMarshal.AsBytes<float>(samples).ToArray(), ct);
+            progress?.Report(new AudioRepairProgress(0.5, "half way"));
+            return new SpeechClarityOutcome(output, new SpeechClarityReport(SpeechClarity.Version, "cpu", 1, -50, -78));
         }
     }
 
@@ -455,6 +599,21 @@ public sealed class AudioHealthTests : IDisposable
         Assert.Equal(JobStatus.Ready, third.Status);
         Assert.Equal(3, repairer.Calls);
         Assert.Equal(AudioRepair.Version, store.Get<SourceAsset>(Kinds.Asset, asset.Id)!.AudioRepair!.Version);
+
+        // the clarity asked for by the job runs on the repaired sound, in a copy of its own
+        var clearJob = Job("job4") with { Options = new JobOptions { Bgm = "none", Sfx = false, SpeechClarity = true } };
+        var fourth = await runner.GenerateAsync(clearJob, new SyncProgress<JobUpdate>(_ => { }), Ct);
+        Assert.Equal(JobStatus.Ready, fourth.Status);
+        Assert.Equal(4, repairer.Calls);
+        Assert.Equal(1, repairer.Clarified);
+        Assert.EndsWith("repaired.f32", repairer.ClarityInput);
+        var clear = store.Get<SourceAsset>(Kinds.Asset, asset.Id)!;
+        Assert.Equal($"audio-repair-v{AudioRepair.Version}-clarity-v{SpeechClarity.Version}", clear.ViewFolder);
+        Assert.Contains(clear.ViewFolder, asr.LastAudio);
+        Assert.True(clear.AudioRepair!.SoundRepaired);
+        Assert.NotNull(clear.AudioRepair.Clarity);
+        Assert.Contains(fourth.Warnings, w => w.StartsWith("damaged.mkv: 音声をクリア化しました"));
+        Assert.Contains(fourth.Warnings, w => w.Contains("音声を自動修復しました"));
     }
 
     [Fact]

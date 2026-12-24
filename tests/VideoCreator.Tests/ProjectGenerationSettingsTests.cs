@@ -32,6 +32,8 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
             b.UseSetting("VideoCreator:Llm:Endpoint", "");
         });
         _http = _app.CreateClient();
+        // people detection runs ONNX over many frames: ~20 s alone, but over the default 100 s while the full suite loads every core
+        _http.Timeout = TimeSpan.FromMinutes(5);
         _http.DefaultRequestHeaders.Add("X-VideoCreator", "1");
         using var response = await _http.PostAsJsonAsync("/api/projects", new { name = "保存設定" }, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -45,7 +47,7 @@ public sealed class ProjectGenerationSettingsTests : IAsyncLifetime
         var store = _app.Services.GetRequiredService<Runtime>().Store;
         await _app.DisposeAsync();
         store.Dispose();
-        Directory.Delete(_root, true);
+        await Fixtures.DeleteDirectoryAsync(_root);
     }
 
     [Fact]

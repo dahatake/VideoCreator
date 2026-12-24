@@ -177,6 +177,7 @@ QA 批准使用编辑计划 GET 响应的 `plan_hash` 和各检查的 `review_ha
 | scene_descriptions / program_name / today_agenda | 常驻话题条、其右端的节目名称（最多 40 字）、片头后显示议程 |
 | chapter_recap | 章节小结（默认 false）。在每个章节（30 秒以上）结尾加入约 10 秒带动画的“到这里的小结”看板（标题、2～4 个要点的图示、一句话总结）。仅根据该章节的发言生成，每个要点都附有发言原文引用作为依据。批准前无法导出。短视频不使用 |
 | people_focus | bool。横向对话视频中以人物为中心（默认 false） |
+| speech_clarity | bool。生成前用 AI 去除人声以外的噪声和房间混响，使人声更容易听清（默认 false，需要音频修复组件） |
 | audio_gap_cut / audio_gap_ids | 录音中断处的处理：`keep`（默认）/ `all` / `selected`（仅 `audio_gap_ids` 中的） |
 | reuse_analysis | bool（默认 true）。false 时从头重新分析同一素材 |
 | make_engage_image / engage_image_deployment | 是否制作 Viva Engage 图像，以及使用的图像部署名称（最多 200 字） |

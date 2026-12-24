@@ -122,7 +122,7 @@ public static partial class AssWriter
                     var blur = under is "EmphUnder" or "HookUnder" or "SfxUnder" ? $@"{{\blur{Short.UnderBlur}}}" : "";
                     sb.AppendLine($"Dialogue: {underLayer},{Time(s)},{Time(e)},{under},,0,0,0,,{blur}{fx}{text}");
                 }
-                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{text}");
+                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{ColorTag(t)}{text}");
             }
         }
         CardEvents(sb, plan, g, Short.LayerCard, p);

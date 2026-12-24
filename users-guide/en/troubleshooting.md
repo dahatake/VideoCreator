@@ -110,6 +110,16 @@ Nothing else is needed from you. **Just press Generate**: repair, then captions 
 - To switch automatic repair off, set `VideoCreator:AudioRepair:Enabled` to `false` in the settings file (the warning still appears, and the audio is used as it is). To stop only the left/right level matching, set `VideoCreator:AudioRepair:BalanceChannels` to `false`.
 - The left/right level is not matched when the voices differ by less than 6 dB (a normal difference between microphones). If the other speaker is picked up strongly by the raised microphone, a little of that voice remains.
 
+## Making voices easier to hear (speech clarity)
+
+For recordings where noise (air conditioning, fans, people talking nearby) or room echo makes the voice hard to hear, turn on “Speech clarity” in “2. Edit settings” and generate (a per-project setting, off by default). At the start of generation an AI model removes the sounds other than the voice, and then captions and loudness are measured again.
+
+- Processing runs on this PC; no audio is sent out. The first time only, the audio repair components (about 3 GB) are downloaded.
+- Time: on a CPU, about 1–2× the recording length per channel (twice that for stereo). A GPU makes it shorter. The clarified audio is kept and reused the next time the same file is generated.
+- Recordings missing their high band, such as phone calls, get that band restored by AI. It is used only where it matches the original voice, and the result says so when it was used.
+- Sounds other than the voice are not erased completely; the original is kept, much quieter. Applause, laughter and music become quieter too, and highlight picking that relies on laughter becomes weaker, so turn it off for videos where the audience's reactions should stay.
+- The original video file is not changed. Turning it off again uses the original audio from the next generation on.
+
 ## Storage and backups
 
 | Location | Contents |

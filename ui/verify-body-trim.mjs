@@ -69,7 +69,8 @@ const server = createServer(async (req, res) => {
       '/api/settings': { local_only: true, llm_provider: 'none', asr_configured: false, transmission: { llm_disabled: true } },
       '/api/projects': [],
       '/api/projects/p-trim': { project, assets, rights, rights_statement: '', jobs: [], resume_state: { step: 'project' } },
-      '/api/projects/p-trim/estimate': { duration: 20, scopes: ['economy', 'balanced', 'full'].map((scope, i) => ({ scope, share: 1, cost: { estimated_jpy: i + 1, asr_minutes: 0 } })) },
+      '/api/projects/p-trim/estimate': { duration: 20, clarity: { device: 'cuda', seconds: 355, measured: true, setup_pending: true },
+        scopes: ['economy', 'balanced', 'full'].map((scope, i) => ({ scope, share: 1, cost: { estimated_jpy: i + 1, asr_minutes: 0 } })) },
       '/api/presets': [preset, secondPreset, shortPreset],
       '/api/bgm': [], '/api/bgm/shared': [],
       '/api/brandkit': brandKit,
@@ -116,6 +117,23 @@ try {
   savedFocus = focusSaved(false);
   await peopleFocus.press('Space');
   await savedFocus;
+
+  const clarity = page.locator('#speechClarity');
+  const clarityEstimate = page.locator('#clarityEstimate');
+  assert.equal(await clarityEstimate.getAttribute('hidden'), '');
+  const clarityGroup = page.locator('[data-group="clarity"]');
+  await clarityGroup.evaluate(el => { el.open = true; });
+  const claritySaved = value => page.waitForResponse(r => r.url().endsWith('/generation-settings')
+    && r.request().method() === 'PUT' && r.request().postDataJSON()?.speech_clarity === value && r.ok());
+  let savedClarity = claritySaved(true);
+  await clarity.press('Space');
+  await savedClarity;
+  assert.match(await clarityEstimate.textContent(), /GPU \(CUDA\) で約 6 分.*初回の取得・セットアップ時間は含みません/);
+  savedClarity = claritySaved(false);
+  await clarity.press('Space');
+  await savedClarity;
+  assert.equal(await clarityEstimate.getAttribute('hidden'), '');
+  await clarityGroup.evaluate(el => { el.open = false; });
 
   const thirdStep = page.locator('#steps .step').nth(1);
   assert.equal(await thirdStep.textContent(), '2自動編集の分析');

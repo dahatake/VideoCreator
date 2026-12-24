@@ -330,7 +330,7 @@ public static partial class AssWriter
             // a shout keeps the speaker's colours and red keywords; only face and size change (the style's size is the caption's, so it is always set)
             var fs = shout ? ShoutFace(t.Text, plan, g, fit, shoutFont) : fit < size ? $@"\fs{fit}" : "";
             var fx = Fx(t with { Animation = null }, plan, fs, placement, g.SfxY, t.Type == TelopType.Tsukkomi ? Variety.TsukkomiPad : -1);
-            var baseColor = "&H" + SpeakerPalette.Fill(color)[4..] + "&";
+            var baseColor = t.Color is { } own ? AssColor(own) : "&H" + SpeakerPalette.Fill(color)[4..] + "&";
             var text = caption ? string.Join(@"\N", lines.Select(l => Colorize(l, keywords, baseColor))) : Escape(t.Text);
             string? under = style switch { "Emph" => "EmphUnder", "Sfx" => "SfxUnder", "Tsukkomi" => "TsukkomiUnder", _ => null };
             foreach (var (s, e) in ins.Count == 0 ? [(t.Start, t.End)] : Planning.InsertMap.Span(ins, t.Start, t.End))
@@ -338,7 +338,7 @@ public static partial class AssWriter
                 if (caption) sb.AppendLine($@"Dialogue: {Variety.LayerHalo},{Time(s)},{Time(e)},Halo,,0,0,0,,{{\blur{Variety.HaloBlur}}}{fx}{string.Join(@"\N", lines.Select(Escape))}");
                 if (under != null)
                     sb.AppendLine($@"Dialogue: {Variety.LayerPunchUnder},{Time(s)},{Time(e)},{under},,0,0,0,,{under switch { "EmphUnder" => $@"{{\blur{Variety.EmphGlowBlur}}}", "SfxUnder" => $@"{{\blur{Variety.UnderBlur}}}", _ => "" }}{fx}{text}");
-                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{text}");
+                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{ColorTag(t)}{text}");
             }
         }
         CardEvents(sb, plan, g, Variety.LayerCard, p);
@@ -425,7 +425,7 @@ public static partial class AssWriter
             foreach (var (s, e) in ins.Count == 0 ? [(phaseStart, phaseEnd)] : Planning.InsertMap.Span(ins, phaseStart, phaseEnd))
             {
                 if (under != null) sb.AppendLine($"Dialogue: {(top ? TopUnder : CaptionUnder)},{Time(s)},{Time(e)},{under},,0,0,0,,{fx}{phaseText}");
-                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{phaseText}");
+                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{ColorTag(t)}{phaseText}");
             }
         }
         CardEvents(sb, plan, g, CardLayer, p);
@@ -471,6 +471,12 @@ public static partial class AssWriter
         }
         return split;
     }
+
+    /// <summary>"#RRGGBB" → the ASS colour "&amp;HBBGGRR&amp;".</summary>
+    public static string AssColor(string hex) => $"&H{hex[5..7]}{hex[3..5]}{hex[1..3]}&".ToUpperInvariant();
+
+    /// <summary>The fill override of a telop whose colour the user set (main event only; outlines, glows and frames keep the style's colours).</summary>
+    public static string ColorTag(Telop t) => t.Color is { Length: 7 } c ? $@"{{\c{AssColor(c)}}}" : "";
 
     static string Fx(Telop t, EditPlan plan, string fs, TelopLayout.Placement placement, int sfxY, int rightPad = -1)
     {
@@ -603,7 +609,7 @@ public static partial class AssWriter
             var fx = Fx(t, plan, fit < size ? $@"\fs{fit}" : "", placement, g.SfxY);
             // body time → file time; a telop running across a card or bumper is split around it
             foreach (var (s, e) in ins.Count == 0 ? [(t.Start, t.End)] : Planning.InsertMap.Span(ins, t.Start, t.End))
-                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{string.Join(@"\N", lines.Select(Escape))}");
+                sb.AppendLine($"Dialogue: {layer},{Time(s)},{Time(e)},{style},,0,0,0,,{fx}{ColorTag(t)}{string.Join(@"\N", lines.Select(Escape))}");
         }
         CardEvents(sb, plan, g, 3, p);
         return sb.ToString();

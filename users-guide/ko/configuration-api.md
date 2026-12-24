@@ -177,6 +177,7 @@ QA 승인은 편집 계획 GET의 `plan_hash`와 각 검사의 `review_hash`를 
 | scene_descriptions / program_name / today_agenda | 화제 상시 표시 띠, 그 오른쪽 끝의 프로그램 이름(40자까지), 오프닝 직후 아젠다 표시 |
 | chapter_recap | 챕터 요약(기본 false). 각 챕터(30초 이상) 끝에 약 10초의 애니메이션 "지금까지의 정리" 보드(제목, 2~4개 요점의 도식, 한 문장 요약)를 넣는다. 그 챕터의 발화만으로 만들고 요점마다 발화 인용을 근거로 붙인다. 승인 전에는 내보낼 수 없다. 쇼츠에서는 사용하지 않는다 |
 | people_focus | bool. 가로 대화 영상에서 인물을 중심으로 맞춤(기본 false) |
+| speech_clarity | bool. 생성 전에 목소리 이외의 잡음과 방 울림을 AI로 제거해 알아듣기 쉽게 함(기본 false, 오디오 복구 구성 요소 필요) |
 | audio_gap_cut / audio_gap_ids | 녹음이 끊긴 구간 처리. `keep`(기본) / `all` / `selected`(`audio_gap_ids`의 구간만) |
 | reuse_analysis | bool(기본 true). false면 같은 소재의 분석을 처음부터 다시 함 |
 | make_engage_image / engage_image_deployment | Viva Engage용 이미지 작성 여부와 사용할 이미지 배포 이름(200자까지) |

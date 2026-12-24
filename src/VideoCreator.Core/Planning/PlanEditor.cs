@@ -12,7 +12,7 @@ public static partial class PlanEditor
 {
     public const int MaxTelopLength = 40;
 
-    public static EditPlan Apply(EditPlan plan, IEnumerable<PlanOp> ops, BgmContext? bgm = null)
+    public static EditPlan Apply(EditPlan plan, IEnumerable<PlanOp> ops, BgmContext? bgm = null, SwitchContext? switches = null)
     {
         foreach (var op in ops)
         {
@@ -74,10 +74,43 @@ public static partial class PlanEditor
                 "set_shout" => SetShout(plan, op.Target ?? throw new ArgumentException("target required"), op.Enabled ?? true),
                 "set_demo_title" => SetDemoTitle(plan, op.Text),
                 "set_demo_step" => SetDemoStep(plan, op.Target ?? throw new ArgumentException("target required"), op.Text),
+                "set_telop_color" => SetTelopColor(plan, op.Target, op.Type, op.Text),
+                "add_switch" => SceneSwitches.Add(plan, op.Value ?? throw new ArgumentException("value required"), op.Type, op.Text, switches),
+                "move_switch" => SceneSwitches.Move(plan, op.Target ?? throw new ArgumentException("target required"), op.Value ?? throw new ArgumentException("value required"), switches),
+                "remove_switch" => SceneSwitches.Remove(plan, op.Target ?? throw new ArgumentException("target required")),
                 _ => throw new ArgumentException($"unknown op {op.Op}"),
             };
         }
         return plan;
+    }
+
+    static readonly System.Text.RegularExpressions.Regex HexColor = new("^#[0-9A-Fa-f]{6}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Text colour of one telop (target) or of every telop of a type (type). "" / null resets to the style's colour.
+    /// Only the fill changes: outlines, boxes and layout stay as the template made them.
+    /// </summary>
+    public static EditPlan SetTelopColor(EditPlan plan, string? target, string? type, string? color)
+    {
+        var c = string.IsNullOrWhiteSpace(color) ? null : color.Trim();
+        if (c != null && !HexColor.IsMatch(c)) throw new ArgumentException("色は #RRGGBB で指定してください");
+        c = c?.ToUpperInvariant();
+        if (!string.IsNullOrEmpty(target))
+        {
+            var t = plan.Telops.FirstOrDefault(x => x.Id == target) ?? throw new KeyNotFoundException($"テロップ {target} がありません");
+            return plan with
+            {
+                Telops = plan.Telops.Select(x => x.Id == target ? x with { Color = c } : x).ToList(),
+                Provenance = plan.Provenance with { Edits = [.. plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "set_telop_color", target, t.Color, c)] },
+            };
+        }
+        if (string.IsNullOrEmpty(type) || !Enum.TryParse<TelopType>(type, ignoreCase: true, out var kind)) throw new ArgumentException("target または type が必要です");
+        if (!plan.Telops.Any(x => x.Type == kind)) throw new KeyNotFoundException($"{type} のテロップがありません");
+        return plan with
+        {
+            Telops = plan.Telops.Select(x => x.Type == kind ? x with { Color = c } : x).ToList(),
+            Provenance = plan.Provenance with { Edits = [.. plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "set_telop_color", "type:" + kind.ToString().ToLowerInvariant(), null, c)] },
+        };
     }
 
     static EditPlan ApproveAllReviewItems(EditPlan plan)
@@ -291,12 +324,13 @@ public static partial class PlanEditor
                     Text = edited && sameSource ? previousSummary.Text : t.Text,
                     Enabled = previousSummary.Enabled,
                     Approved = edited && sameSource ? previousSummary.Approved : t.Approved,
+                    Color = previousSummary.Color,
                 };
             }
             var old = previous.Telops.FirstOrDefault(o => o.Type == t.Type && (o.SourceWordIds.Count > 0 ? o.SourceWordIds.SequenceEqual(t.SourceWordIds) : o.Text == t.Text || o.Type is TelopType.Hook or TelopType.Headline));
             if (old == null) return t;
             // after a transcript correction the caption text must come from the corrected words; other edits stay
-            return t with { Text = refreshCaptions && t.Type == TelopType.Caption ? t.Text : old.Text, Enabled = old.Enabled, Approved = refreshCaptions && t.Type == TelopType.Caption ? t.Approved : old.Approved };
+            return t with { Text = refreshCaptions && t.Type == TelopType.Caption ? t.Text : old.Text, Enabled = old.Enabled, Approved = refreshCaptions && t.Type == TelopType.Caption ? t.Approved : old.Approved, Color = old.Color };
         }).ToList();
         // bumpers keep their on/off; a card keeps its text/approval/on-off when it still covers the same cut (matched by source time)
         var inserts = rebuilt.Inserts.Select(i =>
@@ -314,7 +348,7 @@ public static partial class PlanEditor
                 ? i with { Text = old.Text, TextSource = old.TextSource, Approved = old.Approved, Enabled = old.Enabled }
                 : i with { Enabled = old.Enabled };
         }).ToList();
-        return rebuilt with
+        return SceneSwitches.Restore(rebuilt with
         {
             Telops = telops,
             Inserts = inserts,
@@ -322,7 +356,7 @@ public static partial class PlanEditor
             Ticker = previous.Ticker ?? rebuilt.Ticker,
             Audio = BgmPlanner.Carry(rebuilt.Audio with { Bgm = previous.Audio.BgmCues.Count > 0 ? rebuilt.Audio.Bgm : previous.Audio.Bgm, SfxEnabled = previous.Audio.SfxEnabled, BgmMutes = previous.Audio.Bgm == null && previous.Audio.BgmCues.Count == 0 ? [] : rebuilt.Audio.BgmMutes }, previous.Audio),
             Provenance = previous.Provenance with { Edits = [.. previous.Provenance.Edits] },
-        };
+        }, previous);
     }
 
     /// <summary>FR-REV-03: move the first/last edge by ±n whole sentences.</summary>

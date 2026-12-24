@@ -29,6 +29,24 @@ public static class Fixtures
 
     public static MediaInfo Landscape(double duration = 125) => new() { Duration = duration, Width = 1920, Height = 1080, Fps = 30, AudioChannels = 1, VideoCodec = "h264" };
 
+    /// <summary>
+    /// Deletes a test's temp folder. A file the app has just closed (videocreator.db, instance.lock) can stay locked for a moment
+    /// (e.g. an on-access virus scan), so it retries for about 3 seconds. A lock that outlasts that is a real leak — such as pooled
+    /// SQLite connections left open when the Store is not disposed — so the last error is rethrown to fail the test.
+    /// </summary>
+    public static async Task DeleteDirectoryAsync(string path)
+    {
+        const int MaxAttempts = 30;
+        for (int attempt = 1; ; attempt++)
+        {
+            try { if (Directory.Exists(path)) Directory.Delete(path, true); return; }
+            catch (Exception e) when ((e is IOException or UnauthorizedAccessException) && attempt < MaxAttempts)
+            {
+                await Task.Delay(100);
+            }
+        }
+    }
+
     public static SignalSet Signals(Transcript tr) => new()
     {
         Shots = tr.Sentences.Select(s => Math.Round(s.T0 - 0.05, 2)).ToList(),

@@ -327,7 +327,7 @@ public sealed class ProjectSnapshotServiceTests : IAsyncLifetime
     {
         _http.Dispose();
         await _app.DisposeAsync();
-        try { Directory.Delete(_root, true); } catch (IOException) { }
+        await Fixtures.DeleteDirectoryAsync(_root);
     }
 
     [Fact]

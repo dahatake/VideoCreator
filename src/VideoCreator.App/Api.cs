@@ -44,6 +44,7 @@ public static class Api
     public sealed record QaRepairRequest(List<string>? CheckIds);
     /// <summary>「Copilotで最適化」: one section of the review screen (telops, scenes, chapters, names, sfx, demo) or "all".</summary>
     public sealed record OptimizeRequest(string? Section);
+    public sealed record SuggestRequest(string? Instruction);
     /// <summary>A check and the result hash observed by the reviewer.</summary>
     public sealed record QaApprovalTarget(string CheckId, string ResultHash);
     /// <summary>Review selected checks; ApproveAll also approves content and refreshes an existing candidate approval.</summary>
@@ -650,7 +651,24 @@ public static class Api
             var (transcriptCached, analyzedAt) = runner.CachedAnalysis(main);
             // reuse = what the default run costs (a cached transcript is free); redo = the same with the transcript made and paid for again
             var analysis = new { cached = analyzedAt != null, transcript_cached = transcriptCached, updated_at = analyzedAt, redo_scopes = runner.EstimateScopes(main, reuseAnalysis: false) };
-            return Results.Json(new { cost = runner.EstimateCost(main), scopes = runner.EstimateScopes(main), duration = main.Media.Duration, series, analysis }, Json.Options);
+            // PIP and body trim can involve other sources; estimate conservatively before audio sync resolves the final set.
+            var claritySources = p.Planner == "pip" || trim != null ? assets.AsEnumerable() : [main];
+            var clarityAudio = claritySources.Where(a => !a.MeetingRecording && a.MeetingView == null && a.Media.AudioChannels > 0).ToArray();
+            var uncached = clarityAudio.Where(a => !CachedClarity(a)).ToArray();
+            var clarity = clarityAudio.Length > 0 && uncached.Length == 0
+                ? new Audio.SpeechClarityEstimate("cached", 0, false, false)
+                : rt.AudioRepairer?.EstimateClarity(uncached.Sum(a => a.Media.Duration * Audio.AudioHealth.ChannelsOf(a.Media)));
+            return Results.Json(new { cost = runner.EstimateCost(main), scopes = runner.EstimateScopes(main), duration = main.Media.Duration, series, analysis, clarity }, Json.Options);
+
+            bool CachedClarity(SourceAsset a)
+            {
+                if (a.AudioRepair is not { Clarity.Version: Audio.SpeechClarity.Version } view || a.AudioHealth is not { } health)
+                    return false;
+                bool repair = health.NeedsRepair && (rt.AudioRepairer != null || view is { SoundRepaired: true, Version: Audio.AudioRepair.Version });
+                bool balance = rt.BalanceChannels && health.NeedsBalance && Audio.AudioHealth.ChannelsOf(a.Media) == 2;
+                return view.Folder == Audio.AudioRepair.Folder(repair ? Audio.AudioRepair.Version : null,
+                    balance ? Audio.ChannelBalance.Version : null, Audio.SpeechClarity.Version) && File.Exists(a.Path);
+            }
         });
 
         // where each video goes per preset, for the current roles (the UI animates it); faces come from an earlier analysis when there is one
@@ -921,6 +939,7 @@ public static class Api
                 needs_repair = r?.NeedsRepair ?? false,
                 needs_balance = rt.BalanceChannels && (r?.NeedsBalance ?? false),
                 repaired = a.AudioRepair != null,
+                clarity = a.AudioRepair?.Clarity,
                 setup_needed = rt.AudioRepairer?.SetupNeeded,
                 estimated_minutes = r is { NeedsRepair: true } ? VideoCreator.Audio.AudioRepair.EstimateMinutes(r) : (int?)null,
                 warnings = a.AudioRepair != null ? [] : a.Warnings.Where(w => w.StartsWith("E-AUDIO-", StringComparison.Ordinal)).ToList(),
@@ -1322,6 +1341,8 @@ public static class Api
             {
                 if (req.Ops.Any(o => o.Op == "set_bgm" && o.Target != "none") && rt.Presets[plan.Preset.Id].Planner == "beat")
                     return Error(422, "E-VALIDATION", "ビート同期では BGM を変えるとカットも変わります。条件を変えて作り直してください");
+                if (req.Ops.Any(o => o.Op is "cut_range" or "restore_cut") && !EditSuggester.CutsAllowed(plan))
+                    return Error(422, "E-VALIDATION", "区間の削除は、本編をそのまま使う編集計画（本編範囲あり・分割なし）で使えます");
                 if (plan.Series != null && req.Ops.Any(o => o.Op is "adjust" or "replan"))
                     return Error(422, "E-VALIDATION", "前編・後編の区切りは前後のパートとつながっているため、ここでは動かせません。本数か1本あたりの長さを変えて作り直してください");
                 // a track already in this plan stays choosable (e.g. an app-wide one after the project stopped using them); new ones must be the project's
@@ -1330,14 +1351,30 @@ public static class Api
                     return Error(422, "E-BGM-NOTFOUND", "指定した BGM が見つかりません");
                 // scene-matched music: edits look tracks up (measured), and duck depths are re-derived after every edit (inserts move the music too)
                 var bgmCtx = plan.Audio.BgmCues.Count > 0 ? await runner.BgmContextAsync(plan.ProjectId, ct) : null;
-                var simple = req.Ops.Where(o => o.Op is not ("adjust" or "replan")).ToList();
-                var updated = PlanEditor.Apply(plan, simple, bgmCtx);
-                foreach (var adj in req.Ops.Where(o => o.Op is "adjust" or "replan"))
+                static bool Rebuilds(PlanOp o) => o.Op is "adjust" or "replan" or "cut_range" or "restore_cut";
+                var simple = req.Ops.Where(o => !Rebuilds(o)).ToList();
+                SwitchContext? swCtx = null;
+                if (simple.Any(o => o.Op is "add_switch" or "move_switch"))
+                {
+                    var preset = rt.Presets[plan.Preset.Id];
+                    var speech = rt.Store.Assets(plan.ProjectId).FirstOrDefault(a => a.Id == plan.Audio.Master);
+                    swCtx = new(speech == null ? null : runner.PlanTranscript(plan, speech), preset.SceneCards.IsPause, preset.Audio.BgmDb);
+                }
+                var updated = PlanEditor.Apply(plan, simple, bgmCtx, swCtx);
+                foreach (var adj in req.Ops.Where(Rebuilds))
                 {
                     var cand = rt.Store.Get<Candidate>(Kinds.Candidate, plan.Provenance.CandidateId ?? "") ?? throw new KeyNotFoundException("candidate");
                     var job = rt.Store.Get<Job>(Kinds.Job, plan.Provenance.JobId ?? "") ?? throw new KeyNotFoundException("job");
+                    if (adj.Op is "cut_range" or "restore_cut")
+                    {
+                        var (cuts, record) = CutEdit(updated, adj);
+                        var (cutPlan, _) = await runner.ReplanAsync(cand, updated, job, [updated.BodyRange!], ct, cuts);
+                        updated = PlanEditor.Reapply(cutPlan with { EditplanId = plan.EditplanId }, updated);
+                        updated = updated with { Provenance = updated.Provenance with { Edits = [.. updated.Provenance.Edits, record] } };
+                        continue;
+                    }
                     var main = rt.Store.Assets(plan.ProjectId).First(a => a.Id == plan.Audio.Master);
-                    var tr = runner.LoadTranscript(main, plan.Language);
+                    var tr = runner.PlanTranscript(plan, main);
                     var segs = PlanEditor.AdjustSegments(MergedSegments(updated), tr, adj.Edge ?? "end", adj.Op == "replan" ? 0 : adj.Delta ?? 1);
                     var (rebuilt, _) = await runner.ReplanAsync(cand, updated, job, segs, ct);
                     updated = PlanEditor.Reapply(rebuilt with { EditplanId = plan.EditplanId }, updated, adj.Op == "replan");
@@ -1360,6 +1397,7 @@ public static class Api
                 });
             }
             catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException) { return Error(422, "E-VALIDATION", ex.Message); }
+            catch (PlanException ex) { return Error(422, ex.Code, ex.Message); }
         });
         // plan checks as shown in 自動チェック: each finding marked with whether 「Copilotで自動修復」 will fix it
         static List<QaResult> ShownQa(Runtime rt, PipelineRunner runner, EditPlan plan, QaContext? context = null, string? planHash = null)
@@ -1470,6 +1508,36 @@ public static class Api
                 return SaveRepair(rt, q, plan, res, (before, after) => PlanView(rt, runner, before, after));
             });
         }).WithSummary("Copilot optimisation of the AI analysis results (telops, scene changes, chapters, names, sound effects, demo); every edit is validated and re-checked");
+        api.MapPost("/editplans/{id}/suggestions", async (Runtime rt, string id, SuggestRequest? req, CancellationToken ct) =>
+        {
+            var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
+            if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            if (rt.Llm == null) return Error(422, "E-LLM-NOT-CONFIGURED", "AI が設定されていないため提案できません（設定で Microsoft Foundry / GitHub Copilot を選んでください）");
+            var runner = rt.CreateRunner();
+            var main = rt.Store.Assets(plan.ProjectId).FirstOrDefault(a => a.Id == plan.Audio.Master);
+            if (main == null) return Error(404, "E-NOT-FOUND", "素材がありません");
+            var tr = runner.PlanTranscript(plan, main);
+            if (tr.Sentences.Count == 0)
+                return Error(422, "E-NO-TRANSCRIPT", "文字起こしがないため提案できません（「解析しない」で作った動画は、解析して作り直すと提案できます）");
+            try
+            {
+                var res = await EditSuggester.SuggestAsync(plan, tr, rt.Llm, req?.Instruction, ct);
+                return Results.Json(new { suggestions = res.Items, skipped = res.Skipped, llm = res.Llm, truncated = res.Truncated, cuts_allowed = EditSuggester.CutsAllowed(plan) }, Json.Options);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Error(502, "E-LLM-FAILED", "AI の呼び出しに失敗しました: " + ex.Message);
+            }
+        }).WithSummary("Ask the configured LLM for edit points (sentence-aligned cuts) and telop text fixes with reasons; nothing is applied until the user does");
+        api.MapGet("/editplans/{id}/switch-candidates", (Runtime rt, string id) =>
+        {
+            var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
+            if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            var main = rt.Store.Assets(plan.ProjectId).FirstOrDefault(a => a.Id == plan.Audio.Master);
+            if (main == null) return Error(404, "E-NOT-FOUND", "素材がありません");
+            var tr = rt.CreateRunner().PlanTranscript(plan, main);
+            return Results.Json(new { candidates = SceneSwitches.Candidates(plan, tr), has_transcript = tr.Sentences.Count > 0 }, Json.Options);
+        }).WithSummary("Sentences that open with a topic-change phrase (「さて、次に」…) and have no scene switch yet; each can be added with the add_switch op");
         api.MapPost("/editplans/{id}/qa/repair/{repairId}/undo", (Runtime rt, JobQueue q, string id, string repairId) => rt.Store.Atomic<IResult>(() =>
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
@@ -1688,6 +1756,30 @@ public static class Api
         });
     }
 
+    /// <summary>
+    /// 「区間を削除」/「復元」: the plan's deleted ranges after one op. cut_range takes the body-timeline seconds shown in review (Value..Value2) and keeps them
+    /// in master time, so a later replan, music or caption change cannot move them; Type "ai" marks an accepted suggestion and Text keeps its reason.
+    /// </summary>
+    internal static (List<PlanCut> Cuts, EditRecord Record) CutEdit(EditPlan plan, PlanOp op)
+    {
+        var cuts = plan.Cuts ?? [];
+        if (op.Op == "restore_cut")
+        {
+            if (cuts.All(c => c.Id != op.Target)) throw new ArgumentException("復元する区間がありません");
+            return (cuts.Where(c => c.Id != op.Target).ToList(), new EditRecord(DateTimeOffset.Now, "restore_cut", op.Target!, null, null));
+        }
+        if (op.Value is not double b0 || op.Value2 is not double b1 || b1 - b0 < MinCutSeconds)
+            throw new ArgumentException($"削除する区間は、開始と終了を {MinCutSeconds} 秒以上あけて指定してください");
+        double m0 = TelopExtras.MasterTime(plan.Timeline, b0), m1 = TelopExtras.MasterTime(plan.Timeline, b1);
+        if (m0 < 0 || m1 < 0 || m1 - m0 < MinCutSeconds) throw new ArgumentException("削除する区間は本編の中で指定してください");
+        int n = cuts.Select(c => int.TryParse(c.Id.AsSpan(3), out var k) ? k : 0).DefaultIfEmpty().Max() + 1;
+        var reason = op.Text?.Trim() is { Length: > 0 } r ? r[..Math.Min(r.Length, 300)] : null;
+        var cut = new PlanCut($"cut{n}", Math.Round(m0, 3), Math.Round(m1, 3), op.Type == "ai" ? "ai" : "user", reason);
+        return ([.. cuts, cut], new EditRecord(DateTimeOffset.Now, "cut_range", cut.Id, null, FormattableString.Invariant($"{b0:0.##}-{b1:0.##}")));
+    }
+
+    public const double MinCutSeconds = 0.1;
+
     static List<Interval> MergedSegments(EditPlan plan)
     {
         var body = plan.Timeline.Where(c => c.Role == "body").Select(c => new Interval(c.MasterIn, c.MasterOut)).OrderBy(i => i.T0).ToList();
@@ -1805,7 +1897,7 @@ public static class Api
         if (assets.Any(a => !rights.Contains(a.Id))) return Error(409, "E-RIGHTS-REQUIRED", "素材の権利確認が完了していません（AT-08）");
         if (instruction is { Length: > 200 }) return Error(422, "E-VALIDATION", "追加指示は200文字以内にしてください");
         // a reused analysis writes little; a fresh one needs room for proxies, audio and caches (NFR-PERF-06)
-        if (rt.DiskShortage(rt.Options.ResolvedDataDir, options.ReuseAnalysis ? DiskSpace.Reserve : DiskSpace.GenerationNeed(assets)) is { } disk)
+        if (rt.DiskShortage(rt.Options.ResolvedDataDir, options.ReuseAnalysis || options.SkipAnalysis ? DiskSpace.Reserve : DiskSpace.GenerationNeed(assets)) is { } disk)
             return Error(507, "E-DISK-SPACE", disk);
         var runner = rt.CreateRunner();
         var mainAsset = AssetRoles.Master(assets)!;
@@ -1823,7 +1915,9 @@ public static class Api
                 if (o.Opening && kit?.Files.Any(f => f.Kind == "opening") != true) return Error(422, "E-BRANDKIT", "オープニング動画が登録されていません。「オープニング・クロージング」で登録してください");
                 if (o.Closing && kit?.Files.Any(f => f.Kind == "closing") != true) return Error(422, "E-BRANDKIT", "クロージング動画が登録されていません。「オープニング・クロージング」で登録してください");
             }
-            if ((o.BodyTrim == null || main.Short) && !o.IsSeries && duration < main.Target.Min)
+            if (o.SkipAnalysis && (main.Short || o.IsSeries || main.Planner is "pip" or "demo"))
+                return Error(422, "E-BARE-UNSUPPORTED", $"「{main.Name}」は解析しないと作れません（ショート・前編後編の分割・ワイプ・操作説明は発話や画面の解析が必要です）。「解析する」を選んでください");
+            if ((o.BodyTrim == null && !o.SkipAnalysis || main.Short) && !o.IsSeries && duration < main.Target.Min)
                 return Error(422, "E-SOL-INFEASIBLE", $"素材が{main.Id}の尺の下限（{main.Target.Min:0.#}秒）より短い");
             if (o.PartMinutes != null && o.Parts != null) return Error(422, "E-VALIDATION", "本数と1本あたりの長さは、どちらか一方だけを指定してください");
             if (o.Parts is int np)
@@ -1845,7 +1939,9 @@ public static class Api
             {
                 // strictly increasing within the request: a restart resumes the jobs in this order (JobQueue)
                 Id = "job_" + Guid.NewGuid().ToString("N")[..10], ProjectId = projectId, PresetIds = ids, Instruction = instruction, Options = o, CreatedAt = requested.AddTicks(jobs.Count),
-                ExcludeCandidateIds = exclude, DerivedFromJobId = derivedFrom, Cost = runner.EstimateCost(mainAsset, o.IsSeries ? "full" : o.Scope, o.ReuseAnalysis, transcribedBefore: after),
+                ExcludeCandidateIds = exclude, DerivedFromJobId = derivedFrom,
+                Cost = o.SkipAnalysis ? runner.EstimateCost(mainAsset) with { AsrMinutes = 0, LlmInputTokens = 0, LlmOutputTokens = 0, EstimatedJpy = 0 }
+                    : runner.EstimateCost(mainAsset, o.IsSeries ? "full" : o.Scope, o.ReuseAnalysis, transcribedBefore: after),
             });
         }
         if (others.Count > 0 && shorts.Count > 0)

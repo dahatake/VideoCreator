@@ -138,23 +138,26 @@ dotnet test --project tests\VideoCreator.Tests
 
 ## 8. 音频预检查与自动修复
 
-素材的音频可能已损坏（无线麦克风连接中断后出现的周期性失真、削波、静音缺口）。在左右声道各用一支麦克风录制的两人录音中，也可能因一支麦克风未开电源或设置错误而导致只有一人的声音非常小。应用会在登记文件时判定，并在生成开始时自动修复。
+素材的音频可能已损坏（无线麦克风连接中断后出现的周期性失真、削波、静音缺口）。在左右声道各用一支麦克风录制的两人录音中，也可能因一支麦克风未开电源或设置错误而导致只有一人的声音非常小。应用会在登记文件时判定，并在生成开始时自动修复。在编辑设置中开启“语音清晰化”的项目，还会接着去除人声以外的噪声和房间混响。
 
 | 组成部分 | 位置 | 作用 |
 |---|---|---|
 | 判定 | `VideoCreator.Core/Audio/AudioHealth.cs` | 将音频解码一次并判定。周期性失真通过“32 个采样位置各自二阶差分大小”的偏差发现，削波通过满幅连续段发现，中断通过完全为 0 的连续段发现。双声道时还会测量左右声音大小的差异。结果缓存为 `audio-health.v2.json` |
 | 左右音量 | `VideoCreator.Core/Audio/ChannelBalance.cs` | 根据限定在 100 Hz–4 kHz 的每 100 毫秒音量，求出各声道的背景声（下 10%）和有人说话期间的人声大小（上 5%）。人声相差 6 dB 以上时，用一个固定增益（最多 30 dB）把小的一侧提升到大的一侧。随时间变化的增益会被说话多的人带偏并使音量起伏，因此不使用。小的一侧没有可用人声（不比背景声高 10 dB 以上）时，左右都使用大的一侧的声音；完全无声 2 秒以上的区间，只在该期间使用另一侧的声音。被提升的麦克风也会延迟收进另一人的声音，听起来像回声，因此每 10 毫秒保持较大的人声不变，并按差值把另一侧最多降低 10 dB；在开口前恢复，并缓慢降低。提升后超过 −1 dBFS 的少量峰值只在其前后降低。全部在本机处理 |
 | 修复 | `audio-repair/vcrepair`（Python） | 依次进行中断范围测量（包括完全为 0 的部分前后比周围声音低 10 dB 以上的部分）、损坏位置与短中断的插值、长中断的填补（另一支麦克风的同样声音，或前后人声的延续加周围的声音）、Sidon（东京大学，MIT）处理、时间偏移校正，以及修复后检查（若仍有低落部分则重新填补）。时间偏移校正使用 python-soxr。PyPI 没有 Windows ARM64 版本，因此随附从源代码构建的 ARM64 版本（`audio-repair/wheels`，可用 `scripts/build-soxr-arm64.ps1` 重新构建），并在安装前校验 SHA-256。对周期性失真，用同一说话人的正常音频追加训练小型修正网络，仅在保留音频确认有改善时使用 |
-| 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v2/` 中生成带有修复后音频（FLAC）的工作副本（同时匹配左右音量时为 `audio-repair-v2-balance-v1/`，只匹配音量时不使用 Python，为 `audio-balance-v1/`），将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成 |
-| 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 准备专用的 Python 3.12 和 PyTorch。Windows 会检查 CUDA 驱动和 GPU 兼容性：x64 选择兼容的 CUDA 12.8 / 12.4 / 11.8 版本，ARM64 在支持时选择原生 CUDA 13.4 版本；不支持 ARM64 原生版本时，通过模拟运行兼容的 x64 GPU 版本。没有可用的兼容 CUDA GPU 时使用 CPU 版本。环境按设备和版本隔离，并验证发布文件的 SHA-256 和模型运行设备 |
+| 清晰化 | `audio-repair/vcrepair/clarity.py`（Python） | 使用 MossFormer2_SE_48K（ClearerVoice-Studio，Apache-2.0）在 48 kHz 下直接去除人声以外的声音和混响。以 4 秒窗口、每次移动 3 秒处理，重叠部分用 sin² 平滑衔接。为弥补被过度去除的人声成分，以 −30 dB 叠回原始声音。对于频带不到 7 kHz 的录音（电话等），只加入 Sidon 重建的声音中高于原频带的部分；每 10 秒在原频带内比较，仅在 STOI 0.75 以上且音量差在 3 dB 以内的区间使用。最后施加 80 Hz 高通；仅当 2–5 kHz（人声清晰度）弱于 ANSI S3.5 标准语音频谱时最多提升 3 dB，并将 5–10 kHz 的齿音最多降低 6 dB。全部为线性相位，与画面的时间不会错位。左右声音相同时只处理一次 |
+| 集成 | `PipelineRunner.AudioRepairAsync` | 在生成开始时（分析之前）调用。画面原样复制，并在 `cache/<sha>/audio-repair-v2/` 中生成带有修复后音频（FLAC）的工作副本（同时匹配左右音量时为 `audio-repair-v2-balance-v1/`，只匹配音量时不使用 Python，为 `audio-balance-v1/`），将素材的 `Path` 指向它；原文件保留在 `OriginalPath`。转写、音量和笑声基于修复后的音频重新生成同时进行清晰化时，文件夹名末尾加上 `-clarity-v1`，只做清晰化时为 `audio-clarity-v1/`。清晰化在修复和音量匹配之后进行。 |
+| 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 准备专用的 Python 3.12 和 PyTorch。Windows 会检查 CUDA 驱动和 GPU 兼容性：x64 选择兼容的 CUDA 12.8 / 12.4 / 11.8 版本，ARM64 在支持时选择原生 CUDA 13.4 版本；不支持 ARM64 原生版本时，通过模拟运行兼容的 x64 GPU 版本。没有可用的兼容 CUDA GPU 时使用 CPU 版本。环境按设备和版本隔离，并验证发布文件的 SHA-256 和模型运行设备清晰化所用的 `clearvoice` 以 `--no-deps` 安装，以保持固定的依赖项；在清晰化之前准备的环境，会在下次准备时只补充缺少的部分。 |
 
-- 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`、`BalanceChannels`）。`Enabled=false` 时只显示警告；`BalanceChannels=false` 时不匹配左右音量（默认 `true`，与 `Enabled` 独立生效）；`Device=cpu` 指定 CPU，`Device=cuda` 在 CUDA 不可用时会报错。指定 `PythonExe` 时使用该 Python 环境。
+- 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`、`BalanceChannels`）。`Enabled=false` 时只显示警告；`BalanceChannels=false` 时不匹配左右音量（默认 `true`，与 `Enabled` 独立生效）；`Device=cpu` 指定 CPU，`Device=cuda` 在 CUDA 不可用时会报错。指定 `PythonExe` 时使用该 Python 环境。清晰化通过各项目的编辑设置 `speech_clarity`（默认关闭）选择；`Enabled=false` 时无法清晰化，并会给出警告。
+- 在 Windows x64 的 NVIDIA CUDA 上，语音清晰化在 GPU 上计算特征、STFT 和逆 STFT，并按可用显存对窗口分批，精度为 FP32。显存不足时会缩小批量；仍无法处理时，整个文件（包括 Sidon）将在 CPU 上重新处理。报告和日志记录设备、峰值显存、各阶段耗时及回退原因。生成前的估算不包含首次下载时间。
 - 如需提前准备源码版，请关闭应用并运行 `run.cmd --setup --with-audio-repair --no-start` 或 `powershell -File scripts\get-audio-repair.ps1`。否则会在需要修复时自动准备。
 - 判定在内存中进行，不写入文件。对一段 13 GB、37 分钟的真实录音约需 8 秒。
 - 追加训练不会改变 Sidon 的特征提取器（w2v-BERT 2.0），因为发布版的权重是固定的；训练的是其输出与声码器之间的残差网络。
 - CPU 修复比 GPU 更慢，界面中的预计时间以 GPU 为基准。在 Windows ARM64 上无需删除安装中途失败的 `env`，准备完成后将重复使用专用环境。安装专用环境时无需更改 Windows 长路径设置。
 - 验证范围：32 采样周期的失真仅在一段使用 Shure MoveMic（经 MOTIV Video 录制）的录音上得到验证。除削波和中断外，不检测其他失真。在 Windows ARM64 上已验证 x64 CPU 环境和原生 CUDA 13.4 模型的准备，以及真实录音短片段的 GPU 修复和画面重新封装（未启用追加训练）。尚未验证 ARM64 上的全长修复、追加训练以及 macOS。
 - 左右音量匹配已在一段 67 分钟的两人录音上验证，其中一支麦克风的人声约小 15 dB。判定约 16 秒，校正约 40 秒。校正后两位说话人的平均人声相差约 1 dB，被提升一侧收进的另一人的声音降低约 4 dB，较大的人声保持不变，降低峰值的时间占全部的 0.2%。
-- 测试位于 `AudioHealthTests`（损坏判定、左右音量差、工作副本、GPU/CPU 选择）和 `audio-repair/tests`（设备指定、时间校正）。
+- 清晰化的验证范围：在日语合成语音中加入噪声进行测量。换气扇和交流哼声（SNR 5 dB）为 SI-SDR 5.0→15.4 dB、ESTOI 0.77→0.93；嘈杂人声（5 dB）为 5.0→12.4 dB、0.71→0.91；混响（RT60 0.6 秒）为 SI-SDR 8.9→10.2 dB。无噪声的语音几乎不变。对于电话频带（约 3.9 kHz 以下）的语音，仅去噪时 4–12 kHz 的对数谱距离扩大到 35.3 dB（因为高频消失）；补全频带后为 6.9 dB，3 个区间均以 STOI 0.83–0.85 被采用。在 CPU（Core i7-13800H）上，每个声道约需录音时长的 1.5–1.9 倍。另一段 60 分钟的合成音频在 RTX 4060 Laptop GPU 上第二次运行约需 4 分 42 秒（单声道，不补全频带）。频带补全需要更多时间和显存。尚未对真实录音进行听感评价（MOS）。
+- 测试位于 `AudioHealthTests`（损坏判定、左右音量差、工作副本、清晰化工作副本与结果读取、GPU/CPU 选择）和 `audio-repair/tests`（设备指定、时间校正、清晰化的窗口、滤波器与频带补全判定）。
 ---
 

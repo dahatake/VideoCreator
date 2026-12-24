@@ -1090,3 +1090,57 @@ Request: at a speaker's retort (ツッコミ such as 「なんでやねん」 or
 - **Other templates**: on P4, a `Shout` caption produces byte-identical ASS to a normal caption.
 
 Limitations: thresholds and words were set so that non-variety talks produce no false positives; recall on real variety retorts was not measured. Phrasings missing from the retort word list (including wordless shouts) are not picked. A retort in the middle of a long caption is not found, and captions of 7+ characters are not enlarged (shrinking would not emphasize). Editing a caption's text does not rerun detection (use the switch on the review screen).
+
+## 28. Edit an existing video inside the project (edit without analysis, delete a range, telop color, AI edit suggestions)
+
+Request: let users edit an existing video choosing to analyze it or not at all. Delete a specified start–end range, fix the text and color of captions and telops, and have the available LLM propose edit points and edits, shown on screen with their reasons. Add no new screens; extend Review in the project.
+
+- **Raw material used as the starting point**: the source itself (video and audio lengths), the transcript sentences (`transcript.sentences` ids and times), the edit plan's telops, the body range (`body_range`) and the insert mapping (`InsertMap`).
+- **Existing features reused**: body-range selection, telop text fixes (FR-REV-02), rebuilding the plan while keeping fixes, preview rendering, and the LLM settings.
+
+### Changes (PRD 1.3.0: FR-REV-16 to 19, AT-22, AT-23)
+
+| Item | Details |
+|---|---|
+| No analysis | "No analysis" in the edit settings sets `options.skip_analysis`. No transcription, signal extraction, face detection or LLM; the plan uses the whole source (or the body range if set) as the body. Cost estimate is 0. Short, multi-part series, picture-in-picture and screen demo return 422 `E-BARE-UNSUPPORTED` (`PipelineRunner`) |
+| Range deletion | `EditPlan.cuts` (`PlanCut`: start/end on the recording timeline, origin, reason). On-screen seconds are body time and are stored on the recording timeline via `MasterTime`, so rebuilds do not drift. `PlanBuilder` builds the plan from the body minus deleted ranges. Edit operations `cut_range` and `restore_cut` |
+| Telop color | `Telop.color` (#RRGGBB). Edit operation `set_telop_color` changes one telop or a whole type; empty resets to default. Written as the ASS text color (`\c&HBBGGRR&`) and kept across rebuilds (`AssWriter`) |
+| AI edit suggestions | `EditSuggester`: sends the sentences still in the body with ids to the LLM and has it return JSON with deletions (sentence-id ranges) and text fixes (telop ids), each with a reason. Deletions are snapped to sentence boundaries with 0.15 s of padding, validated by the FR-REV-19 rules, and rejected suggestions are returned with the reason. On plans whose ranges cannot be deleted, deletions are not requested and are not offered if returned. `POST /api/editplans/{id}/suggestions`. The plan is unchanged until applied |
+| Screens | No new screens. "No analysis" in the edit settings; "Delete a range" and "AI edit suggestions" under Audio & BGM in Review; text color in the inspector |
+| Translation | New UI text and server messages added for en, ko and zh-CN |
+
+### Verification
+
+- **Automated tests**: all 8 `ExistingVideoEditTests` pass (AT-22, AT-23, and no deletion suggestions on plans whose ranges cannot be deleted).
+- **Real UI**: drove an app started with separate data folders using Playwright (Edge). On a plan made with "No analysis", deleted a range and restored it, changed telop colors and rendered a preview.
+- **Real LLM (third party)**: asking for suggestions on an analyzed 35.6-second synthetic-speech talk returned 7 suggestions with reasons in 6 seconds (truncated text, duplicated fillers, etc.), and 1 (text unchanged) was listed as excluded with its reason. Caption colors survived applying a suggestion and the preview rendered.
+- **Issue found and fixed**: at first, plans whose ranges cannot be deleted still received deletion suggestions whose "Apply" could not be pressed and no reason was shown. Deletions are now not requested, and any returned are listed as excluded with the reason.
+- **Other features**: the only failing test in the full suite is one `TelopLookTests` case, which also fails before this change.
+
+Limitations: plans made without analysis have no captions, so text and color fixes apply only to existing telops. AI suggestions need a transcript. Range deletion is only for plans with a body range (not series); highlight plans built by analysis get only text-fix suggestions. AI text fixes are checked against the speech only for numbers, so the substance of rewordings (e.g. replacing a filler with other words) must be checked by a person.
+
+## 29. Fixing where scene switches go, by hand, in Review
+
+Request: switch scenes where the speaker says something like "OK, next…"; when that does not happen automatically, add it by hand and fix its timing.
+
+- **Raw material used as the starting point**: the times of transcript sentences and words (`transcript.sentences`, `words`), the edit plan's body (`timeline` clips with recording times) and inserts (`inserts`).
+- **Existing features reused**: scene-change cards (`InsertPlanner`), turning cards on and off (`set_insert_enabled`), rebuilding with edits carried over (`PlanEditor.Reapply`), AI edit suggestions (`EditSuggester`), and the "Delete a range" panel in Review.
+
+### Changes (PRD 1.3.1: FR-REV-20, AT-24)
+
+| Item | Details |
+|---|---|
+| Recording switches | `EditPlan.switches` (`PlanSwitch`: id, recording time where the content after the switch starts, origin `user`/`cue`/`ai`, reason). The body is split at that point and a card (`sw1`…) is placed; no frames are removed |
+| Placement | `SceneSwitches.Snap`: just before a sentence starting within 1 s (half the gap to the previous sentence, at most 0.3 s), otherwise the word start. Within 1 s of either end of the body or 1.5 s of another card is refused with the reason |
+| Candidates | `SceneSwitches.Candidates`: sentences opening with a topic-change phrase (ja, en, zh, ko; fillers such as "um" are skipped) with no card nearby. `GET /api/editplans/{id}/switch-candidates` |
+| Edit operations | `add_switch`, `move_switch`, `remove_switch`. Automatic cards are only turned off when moved or removed; a move places a manual switch with the same text |
+| Rebuilding | `PlanEditor.Reapply` ends with `SceneSwitches.Restore`, which puts switches back from their recording times. Switches whose speech was deleted are dropped |
+| AI suggestions | `switch` added to `EditSuggester`. The LLM returns the id of the first sentence of the new topic; sentences not in the body, the ends, and positions near existing cards or other suggestions are not offered, with reasons. Sentences that already have a card are marked "[切り替え済み]" in the transcript sent |
+| Screen | No new screen. "Scene switches" sits between "Delete a range" and "AI edit suggestions" in "Audio & BGM" |
+
+### Verification
+
+- **Automated tests**: the 12 switch tests in `ExistingVideoEditTests` pass (8 phrase checks, candidates and adding, moving and removing, rebuilding, AI suggestions).
+- **Real API and screen**: on an app started with a separate data folder, adding, the 422 for a position too close, moving, staying before the same speech after a range deletion, and removing were checked. With Playwright (Edge), adding from a candidate, adding at the playhead, moving, the messages for an invalid time and a server refusal, removing, and the message for a plan without a transcript were checked.
+
+Limits: candidates are found from a list of topic-change phrases, so topic changes made without such a phrase need an AI suggestion or a manual add. The card shows the default fixed phrase; change it with a telop text edit.

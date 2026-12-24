@@ -81,7 +81,9 @@ public class TelopLookTests : IAsyncLifetime
         var p = Fixtures.Presets["P7"];
         foreach (var (speaker, frame) in new[] { (1, (R: 0x00, G: 0xA4, B: 0xEF)), (2, (R: 0xF2, G: 0x50, B: 0x22)) })
         {
-            var rgb = await RenderAsync(Plan(p, [T("c", TelopType.Caption, "ネタを書いてる芸人です", "Caption", speaker: speaker)]), p, $"frame{speaker}");
+            // a two-speaker plan: a single speaker's captions are not coloured, so each frame is drawn with the plan's speaker list
+            var plan = Plan(p, [T("c", TelopType.Caption, "ネタを書いてる芸人です", "Caption", speaker: speaker)]) with { CaptionSpeakers = [1, 2] };
+            var rgb = await RenderAsync(plan, p, $"frame{speaker}");
             var (x1, _, y1, y2) = Bbox(rgb);
             int Px(int x, int y, int ch) => rgb[(y * W + x) * 3 + ch];
             // libass treats ASS colours as TV-range (no "YCbCr Matrix" header): v → 16 + v·219/255

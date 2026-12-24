@@ -13,7 +13,7 @@ using VideoCreator.Storage;
 namespace VideoCreator.App;
 
 /// <summary>Holds configured services; the LLM provider can be switched at runtime from the settings UI.</summary>
-public sealed class Runtime
+public sealed class Runtime : IDisposable
 {
     readonly AppOptions _o;
     readonly ILogger _log;
@@ -237,5 +237,8 @@ public sealed class Runtime
         Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, AudioRepairer = AudioRepairer, BalanceChannels = _o.AudioRepair.BalanceChannels, ImageGenerator = ImageGenerator,
         ResolveImageDeployment = legacy => !string.IsNullOrWhiteSpace(Foundry?.ImageDeployment) ? Foundry.ImageDeployment.Trim() : legacy,
     });
+
+    /// <summary>Called by the DI container after the host stops: closes the pooled SQLite connections so videocreator.db is released.</summary>
+    public void Dispose() => Store.Dispose();
 }
 

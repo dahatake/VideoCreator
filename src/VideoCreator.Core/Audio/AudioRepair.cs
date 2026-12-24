@@ -39,8 +39,43 @@ public interface IAudioRepairer
 {
     /// <summary>Null = ready. Otherwise what is set up first (shown to the user before anything is fetched).</summary>
     string? SetupNeeded { get; }
+    SpeechClarityEstimate? EstimateClarity(double channelSeconds) => null;
     Task EnsureReadyAsync(IProgress<AudioRepairProgress>? progress, CancellationToken ct);
     Task<AudioRepairOutcome> RepairAsync(string source, MediaInfo media, AudioHealthReport report, string workDir, IProgress<AudioRepairProgress>? progress, CancellationToken ct);
+    /// <summary>Makes the voice of <paramref name="inputF32"/> (float32, 48 kHz, interleaved) clearer: <see cref="SpeechClarity"/>. Writes clear.f32 in <paramref name="workDir"/>.</summary>
+    Task<SpeechClarityOutcome> ClarifyAsync(string inputF32, int channels, string workDir, IProgress<AudioRepairProgress>? progress, CancellationToken ct);
+}
+
+/// <param name="NoiseFloorBeforeDb">Level of the quietest stretches (the noise between words, dBFS) before; with <paramref name="NoiseFloorAfterDb"/>, how much the noise was lowered.</param>
+/// <param name="BandExtended">Recorded band in Hz when it was narrow (telephone, old recorder) and the band above it was added by Sidon; null = not extended.</param>
+public sealed record SpeechClarityReport(int Version, string Device, double Seconds, double NoiseFloorBeforeDb, double NoiseFloorAfterDb, double? BandExtended = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public double NoiseReductionDb => Math.Max(0, NoiseFloorBeforeDb - NoiseFloorAfterDb);
+    public SpeechClarityRuntime? Runtime { get; init; }
+    public Dictionary<string, double>? Timing { get; init; }
+    public SpeechClarityVram? VramPeakMb { get; init; }
+    public double? Rtf { get; init; }
+}
+
+public sealed record SpeechClarityRuntime(string Torch, string Arch, string? Gpu, int Batch, string Precision, string? Fallback, string[] Retries)
+{
+    public string? Env { get; init; }
+}
+public sealed record SpeechClarityVram(double Allocated, double Reserved);
+public sealed record SpeechClarityEstimate(string Device, double? Seconds, bool SetupPending, bool Measured);
+public sealed record SpeechClarityOutcome(string Output, SpeechClarityReport Report);
+
+/// <summary>
+/// 「音声のクリア化」, done by the Python worker (<c>audio-repair/vcrepair/clarity.py</c>) on the sound after the repair and the channel matching:
+/// MossFormer2_SE_48K (ClearerVoice-Studio, Apache-2.0) removes noise and room with a 48 kHz mask (it scales what was recorded, so no words are invented);
+/// a narrow-band recording also gets the band above it from Sidon, only where Sidon's own low band matches the recording (STOI); a little of the original
+/// is mixed back (the noise is lowered by at most 30 dB); then a linear-phase 80 Hz high-pass, a presence lift bounded to 3 dB towards the ANSI S3.5
+/// standard speech spectrum, and a split-band de-esser. Loudness is left to the render.
+/// </summary>
+public static class SpeechClarity
+{
+    /// <summary>Bumped when the clarity changes what it produces: working copies of older versions are made again.</summary>
+    public const int Version = 1;
 }
 
 public static class AudioRepair
@@ -51,14 +86,16 @@ public static class AudioRepair
 
     public static string WorkDir(string baseCacheDir) => Path.Combine(baseCacheDir, Folder(Version, null));
 
-    /// <summary>Folder of a working copy: "audio-repair-v2" (repaired), "audio-repair-v2-balance-v1" (repaired, channels matched), "audio-balance-v1" (only matched).</summary>
-    public static string Folder(int? repairVersion, int? balanceVersion) => (repairVersion, balanceVersion) switch
+    /// <summary>Folder of a working copy: what was done, in order, with its versions: "audio-repair-v2" (repaired), "audio-repair-v2-balance-v1" (repaired,
+    /// channels matched), "audio-balance-v1" (only matched), "audio-repair-v2-clarity-v1" / "audio-clarity-v1" (and the voice made clearer).</summary>
+    public static string Folder(int? repairVersion, int? balanceVersion, int? clarityVersion = null)
     {
-        ({ } r, null) => $"audio-repair-v{r}",
-        ({ } r, { } b) => $"audio-repair-v{r}-balance-v{b}",
-        (null, { } b) => $"audio-balance-v{b}",
-        _ => throw new ArgumentException("nothing was done to the sound"),
-    };
+        var parts = new List<string>();
+        if (repairVersion is { } r) parts.Add($"repair-v{r}");
+        if (balanceVersion is { } b) parts.Add($"balance-v{b}");
+        if (clarityVersion is { } c) parts.Add($"clarity-v{c}");
+        return parts.Count > 0 ? "audio-" + string.Join("-", parts) : throw new ArgumentException("nothing was done to the sound");
+    }
 
     /// <summary>Rough minutes of work (GPU): keep-set search and interpolation, the adaptation, then Sidon at about a fifth of real time per damaged channel.</summary>
     public static int EstimateMinutes(AudioHealthReport r) =>
@@ -147,20 +184,27 @@ public static class AudioRepair
 /// <summary>Runs the Python worker (<c>audio-repair/vcrepair</c>) and keeps its environment: a private Python with PyTorch under the app's data folder.</summary>
 public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, string root, string? scriptsDir, Action<string>? log = null) : IAudioRepairer
 {
-    const string SetupMessage = "初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復モデル）をこの PC に取得します。音声は PC の外へ送りません";
+    const string SetupMessage = "初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復・クリア化のモデル）をこの PC に取得します。音声は PC の外へ送りません";
     readonly Action<string> _log = log ?? (_ => { });
     static readonly SemaphoreSlim Gate = new(1);
     readonly Lazy<SetupRuntime> _runtime = new(() => ChooseSetupRuntime(options, log));
+    readonly object _rtfLock = new();
+    string RtfPath => Path.Combine(root, "rtf.json");
+    string ClarityEnv => Configured ? "configured" : _runtime.Value.EnvName;
+    string ClarityRtfKey(string device, bool sidon) => $"{ClarityEnv}:{device}:{(sidon ? "sidon" : "denoise")}";
 
     internal sealed record SetupRuntime(string PythonRequest, string EnvName, string? TorchTag, string? TorchVersion,
         string? AudioVersion, string? WheelPlatform, string Label, string Device, string? CudaDevice, string Detail, string? Error = null);
 
     public string EnvDir => Path.Combine(root, _runtime.Value.EnvName);
-    // Raised when an existing environment lacks packages the worker now needs (2: python-soxr on Windows ARM64).
-    const int SetupRevision = 2;
+    // Raised when an existing environment lacks packages the worker now needs (2: python-soxr on Windows ARM64; 3: ClearerVoice-Studio for the clarity).
+    const int SetupRevision = 3;
     // The environment's own version, apart from AudioRepair.Version: a new repair does not need the 3 GB of packages fetched again.
     const int EnvVersion = 1;
-    internal string ReadyFile => Path.Combine(root, $"ready-v{EnvVersion}.{SetupRevision}-{_runtime.Value.EnvName}-{_runtime.Value.TorchVersion ?? "default"}.json");
+    internal string ReadyFile => ReadyFileOf(SetupRevision);
+    string ReadyFileOf(int revision) => Path.Combine(root, $"ready-v{EnvVersion}.{revision}-{_runtime.Value.EnvName}-{_runtime.Value.TorchVersion ?? "default"}.json");
+    // ClearerVoice-Studio's package pins old numpy/torch and pulls a dozen training-only packages: it is installed without them, its few runtime needs being in requirements.txt.
+    const string ClearVoicePackage = "clearvoice==0.1.2";
     public string PythonPath => !string.IsNullOrWhiteSpace(options.PythonExe) ? options.PythonExe
         : Path.Combine(EnvDir, OperatingSystem.IsWindows() ? "Scripts" : "bin", OperatingSystem.IsWindows() ? "python.exe" : "python");
     bool Configured => !string.IsNullOrWhiteSpace(options.PythonExe);
@@ -201,6 +245,17 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         void P(double f, string m) { progress?.Report(new AudioRepairProgress(f, m)); _log("audio-repair setup: " + m); }
         var runtime = _runtime.Value;
         Directory.CreateDirectory(root);
+        var pip = new Dictionary<string, string> { ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1", ["PIP_NO_INPUT"] = "1" };
+        var requirements = LongPath(Path.Combine(scriptsDir!, "requirements.txt"));
+        if (Enumerable.Range(2, SetupRevision - 2).Any(r => File.Exists(ReadyFileOf(r))) && File.Exists(PythonPath))
+        {
+            // An environment of an earlier revision has Python and PyTorch: only the packages added since are fetched (a few MB, not 3 GB).
+            P(0.3, "音声修復の準備: 音声クリア化のパッケージを追加しています");
+            await RunToolAsync(PythonProcessPath, ["-m", "pip", "install", "-r", requirements], pip, ct);
+            await RunToolAsync(PythonProcessPath, ["-m", "pip", "install", "--no-deps", ClearVoicePackage], pip, ct);
+            await PrepareAsync(0.6);
+            return;
+        }
         P(0.01, $"音声修復の準備: {runtime.Label}を使用します（{runtime.Detail}）");
         P(0.02, "音声修復の準備: パッケージ管理ツール（uv）を取得しています");
         var uv = await FetchUvAsync(ct);
@@ -221,7 +276,6 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
             if (platform.Trim() != expected)
                 throw new PipelineException("E-AUDIO-REPAIR", $"音声修復には {expected} Python が必要ですが、{platform.Trim()} が選ばれました（{PythonPath}）");
         }
-        var pip = new Dictionary<string, string> { ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1", ["PIP_NO_INPUT"] = "1" };
         var wheels = new List<string>();
         if (runtime.TorchTag != null)
         {
@@ -250,13 +304,33 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         if (runtime.WheelPlatform == "win_arm64") wheels.Add(LongPath(await BundledWheelAsync(scriptsDir!, SoxrArm64Wheel, SoxrArm64Sha256, ct)));
         // A failed pip run can leave incomplete metadata that otherwise makes a retry skip the broken package.
         await RunToolAsync(PythonProcessPath, ["-m", "pip", "install", "--ignore-installed", .. (wheels.Count > 0 ? wheels : ["torch", "torchaudio"]),
-            "-r", LongPath(Path.Combine(scriptsDir!, "requirements.txt"))], pip, ct);
+            "-r", requirements], pip, ct);
+        await RunToolAsync(PythonProcessPath, ["-m", "pip", "install", "--no-deps", ClearVoicePackage], pip, ct);
         try { Directory.Delete(Path.Combine(root, "wheels"), true); } catch (IOException) { }
-        P(0.8, "音声修復の準備: 音声修復モデル（Sidon）を取得しています");
-        var check = await RunToolAsync(PythonProcessPath, ["-m", "vcrepair", "prepare", runtime.Device], new Dictionary<string, string>(), ct, scriptsDir);
-        ValidatePreparedWorker(check, runtime);
-        await File.WriteAllTextAsync(ReadyFile, Json.Serialize(new { version = AudioRepair.Version, at = DateTimeOffset.UtcNow, torch = runtime.Label, device = runtime.Device }), ct);
-        P(1, "音声修復の準備が終わりました");
+        await PrepareAsync(0.8);
+
+        async Task PrepareAsync(double at)
+        {
+            P(at, "音声修復の準備: 音声修復モデル（Sidon）と音声クリア化モデル（MossFormer2）を取得しています");
+            var check = await RunToolAsync(PythonProcessPath, ["-m", "vcrepair", "prepare", runtime.Device], new Dictionary<string, string>(), ct, scriptsDir);
+            ValidatePreparedWorker(check, runtime);
+            if (ClarityProblem(check) is { } problem) _log("audio-repair setup: clarity unavailable: " + problem);
+            await File.WriteAllTextAsync(ReadyFile, Json.Serialize(new { version = AudioRepair.Version, at = DateTimeOffset.UtcNow, torch = runtime.Label, device = runtime.Device }), ct);
+            P(1, "音声修復の準備が終わりました");
+        }
+    }
+
+    /// <summary>Null when prepare loaded the clarity model; otherwise why not. The repair stays usable either way: the clarity's failure is reported when it is asked for.</summary>
+    internal static string? ClarityProblem(string output)
+    {
+        var line = output.Split('\n').FirstOrDefault(s => s.StartsWith("VC ", StringComparison.Ordinal));
+        if (line == null) return "no result";
+        try
+        {
+            using var doc = JsonDocument.Parse(line[3..]);
+            return doc.RootElement.TryGetProperty("clarity", out var c) && c.ValueKind == JsonValueKind.String ? (c.GetString() == "ready" ? null : c.GetString()) : "not checked";
+        }
+        catch (JsonException) { return "unreadable result"; }
     }
 
     static SetupRuntime ChooseSetupRuntime(AudioRepairOptions options, Action<string>? log)
@@ -446,38 +520,7 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
         var device = Configured ? options.Device?.Trim().ToLowerInvariant() : _runtime.Value.Device;
         var job = new { ffmpeg = ff.FfmpegPath, source, work_dir = workDir, channels, report, options = new { adapt = options.Adapt, device } };
         await File.WriteAllTextAsync(jobFile, Json.Serialize(job), ct);
-        JsonElement? result = null;
-        var stderr = new StringBuilder();
-        var psi = new ProcessStartInfo(PythonProcessPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
-        foreach (var a in new[] { "-m", "vcrepair", "run", LongPath(jobFile) }) psi.ArgumentList.Add(a);
-        Env(psi);
-        psi.WorkingDirectory = LongPath(scriptsDir!);
-        _log($"audio-repair: {PythonPath} -m vcrepair run {jobFile}");
-        using var p = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品を起動できませんでした");
-        using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
-        var err = Task.Run(async () => { while (await p.StandardError.ReadLineAsync(CancellationToken.None) is string l) lock (stderr) stderr.AppendLine(l); });
-        while (await p.StandardOutput.ReadLineAsync(CancellationToken.None) is string line)
-        {
-            if (!line.StartsWith("VC ", StringComparison.Ordinal)) continue;
-            try
-            {
-                using var doc = JsonDocument.Parse(line[3..]);
-                var root = doc.RootElement;
-                switch (root.GetProperty("kind").GetString())
-                {
-                    case "progress":
-                        progress?.Report(new AudioRepairProgress(Overall(root.GetProperty("stage").GetString(), root.GetProperty("progress").GetDouble()), root.GetProperty("message").GetString() ?? ""));
-                        break;
-                    case "result": result = root.Clone(); break;
-                }
-            }
-            catch (JsonException) { }
-        }
-        await p.WaitForExitAsync(CancellationToken.None);
-        await err;
-        ct.ThrowIfCancellationRequested();
-        if (p.ExitCode != 0 || result is not { } r)
-            throw new PipelineException("E-AUDIO-REPAIR", "音声の修復に失敗しました: " + Tail(stderr.ToString().Trim()));
+        var r = await RunWorkerAsync("run", jobFile, progress, Overall, "音声の修復に失敗しました: ", ct);
         var review = new List<AudioRepairReview>();
         var filled = new List<AudioGap>();
         if (r.TryGetProperty("dropouts", out var drops))
@@ -500,6 +543,145 @@ public sealed class PythonAudioRepairer(FFmpeg ff, AudioRepairOptions options, s
                 }
             }
         return new AudioRepairOutcome(r.GetProperty("output").GetString()!, r.GetProperty("seconds").GetProperty("total").GetDouble(), r.TryGetProperty("device", out var dev) ? dev.GetString() ?? "" : "", adapterUsed, note, review, filled.Distinct().ToList());
+    }
+
+    public async Task<SpeechClarityOutcome> ClarifyAsync(string inputF32, int channels, string workDir, IProgress<AudioRepairProgress>? progress, CancellationToken ct)
+    {
+        await EnsureReadyAsync(progress, ct);
+        Directory.CreateDirectory(workDir);
+        var jobFile = Path.Combine(workDir, "clarity.json");
+        var device = Configured ? options.Device?.Trim().ToLowerInvariant() : _runtime.Value.Device;
+        var job = new { input = inputF32, work_dir = workDir, channels, options = new { device } };
+        await File.WriteAllTextAsync(jobFile, Json.Serialize(job), ct);
+        // the worker's progress is already the whole clarity's (0..1) whatever its stage
+        var r = await RunWorkerAsync("clarity", jobFile, progress, (_, f) => f, "音声のクリア化に失敗しました: ", ct);
+        var report = ReadClarity(r);
+        if (report.Runtime is { } runtime)
+        {
+            report = report with { Runtime = runtime with { Env = ClarityEnv } };
+            _log($"speech clarity runtime: {Json.Serialize(report)}");
+            if (runtime.Fallback == null && report.Rtf is > 0 and var rtf && double.IsFinite(rtf))
+                RecordClarityRtf(report.Device, r.GetProperty("sidon_used").GetBoolean(), rtf / r.GetProperty("channels").EnumerateObject().Count());
+        }
+        return new SpeechClarityOutcome(r.GetProperty("output").GetString()!, report);
+    }
+
+    public SpeechClarityEstimate? EstimateClarity(double channelSeconds)
+    {
+        if (!HasWorker || channelSeconds <= 0 || (!Configured && _runtime.Value.Error != null)) return null;
+        bool setupPending = SetupNeeded != null;
+        if (setupPending && (Configured || !options.AutoSetup)) return null;
+        var device = Configured ? options.Device?.Trim().ToLowerInvariant() : _runtime.Value.Device;
+        if (device is not ("cpu" or "cuda")) return new("auto", null, setupPending, false);
+        Dictionary<string, List<double>> history;
+        lock (_rtfLock) history = ReadClarityRtf();
+        // Bandwidth is determined on the denoised signal, so use the slower applicable estimate up front.
+        var wide = Median(ClarityRtfKey(device, false));
+        var narrow = Median(ClarityRtfKey(device, true));
+        double denoiseDefault = device == "cuda" ? 0.07 : 1.5;
+        double sidonDefault = device == "cuda" ? 0.30 : 1.9;
+        return new(device, channelSeconds * Math.Max(wide ?? denoiseDefault, narrow ?? sidonDefault), setupPending,
+            wide.HasValue && narrow.HasValue);
+
+        double? Median(string key)
+        {
+            if (!history.TryGetValue(key, out var runs) || runs is not { Count: > 0 }) return null;
+            var sorted = runs.Where(x => double.IsFinite(x) && x > 0).Order().ToArray();
+            return sorted.Length == 0 ? null : (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
+        }
+    }
+
+    Dictionary<string, List<double>> ReadClarityRtf()
+    {
+        try { return JsonSerializer.Deserialize<Dictionary<string, List<double>>>(File.ReadAllText(RtfPath), Json.Options) ?? []; }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _log($"speech clarity: cannot read RTF history: {ex.Message}");
+            return [];
+        }
+    }
+
+    void RecordClarityRtf(string device, bool sidon, double rtf)
+    {
+        lock (_rtfLock)
+        {
+            var history = ReadClarityRtf();
+            var key = ClarityRtfKey(device, sidon);
+            history[key] = (history.GetValueOrDefault(key) ?? []).Append(rtf).TakeLast(5).ToList();
+            try
+            {
+                Directory.CreateDirectory(root);
+                var temp = RtfPath + ".tmp";
+                File.WriteAllText(temp, Json.Serialize(history));
+                File.Move(temp, RtfPath, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log($"speech clarity: cannot save RTF history: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>The report of the worker's result: the noise floor and the band of the channel whose noise was lowered least (the one to judge by).</summary>
+    internal static SpeechClarityReport ReadClarity(JsonElement r)
+    {
+        double before = 0, after = 0, worst = double.MaxValue;
+        double? band = null;
+        foreach (var c in r.GetProperty("channels").EnumerateObject())
+        {
+            var floor = c.Value.GetProperty("noise_floor_db");
+            double b = floor.GetProperty("before").GetDouble(), a = floor.GetProperty("after").GetDouble();
+            if (b - a < worst) (worst, before, after) = (b - a, b, a);
+            if (c.Value.TryGetProperty("generative", out var g) && g.TryGetProperty("applied", out var applied) && applied.GetBoolean())
+                band = Math.Min(band ?? double.MaxValue, c.Value.GetProperty("bandwidth_hz").GetDouble());
+        }
+        return new SpeechClarityReport(SpeechClarity.Version, r.TryGetProperty("device", out var dev) ? dev.GetString() ?? "" : "",
+            r.GetProperty("seconds").GetProperty("total").GetDouble(), before, after, band)
+        {
+            Runtime = r.TryGetProperty("runtime", out var runtime) ? runtime.Deserialize<SpeechClarityRuntime>(Json.Options) : null,
+            Timing = r.TryGetProperty("timing", out var timing) ? timing.Deserialize<Dictionary<string, double>>(Json.Options) : null,
+            VramPeakMb = r.TryGetProperty("vram_peak_mb", out var vram) ? vram.Deserialize<SpeechClarityVram>(Json.Options) : null,
+            Rtf = r.TryGetProperty("rtf", out var rtf) ? rtf.GetDouble() : null,
+        };
+    }
+
+    async Task<JsonElement> RunWorkerAsync(string command, string jobFile, IProgress<AudioRepairProgress>? progress, Func<string?, double, double> overall, string failure, CancellationToken ct)
+    {
+        JsonElement? result = null;
+        var stderr = new StringBuilder();
+        var psi = new ProcessStartInfo(PythonProcessPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        foreach (var a in new[] { "-m", "vcrepair", command, LongPath(jobFile) }) psi.ArgumentList.Add(a);
+        Env(psi);
+        psi.WorkingDirectory = LongPath(scriptsDir!);
+        _log($"audio-repair: {PythonPath} -m vcrepair {command} {jobFile}");
+        using var p = VideoCreator.Media.ChildProcesses.Start(psi) ?? throw new PipelineException("E-AUDIO-REPAIR", "音声修復の部品を起動できませんでした");
+        using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { } });
+        var err = Task.Run(async () => { while (await p.StandardError.ReadLineAsync(CancellationToken.None) is string l) lock (stderr) stderr.AppendLine(l); });
+        while (await p.StandardOutput.ReadLineAsync(CancellationToken.None) is string line)
+        {
+            if (!line.StartsWith("VC ", StringComparison.Ordinal)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line[3..]);
+                var root = doc.RootElement;
+                switch (root.GetProperty("kind").GetString())
+                {
+                    case "progress":
+                        progress?.Report(new AudioRepairProgress(overall(root.GetProperty("stage").GetString(), root.GetProperty("progress").GetDouble()), root.GetProperty("message").GetString() ?? ""));
+                        break;
+                    case "result": result = root.Clone(); break;
+                }
+            }
+            catch (JsonException) { }
+        }
+        await p.WaitForExitAsync(CancellationToken.None);
+        await err;
+        ct.ThrowIfCancellationRequested();
+        if (p.ExitCode != 0 || result is not { } r)
+            throw new PipelineException("E-AUDIO-REPAIR", failure + Tail(stderr.ToString().Trim()));
+        return r;
     }
 
     static double Overall(string? stage, double f) => stage switch

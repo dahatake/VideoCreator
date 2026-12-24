@@ -175,6 +175,7 @@ QA承認のハッシュは編集計画GET応答の `plan_hash` と各QA項目の
 | scene_descriptions / program_name / today_agenda | 話題の常時表示帯、その右端の番組名（40文字まで）、オープニング直後のアジェンダ表示 |
 | chapter_recap | 章のまとめ（既定 false）。各章（30秒以上）の終わりに約10秒の「ここまでのまとめ」ボード（見出し・2〜4個の要点の図・一文の要約、アニメーション付き）を入れる。その章の発話だけから作り、要点ごとに発話の引用を根拠として付ける。承認するまで書き出せない。ショートでは使わない |
 | people_focus | bool。横長の対話動画で人物を中心に寄せる（既定false） |
+| speech_clarity | bool。生成前に声以外の雑音・部屋の響きをAIで取り除き、声を聞き取りやすくする（既定false。音声修復の部品が必要） |
 | audio_gap_cut / audio_gap_ids | 録音が途切れた箇所の扱い。`keep`（既定）/ `all` / `selected`（`audio_gap_ids` の箇所だけ） |
 | reuse_analysis | bool（既定true）。falseなら同じ素材の解析を最初からやり直す |
 | make_engage_image / engage_image_deployment | Viva Engage 用画像を作るか、使う画像デプロイ名（200文字まで） |

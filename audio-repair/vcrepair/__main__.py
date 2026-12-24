@@ -9,6 +9,11 @@ def main(argv):
         with open(argv[2], encoding="utf-8") as f:
             run(json.load(f))
         return 0
+    if cmd == "clarity":
+        from .clarity import run as clarify
+        with open(argv[2], encoding="utf-8") as f:
+            clarify(json.load(f))
+        return 0
     if cmd in ("check", "prepare"):
         import torch
         info = {"version": __import__("vcrepair").VERSION, "torch": torch.__version__, "cuda": bool(torch.cuda.is_available())}
@@ -36,9 +41,16 @@ def main(argv):
             Sidon(device=device)
             info["device"] = device
             info["models"] = "ready"
+            # The clarity is optional: the repair stays usable on a runtime where its model does not load.
+            try:
+                from .clarity import Denoiser
+                Denoiser(device=device)
+                info["clarity"] = "ready"
+            except Exception as e:  # noqa: BLE001
+                info["clarity"] = f"{type(e).__name__}: {e}"[:300]
         print("VC " + json.dumps({"kind": "check", **info}), flush=True)
         return 0
-    print("usage: python -m vcrepair run <job.json> | check | prepare", file=sys.stderr)
+    print("usage: python -m vcrepair run <job.json> | clarity <job.json> | check | prepare", file=sys.stderr)
     return 2
 
 

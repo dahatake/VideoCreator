@@ -409,11 +409,15 @@ serverPatterns.push(
   [/^E-AUDIO-REVIEW: 修復しきれていない音切れが(\d+)か所あります。聞いて確認してください: (.+)$/, ['E-AUDIO-REVIEW: 修復しきれていない音切れが{0}か所あります。聞いて確認してください: {1}', '{0} dropout(s) could not be repaired for certain. Please listen to them (L/R = channel, time, length): {1}', '有 {0} 处音频中断未能确定修复，请听一听确认（L/R=声道、时间、长度）：{1}', '확실히 복구하지 못한 음 끊김이 {0}곳 있습니다. 들어서 확인하세요(L/R=채널, 시각, 길이): {1}']],
   [/^(.+): 音声を自動修復しました（この話者向けの追加学習あり）。修復の前後で字幕と音量を取り直しています$/, ['{0}: 音声を自動修復しました（この話者向けの追加学習あり）。修復の前後で字幕と音量を取り直しています', '{0}: the audio was repaired automatically (with training adapted to this speaker). Captions and loudness are measured again on the repaired audio.', '{0}：已自动修复音频（含针对该说话人的追加训练）。字幕和音量将基于修复后的音频重新处理。', '{0}: 오디오를 자동으로 복구했습니다(이 화자에 맞춘 추가 학습 포함). 복구한 오디오로 자막과 음량을 다시 구합니다.']],
   [/^(.+): 音声を自動修復しました（追加学習なし）。修復の前後で字幕と音量を取り直しています$/, ['{0}: 音声を自動修復しました（追加学習なし）。修復の前後で字幕と音量を取り直しています', '{0}: the audio was repaired automatically (without speaker-specific training). Captions and loudness are measured again on the repaired audio.', '{0}：已自动修复音频（未进行针对说话人的追加训练）。字幕和音量将基于修复后的音频重新处理。', '{0}: 오디오를 자동으로 복구했습니다(화자별 추가 학습 없음). 복구한 오디오로 자막과 음량을 다시 구합니다.']],
+  [/^(.+): 生成の前に音声をクリア化します（CPU では録音の長さの (\d)〜(\d) 倍ほどの時間がかかります。操作は不要です）$/, ['{0}: 生成の前に音声をクリア化します（CPU では録音の長さの {1}〜{2} 倍ほどの時間がかかります。操作は不要です）', '{0}: the voice is made clearer before generation (on a CPU this takes about {1}–{2}× the recording length; nothing for you to do).', '{0}：生成前会让人声更清晰（使用 CPU 时约需录音时长的 {1}–{2} 倍，无需任何操作）。', '{0}: 생성하기 전에 음성을 선명하게 합니다(CPU에서는 녹음 길이의 {1}~{2}배 정도 걸립니다. 따로 할 일은 없습니다).']],
+  [/^(.+): 音声修復の部品が無効なため、音声をクリア化できません$/, ['{0}: 音声修復の部品が無効なため、音声をクリア化できません', '{0}: the audio repair components are switched off, so the voice cannot be made clearer.', '{0}：音频修复组件已关闭，无法让人声更清晰。', '{0}: 오디오 복구 구성 요소가 꺼져 있어 음성을 선명하게 할 수 없습니다.']],
+  [/^(.+): 音声をクリア化しました（声以外の音を約(\d+) dB 下げ、声の聞き取りやすさを整えました）。クリア化した音声で字幕と音量を取り直しています$/, ['{0}: 音声をクリア化しました（声以外の音を約{1} dB 下げ、声の聞き取りやすさを整えました）。クリア化した音声で字幕と音量を取り直しています', '{0}: the voice was made clearer (sounds other than the voice lowered by about {1} dB, the voice made easier to hear). Captions and loudness are measured again on the clearer audio.', '{0}：已让人声更清晰（人声以外的声音降低约 {1} dB，并改善了可听度）。字幕和音量将基于清晰化后的音频重新处理。', '{0}: 음성을 선명하게 했습니다(목소리 이외의 소리를 약 {1} dB 낮추고 알아듣기 쉽게 다듬었습니다). 선명하게 한 음성으로 자막과 음량을 다시 구합니다.']],
+  [/^(.+): 録音の音域が狭かった（約([\d.]+) kHz まで）ため、それより高い音域を AI で補いました（元の声と一致する区間だけに使っています）$/, ['{0}: 録音の音域が狭かった（約{1} kHz まで）ため、それより高い音域を AI で補いました（元の声と一致する区間だけに使っています）', '{0}: the recording had a narrow band (up to about {1} kHz), so the band above it was added by AI (only where it matches the original voice).', '{0}：录音的频带较窄（约至 {1} kHz），因此用 AI 补全了更高的频段（仅用于与原声一致的区间）。', '{0}: 녹음 음역이 좁았기 때문에(약 {1} kHz까지) 그보다 높은 음역을 AI로 보완했습니다(원래 목소리와 일치하는 구간에만 사용).']],
   [/^(.+): 自動修復が無効なため、音声をそのまま使います$/, ['{0}: 自動修復が無効なため、音声をそのまま使います', '{0}: automatic repair is switched off, so the audio is used as it is.', '{0}：自动修复已关闭，将按原样使用音频。', '{0}: 자동 복구가 꺼져 있어 오디오를 그대로 사용합니다.']],
   [/^(.+): 録音が途切れていた(\d+)か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）$/, ['{0}: 録音が途切れていた{1}か所を、前後の声と周りの音で埋めました（途切れた間の言葉は録音に残っていないため、推定した音です）', '{0}: {1} stretch(es) where the recording dropped out were filled from the voice on both sides and the surrounding sound (the words in them were never recorded, so this sound is estimated).', '{0}：已用前后的人声和周围的声音填补 {1} 处录音中断（中断期间的话语没有被录下，因此是推测的声音）。', '{0}: 녹음이 끊긴 {1}곳을 앞뒤 목소리와 주변 소리로 메웠습니다(끊긴 동안의 말은 녹음되지 않았으므로 추정한 소리입니다).']],
 );
 serverMessages.push(
-  ['E-AUDIO-SETUP: 初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復モデル）をこの PC に取得します。音声は PC の外へ送りません。', 'First-time setup: the audio repair components (about 3 GB: PyTorch and the repair model) are downloaded to this PC. Your audio is never sent outside the PC.', '首次需要：将音频修复组件（约 3 GB，包含 PyTorch 和修复模型）下载到此电脑。音频不会发送到电脑之外。', '처음 한 번만: 오디오 복구 구성 요소(약 3 GB, PyTorch와 복구 모델)를 이 PC에 내려받습니다. 오디오는 PC 밖으로 보내지 않습니다.'],
+  ['E-AUDIO-SETUP: 初回のみ、音声修復の部品（約 3 GB。PyTorch と音声修復・クリア化のモデル）をこの PC に取得します。音声は PC の外へ送りません。', 'First-time setup: the audio repair components (about 3 GB: PyTorch and the repair and clarity models) are downloaded to this PC. Your audio is never sent outside the PC.', '首次需要：将音频修复组件（约 3 GB，包含 PyTorch 以及修复和清晰化模型）下载到此电脑。音频不会发送到电脑之外。', '처음 한 번만: 오디오 복구 구성 요소(약 3 GB, PyTorch와 복구·선명화 모델)를 이 PC에 내려받습니다. 오디오는 PC 밖으로 보내지 않습니다.'],
 );
 // Two-microphone recordings whose one channel is much quieter or silent (AudioRepair.Warnings, PipelineRunner.RepairSummary): {0}… are filled from the match
 const placeholderRe = ja => new RegExp('^' + escapeRe(ja).replace(/\\\{\d\\\}/g, '(.+?)') + '$');
@@ -445,3 +449,37 @@ for (const [q, l] of [[audioChannels[0], audioChannels[1]], [audioChannels[1], a
     `{0}：${q[2]}没有声音的 {1} 处使用了${l[2]}的声音。`,
     `{0}: ${q[3]}의 소리가 끊긴 {1}곳에는 ${l[3]}의 소리를 사용했습니다.`);
 }
+// Editing an existing video: no-analysis runs, range deletion, telop colour and AI edit suggestions (PipelineRunner, PlanEditor, Api, EditSuggester)
+serverMessages.push(
+  ['解析しない設定のため、書き起こしと解析は行いません', 'Analysis is switched off, so there is no transcription or analysis', '已设置为不解析，因此不进行转写和分析', '분석하지 않도록 설정되어 받아쓰기와 분석을 하지 않습니다'],
+  ['解析しない: 書き起こし・映像の解析・AI を使わず、素材をそのまま本編にしました。字幕・BGM・効果音は付きません。不要な区間は「確認・修正」の「区間を削除」で除けます', 'No analysis: the source is used as the body without transcription, video analysis or AI. No captions, BGM or sound effects are added. Remove unwanted parts with “Delete a range” in Review.', '不解析：未使用转写、视频分析和 AI，直接将素材作为正片。不添加字幕、BGM 和音效。不需要的区间可在“检查・修改”的“删除区间”中去掉。', '분석하지 않음: 받아쓰기·영상 분석·AI 없이 소재를 그대로 본편으로 했습니다. 자막·BGM·효과음은 붙지 않습니다. 필요 없는 구간은 「확인·수정」의 「구간 삭제」로 지울 수 있습니다.'],
+  ['「解析しない」は、前編・後編の分割やショート動画のパターンでは使えません', '“Do not analyze” cannot be used for splitting into parts or for Shorts patterns.', '“不解析”不能用于分集或短视频模式。', '"분석하지 않음"은 전편·후편 분할이나 쇼츠 패턴에는 쓸 수 없습니다.'],
+  ['区間の削除は、本編をそのまま使う編集計画（本編範囲あり・分割なし）で使えます', 'Deleting ranges works on plans that keep the body as it is (with a body range, not split into parts).', '删除区间仅适用于原样使用正片的编辑计划（有正片范围且未分集）。', '구간 삭제는 본편을 그대로 쓰는 편집 계획(본편 범위가 있고 분할하지 않은 것)에서 쓸 수 있습니다.'],
+  ['削除すると本編が残りません。', 'Deleting this would leave almost no body.', '删除后正片几乎不剩。', '삭제하면 본편이 거의 남지 않습니다.'],
+  ['削除する区間は本編の中で指定してください', 'Choose a range inside the body.', '请在正片范围内指定要删除的区间。', '삭제할 구간은 본편 안에서 지정하세요.'],
+  ['削除する区間は、開始と終了を 0.1 秒以上あけて指定してください', 'Make the range to delete at least 0.1 seconds long.', '要删除的区间，开始和结束之间请至少间隔 0.1 秒。', '삭제할 구간은 시작과 끝을 0.1초 이상 떨어뜨려 지정하세요.'],
+  ['復元する区間がありません', 'There is no such deleted range to restore.', '没有可恢复的区间。', '되돌릴 구간이 없습니다.'],
+  ['色は #RRGGBB で指定してください', 'Give the colour as #RRGGBB.', '请用 #RRGGBB 指定颜色。', '색은 #RRGGBB로 지정하세요.'],
+  ['target または type が必要です', 'Either target or type is required.', '需要 target 或 type。', 'target 또는 type이 필요합니다.'],
+  ['AI が設定されていないため提案できません（設定で Microsoft Foundry / GitHub Copilot を選んでください）', 'No AI is set up, so there are no suggestions (choose Microsoft Foundry or GitHub Copilot in Settings).', '未设置 AI，无法提出建议（请在设置中选择 Microsoft Foundry / GitHub Copilot）。', 'AI가 설정되어 있지 않아 제안할 수 없습니다(설정에서 Microsoft Foundry / GitHub Copilot을 선택하세요).'],
+  ['文字起こしがないため提案できません（「解析しない」で作った動画は、解析して作り直すと提案できます）', 'There is no transcript, so there are no suggestions (a video made with “Do not analyze” gets suggestions once it is made again with analysis).', '没有转写，无法提出建议（以“不解析”创建的视频，解析后重新生成即可获得建议）。', '받아쓰기가 없어 제안할 수 없습니다("분석하지 않음"으로 만든 영상은 분석해서 다시 만들면 제안할 수 있습니다).'],
+  ['理由がないため提示しません', 'Not offered: no reason was given.', '未提示：没有理由。', '이유가 없어 제시하지 않습니다.'],
+  ['存在しない文を指しているため提示しません', 'Not offered: it points at a sentence that does not exist.', '未提示：指向不存在的句子。', '존재하지 않는 문장을 가리켜 제시하지 않습니다.'],
+  ['区間が短すぎるため提示しません', 'Not offered: the range is too short.', '未提示：区间太短。', '구간이 너무 짧아 제시하지 않습니다.'],
+  ['本編の半分を超える削除は提示しません', 'Not offered: it would delete more than half of the body.', '未提示：删除会超过正片的一半。', '본편의 절반을 넘는 삭제는 제시하지 않습니다.'],
+  ['ほかの提案と重なるため提示しません', 'Not offered: it overlaps another suggestion.', '未提示：与其他建议重叠。', '다른 제안과 겹쳐 제시하지 않습니다.'],
+  ['存在しないテロップを指しているため提示しません', 'Not offered: it points at a telop that does not exist.', '未提示：指向不存在的字幕。', '존재하지 않는 텔롭을 가리켜 제시하지 않습니다.'],
+  ['文字が変わらないため提示しません', 'Not offered: the text would not change.', '未提示：文字没有变化。', '문구가 바뀌지 않아 제시하지 않습니다.'],
+  ['同じテロップへの提案が重なるため提示しません', 'Not offered: another suggestion already fixes the same telop.', '未提示：对同一字幕的建议重复。', '같은 텔롭에 대한 제안이 겹쳐 제시하지 않습니다.'],
+  ['発話にない数字を含むため提示しません', 'Not offered: it contains numbers that were not spoken.', '未提示：包含发言中没有的数字。', '발화에 없는 숫자가 있어 제시하지 않습니다.'],
+  ['未対応の提案のため提示しません', 'Not offered: this kind of suggestion is not supported.', '未提示：不支持此类建议。', '지원하지 않는 제안이라 제시하지 않습니다.'],
+  ['提案は 20 件までです', 'Up to 20 suggestions are offered.', '建议最多 20 条。', '제안은 20건까지입니다.'],
+  ['この動画では区間を削除できないため提示しません（区間の削除は「解析しない」か本編の範囲を指定して作った動画でできます）', 'Not offered: ranges cannot be deleted in this video (deleting works on videos made with “Do not analyze” or with a body range).', '未提示：此视频无法删除区间（以“不解析”或指定正片范围创建的视频可以删除区间）。', '이 영상에서는 구간을 삭제할 수 없어 제시하지 않습니다(구간 삭제는 "분석하지 않음" 또는 본편 범위를 지정해 만든 영상에서 할 수 있습니다).'],
+);
+serverPatterns.push(
+  [/^AI の呼び出しに失敗しました: (.+)$/, ['AI の呼び出しに失敗しました: {0}', 'Calling the AI failed: {0}', '调用 AI 失败：{0}', 'AI 호출에 실패했습니다: {0}']],
+  [/^「(.+)」は解析しないと作れません（ショート・前編後編の分割・ワイプ・操作説明は発話や画面の解析が必要です）。「解析する」を選んでください$/, ['「{0}」は解析しないと作れません（ショート・前編後編の分割・ワイプ・操作説明は発話や画面の解析が必要です）。「解析する」を選んでください', '“{0}” needs analysis (Shorts, part splits, wipes and demos need the speech or screen analysed). Choose an analysis option.', '“{0}”需要解析才能生成（短视频、分集、小窗和操作演示需要分析发言或画面）。请选择解析。', '「{0}」은(는) 분석해야 만들 수 있습니다(쇼츠·전편/후편 분할·와이프·조작 설명은 발화나 화면 분석이 필요합니다). 「분석함」을 선택하세요.']],
+  [/^「(.+)」は画面とカメラの解析が必要なため、「解析しない」では使えません$/, ['「{0}」は画面とカメラの解析が必要なため、「解析しない」では使えません', '“{0}” needs the screen and camera analysed, so it cannot be used with “Do not analyze”.', '“{0}”需要分析画面和摄像头，因此不能用于“不解析”。', '「{0}」은(는) 화면과 카메라 분석이 필요해 "분석하지 않음"으로는 쓸 수 없습니다.']],
+  [/^テロップ (.+) がありません$/, ['テロップ {0} がありません', 'Telop {0} does not exist.', '字幕 {0} 不存在。', '텔롭 {0}이(가) 없습니다.']],
+  [/^(.+) のテロップがありません$/, ['{0} のテロップがありません', 'There are no {0} telops.', '没有 {0} 字幕。', '{0} 텔롭이 없습니다.']],
+);

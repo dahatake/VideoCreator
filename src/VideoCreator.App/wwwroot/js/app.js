@@ -5,7 +5,7 @@ import { serverText, localizePreset, localizeQa, jobMessage, errorMessage, libra
 import { layoutSvg, layoutPanel, assetChip, assetLetter } from './layout-preview.js';
 import { initTips, helpSettingsHtml, wireHelpSettings, startTour, shouldAutoStartTour } from './help.js';
 import { wireSpeakerIntroduction } from './speaker-introduction.js';
-import { buildTimeline, timelineHtml, transportHtml, wireTimeline } from './review-timeline.js';
+import { buildTimeline, insertMap, timelineHtml, transportHtml, wireTimeline } from './review-timeline.js';
 import { startActivity, refreshActivity, backgroundSettingsHtml, wireBackgroundSettings, jobControlsHtml, wireJobControls } from './activity.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -516,6 +516,7 @@ function wireProjectsDir(pd) {
     finally { clearInterval(tick); row.hidden = true; controls.forEach(c => { c.disabled = false; }); }
   };
 }
+
 
 // ---------------- settings: AI connections (enter → test → save; secrets never come back from the server) ----------------
 const aiStamp = (t) => t ? formatDate(t, { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -1081,7 +1082,7 @@ async function project(id, showSettings = false) {
     : [selected];
   if (selectedIds.length && !selectedIds.includes(selected)) selected = selectedIds[0];
   const opts = { scope: saved.scope ?? 'balanced', bgm: saved.bgm ?? 'auto', use_shared_bgm: saved.use_shared_bgm ?? true, sfx: saved.sfx ?? true, tsukkomi: saved.tsukkomi ?? false, tsukkomi_style: ['auto', 'telop', 'card'].includes(saved.tsukkomi_style) ? saved.tsukkomi_style : 'auto', orientation: ['auto', 'portrait', 'landscape'].includes(saved.orientation) ? saved.orientation : 'auto', short: ['off', 'with', 'only'].includes(saved.short) ? saved.short : 'off', short_count: Number.isInteger(saved.short_count) && saved.short_count >= 1 && saved.short_count <= 30 ? saved.short_count : 3, series: saved.series ?? false, series_by: saved.series_by ?? 'parts', parts: saved.parts ?? 2, part_minutes: saved.part_minutes ?? 15,
-    opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, program_name: typeof saved.program_name === 'string' ? saved.program_name : '', today_agenda: saved.today_agenda ?? false, chapter_recap: saved.chapter_recap ?? false, people_focus: saved.people_focus ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
+    opening: (saved.opening ?? true) && !!kitView.opening, closing: (saved.closing ?? true) && !!kitView.closing, scene_cards: saved.scene_cards ?? false, scene_descriptions: saved.scene_descriptions ?? false, program_name: typeof saved.program_name === 'string' ? saved.program_name : '', today_agenda: saved.today_agenda ?? false, chapter_recap: saved.chapter_recap ?? false, people_focus: saved.people_focus ?? false, speech_clarity: saved.speech_clarity ?? false, mask_words: Array.isArray(saved.mask_words) ? saved.mask_words : [],
     speaker_introduction: saved.speaker_introduction ?? { enabled: false, asset_id: assets.find(a => a.media.width > 0)?.id ?? '', source_t: 0, duration: 4, people: [] },
     audio_gap_cut: ['keep', 'all', 'selected'].includes(saved.audio_gap_cut) ? saved.audio_gap_cut : 'keep', audio_gap_ids: Array.isArray(saved.audio_gap_ids) ? saved.audio_gap_ids : [],
     make_engage_image: saved.make_engage_image ?? false, engage_image_deployment: saved.engage_image_deployment ?? '' };
@@ -1264,6 +1265,9 @@ async function project(id, showSettings = false) {
         <div id="settingsSaveMsg" aria-live="polite"></div>
         <p class="caption" id="shortSettingsNote" hidden>${trUi('short.settingsNote')}</p>
         <div class="col-body stack" style="gap:var(--s8)">
+        ${group('clarity', trUi('clarity.title'), `
+          ${field(trUi('clarity.label'), `<fluent-switch slot="input" id="speechClarity" aria-describedby="speechClarityHelp" ${opts.speech_clarity ? 'checked' : ''}></fluent-switch>`)}
+          <p class="caption" id="speechClarityHelp">${trUi('clarity.help')}</p>`, { titleId: 'clarity-title' })}
         ${trimMain ? group('trim', trUi('trim.title'), `
           <p class="caption">${trUi('trim.help')}</p>
           <p class="caption">${trUi('trim.cost')}</p>
@@ -1450,12 +1454,14 @@ async function project(id, showSettings = false) {
           <fluent-radio-group id="analysisReuse" orientation="vertical" aria-labelledby="analysisLabel" aria-describedby="analysisInfo" value="reuse">
             ${field(trUi('m273'), '<fluent-radio slot="input" value="reuse"></fluent-radio>')}
             ${field(trUi('m274'), '<fluent-radio slot="input" value="redo"></fluent-radio>')}
+            ${field(trUi('analysis.none'), '<fluent-radio slot="input" value="none"></fluent-radio>')}
           </fluent-radio-group>
           <p class="caption" id="analysisInfo" aria-live="polite"></p>`, { id: 'analysisBox', titleId: 'analysisLabel' })}
         </div>
         <div class="col-foot">
           <div id="transmission">${transmissionCompact(settings)}</div>
           ${estimate ? `<details class="help" id="costInfo"><summary class="caption">${trUi('m275')}</summary><p class="caption" id="costLine"></p></details>` : ''}
+          <p class="caption" id="clarityEstimate" role="status" hidden></p>
           <div id="genMsg"></div>
           <div class="row">
             <fluent-button appearance="primary" id="gen" ${notReady ? 'aria-describedby="genHint"' : ''}>${trUi('m291')}</fluent-button>
@@ -1621,12 +1627,27 @@ async function project(id, showSettings = false) {
     return saveChain;
   };
   // not saved with the settings: redoing the analysis costs time (and the transcript again), so every generation starts from "reuse"
-  let reuseAnalysis = true;
+  let reuseAnalysis = true, skipAnalysis = false;
+  const showClarityEstimate = () => {
+    const el = $('#clarityEstimate');
+    el.hidden = !opts.speech_clarity || skipAnalysis;
+    if (el.hidden) { el.textContent = ''; return; }
+    const c = estimate?.clarity;
+    const args = c?.seconds > 0
+      ? [c.device === 'cuda' ? 'GPU (CUDA)' : 'CPU', formatNumber(Math.max(1, Math.ceil(c.seconds / 60)))]
+      : null;
+    el.textContent = c?.device === 'cached' ? trUi('clarity.cached')
+      : args ? (c.measured ? trUi('clarity.measuredEstimate', args) : trUi('clarity.standardEstimate', args))
+      : trUi('clarity.noEstimate');
+    if (c?.setup_pending) el.textContent += ` ${trUi('clarity.setupEstimate')}`;
+  };
   const updateSums = () => {
     const set = (k, t) => { const el = $(`#sum-${k}`); if (el) el.textContent = t; };
     const trim = d.project.body_trim, currentTrim = trim?.asset_id === trimMain?.id ? trim : null;
     set('trim', trim && !currentTrim ? trUi('trim.mainChanged') : hasUnsavedTrim() ? trUi('trim.unsavedShort') :
       currentTrim ? trUi('trim.range', [currentTrim.start, currentTrim.end]) : trUi('trim.off'));
+    set('clarity', opts.speech_clarity ? trUi('clarity.on') : trUi('clarity.off'));
+    showClarityEstimate();
     set('output', isShortOnly() ? trUi('out.portrait') : orientationLabel(opts.orientation));
     set('series', isShortOnly() ? trUi('short.notUsed') : !opts.series ? trUi('m316') : opts.series_by === 'parts' ? trUi('m317', [opts.parts]) : trUi('m318', [opts.part_minutes]));
     set('scope', opts.series && !isShortOnly() ? trUi('scope.seriesSum', [scopeLabel[opts.scope]?.[0] ?? '']) : `${scopeLabel[opts.scope]?.[0] ?? ''}${$('#scopes .selected .scope-cost')?.textContent ? trUi('m031', [$('#scopes .selected .scope-cost').textContent]) : ''}`);
@@ -1645,7 +1666,7 @@ async function project(id, showSettings = false) {
     ].join(trUi('m329')));
     set('speaker', isShortOnly() ? trUi('short.notUsed') : opts.speaker_introduction.enabled ? trUi('speaker.summary', [opts.speaker_introduction.people.length]) : trUi('m323'));
     set('engage', opts.make_engage_image ? trUi('engageImage.on') : trUi('engageImage.off'));
-    set('analysis', reuseAnalysis ? trUi('m334') : trUi('m335'));
+    set('analysis', skipAnalysis ? trUi('analysis.noneShort') : reuseAnalysis ? trUi('m334') : trUi('m335'));
   };
   $$('.setgroup').forEach(g => g.addEventListener('toggle', () => {
     groupState[g.dataset.group] = g.open;
@@ -1654,6 +1675,7 @@ async function project(id, showSettings = false) {
   const scopeCost = (list) => (list.find(s => s.scope === (opts.series && !isShortOnly() ? 'full' : opts.scope)) ?? list[1]).cost;
   const showAnalysis = () => {
     const el = $('#analysisInfo'); if (!el) return;
+    if (skipAnalysis) { el.textContent = trUi('analysis.noneInfo'); return; }
     const a = estimate?.analysis;
     if (!a?.cached) { el.textContent = trUi('m336'); return; }
     const when = formatDate(a.updated_at);
@@ -1667,7 +1689,7 @@ async function project(id, showSettings = false) {
     const el = $('#costLine'); if (!el || !estimate) return;
     const list = reuseAnalysis || !estimate.analysis ? estimate.scopes : estimate.analysis.redo_scopes;
     $$('#scopes [data-scope]').forEach(card => { const b = $('.scope-cost', card), sc = list.find(s => s.scope === card.dataset.scope); if (b && sc) b.textContent = trUi('m193', [jpy(sc.cost)]); });
-    const c = scopeCost(list);
+    const c = skipAnalysis ? { ...scopeCost(list), estimated_jpy: 0, asr_minutes: 0, llm_input_tokens: 0 } : scopeCost(list);
     const multiple = isShortOnly() ? false : selectedIds.length + (opts.short === 'with' && shortPreset ? 1 : 0) > 1;
     $('#costShort').textContent = multiple ? trUi('patterns.costNote') : trUi('m341', [jpy(c)]);
     el.textContent = `${trUi('m343', [jpy(c), c.asr_minutes, reuseAnalysis && estimate.analysis?.transcript_cached ? trUi('m342') : '', formatNumber(c.llm_input_tokens), serverText(c.basis)])}${multiple ? ` ${trUi('patterns.costNote')}` : ''}`;
@@ -1675,7 +1697,8 @@ async function project(id, showSettings = false) {
   };
   showCost();
   $('#analysisReuse').addEventListener('change', () => {
-    reuseAnalysis = $$('#analysisReuse fluent-radio').find(r => r.checked)?.value !== 'redo';
+    const mode = $$('#analysisReuse fluent-radio').find(r => r.checked)?.value;
+    reuseAnalysis = mode !== 'redo'; skipAnalysis = mode === 'none';
     showCost();
   });
   const seriesLabels = (n) => n === 2 ? [trUi('m344'), trUi('m345')] : n === 3 ? [trUi('m344'), trUi('m346'), trUi('m345')] : Array.from({ length: n }, (_, i) => trUi('m347', [i + 1]));
@@ -1736,6 +1759,7 @@ async function project(id, showSettings = false) {
   });
   $('#sfx').addEventListener('change', () => { opts.sfx = $('#sfx').checked; saveOpts(); });
   $('#peopleFocus').addEventListener('change', () => { opts.people_focus = $('#peopleFocus').checked; saveOpts(); });
+  $('#speechClarity').addEventListener('change', () => { opts.speech_clarity = $('#speechClarity').checked; saveOpts(); });
   $('#orientation').addEventListener('change', async () => {
     const v = $$('#orientation fluent-radio').find(r => r.checked)?.value;
     if (!v || v === opts.orientation) return;
@@ -2167,7 +2191,7 @@ async function project(id, showSettings = false) {
     });
     saveOpts(); showLayout(); showCost();
     const estimatePreset = selected;
-    if (assets.length) api(`/api/projects/${id}/estimate?preset=${encodeURIComponent(estimatePreset)}`).then(e => { if (!gone() && selected === estimatePreset) { estimate = e; showSeries(); showCost(); } }).catch(() => { });
+    if (assets.length) api(`/api/projects/${id}/estimate?preset=${encodeURIComponent(estimatePreset)}`).then(e => { if (!gone() && selected === estimatePreset) { estimate = e; showSeries(); showCost(); showClarityEstimate(); } }).catch(() => { });
   };
   presetChecks.forEach(el => {
     el.addEventListener('click', () => choose(el));
@@ -2206,7 +2230,12 @@ async function project(id, showSettings = false) {
     const only = isShortOnly();
     const options = { ...rest, parts: !only && series && series_by === 'parts' ? Number(parts) : null, part_minutes: !only && series && series_by !== 'parts' ? Number(part_minutes) : null,
       tsukkomi: only && !shortPreset.telop.types.includes('tsukkomi') ? false : rest.tsukkomi,
-      speaker_introduction: only ? null : rest.speaker_introduction, reuse_analysis: reuseAnalysis };
+      speaker_introduction: only ? null : rest.speaker_introduction, reuse_analysis: reuseAnalysis, skip_analysis: skipAnalysis };
+    if (skipAnalysis && ((shortPreset && short !== 'off') || (series && !only))) {
+      $('#genMsg').innerHTML = info(trUi('analysis.noneUnsupported'), 'warning');
+      $('[data-group="analysis"]').open = true;
+      return;
+    }
     if ((!shortPreset || short !== 'only') && !selectedIds.length) {
       $('#genMsg').innerHTML = info(trUi('patterns.required'), 'warning');
       setPanelOpen($('.step-col[data-panel="pattern"]'), true);
@@ -2241,11 +2270,13 @@ function patternSummary(j, presets) {
   if (o.chapter_recap) bits.push(trUi('recap.title'));
   if (o.speaker_introduction?.enabled) bits.push(trUi('speaker.summary', [o.speaker_introduction.people.length]));
   if (o.people_focus) bits.push(trUi('peopleFocus.label'));
+  if (o.speech_clarity) bits.push(trUi('clarity.title'));
   if (o.orientation === 'portrait') bits.push(trUi('out.portrait')); else if (o.orientation === 'landscape') bits.push(trUi('out.landscape'));
   if (o.mask_words?.length) bits.push(trUi('m386', [o.mask_words.length]));
   if (o.make_engage_image) bits.push(trUi('engageImage.title'));
   if (j.instruction) bits.push(trUi('m387', [j.instruction]));
-  if (o.reuse_analysis === false) bits.push(trUi('m388'));
+  if (o.skip_analysis) bits.push(trUi('analysis.noneShort'));
+  else if (o.reuse_analysis === false) bits.push(trUi('m388'));
   return bits.join(' · ');
 }
 async function loadPatterns(projectId, presets, patterns) {
@@ -2292,7 +2323,7 @@ async function loadPatterns(projectId, presets, patterns) {
       await api(`/api/projects/${projectId}/generation-settings`, { method: 'PUT', body: {
         preset_id: base ? base.preset_ids[0] : kept.preset_id ?? 'P4', preset_ids: base ? [base.preset_ids[0]] : kept.preset_ids, short, short_count: o.short_count ?? kept.short_count ?? 3, scope: o.scope ?? 'balanced', bgm: o.bgm ?? 'auto', sfx: o.sfx ?? true, tsukkomi: !!o.tsukkomi, tsukkomi_style: o.tsukkomi_style ?? 'auto', orientation: o.orientation ?? 'auto',
         series: !!(o.parts || o.part_minutes), series_by: o.parts ? 'parts' : 'minutes', parts: o.parts ?? 2, part_minutes: o.part_minutes ?? 15,
-        opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, program_name: typeof o.program_name === 'string' ? o.program_name : '', today_agenda: !!o.today_agenda, chapter_recap: !!o.chapter_recap, speaker_introduction: o.speaker_introduction ?? null, people_focus: !!o.people_focus, mask_words: o.mask_words ?? [],
+        opening: !!o.opening, closing: !!o.closing, scene_cards: !!o.scene_cards, scene_descriptions: !!o.scene_descriptions, program_name: typeof o.program_name === 'string' ? o.program_name : '', today_agenda: !!o.today_agenda, chapter_recap: !!o.chapter_recap, speaker_introduction: o.speaker_introduction ?? null, people_focus: !!o.people_focus, speech_clarity: !!o.speech_clarity, mask_words: o.mask_words ?? [],
         audio_gap_cut: ['keep', 'all', 'selected'].includes(o.audio_gap_cut) ? o.audio_gap_cut : 'keep', audio_gap_ids: o.audio_gap_ids ?? [],
         make_engage_image: o.make_engage_image ?? false, engage_image_deployment: o.engage_image_deployment ?? '' } });
       derivedFrom = { project: projectId, job: x.job.id };
@@ -2336,7 +2367,7 @@ async function job(jobId, showAnalysis = false) {
   setSteps(1, 1, stepLinks);
   const started = Date.now();
   const stages = jobStages().map(([key, label, start], i, all) => ({ key, label, start, span: (all[i + 1]?.[2] ?? 100) - start }));
-  const analysisMode = j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409');
+  const analysisMode = j.options?.skip_analysis ? trUi('analysis.noneShort') : j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409');
   const skeleton = (failed) => {
     main.innerHTML = `
       <h1>${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : complete ? `${trUi('m006')} — ${trUi('m378')}` : trUi('m411')}</h1>
@@ -2841,6 +2872,11 @@ async function review(epId) {
   const llmDest = (await api('/api/settings').catch(() => null))?.transmission?.llm_destination ?? null;
   if (gone()) return;
   let lastRepair = null, repairing = false, approvingQa = false, optimizing = null, lastOpt = null;
+  // 区間を削除 / AIの編集提案 (suggestions keep master times so they stay valid after other cuts move the body timeline)
+  let suggesting = false, suggest = null;
+  const cutDraft = { start: '', end: '' };
+  // 切り替え: candidates from speech are fetched per plan version (plan_hash)
+  let switchCands = null, switchLoading = null;
   // timeline view state survives redraws (every edit re-renders the page)
   const tlState = { zoom: null, scrollLeft: 0, snap: true, time: 0, selected: null };
   let tl = null;
@@ -3226,6 +3262,188 @@ async function review(epId) {
     if (res) { res.scrollIntoView({ block: 'nearest' }); res.focus({ preventScroll: true }); }
   };
 
+  // ---- 区間を削除 and AI edit suggestions: body-timeline seconds in the UI, master time in the plan (plan.cuts) ----
+  const clipLen = (c) => (c.src_out - c.src_in) / (c.speed || 1);
+  const bodyLen = () => plan.timeline.reduce((a, c) => a + clipLen(c), 0);
+  const masterOf = (b) => {
+    let off = 0;
+    for (const c of plan.timeline) { const len = clipLen(c); if (b >= off - 1e-6 && b <= off + len + 1e-6) return (c.audio_in ?? c.src_in) + Math.min(len, Math.max(0, b - off)) * (c.speed || 1); off += len; }
+    return -1;
+  };
+  const bodyOf = (m) => {
+    let off = 0;
+    for (const c of plan.timeline) { const m0 = c.audio_in ?? c.src_in; if (m >= m0 - 1e-6 && m <= m0 + (c.src_out - c.src_in) + 1e-6) return off + (m - m0) / (c.speed || 1); off += clipLen(c); }
+    return -1;
+  };
+  const canCut = () => !!plan.body_range && !plan.series;
+  const nowBody = () => { const v = $('#pv video'); return v ? Math.min(bodyLen(), Math.max(0, insertMap(plan.inserts).toBody(v.currentTime))) : null; };
+  // where a suggestion lands on the current plan (null = no longer applicable: its range or its telop was changed since)
+  const suggestionNow = (s) => {
+    if (s.kind === 'cut') { const b0 = bodyOf(s.m0), b1 = bodyOf(s.m1); return b0 >= 0 && b1 - b0 >= 0.1 ? { b0, b1 } : null; }
+    if (s.kind === 'switch') { const b = bodyOf(s.m); return b >= 0 && !nearCard(b) ? { b } : null; }
+    const t = plan.telops.find(x => x.id === s.target && x.text === s.before) ?? plan.telops.find(x => x.text === s.before);
+    return t ? { telop: t } : null;
+  };
+  const suggestionItem = (s, i) => {
+    const at = s.applied ? null : suggestionNow(s);
+    const state = s.applied ? `<span class="repair-tag rule">${trUi('suggest.applied')}</span>`
+      : at ? `<fluent-button size="small" appearance="primary" data-suggest-apply="${i}" ${s.kind === 'cut' && !canCut() ? 'disabled' : ''}>${trUi('suggest.apply')}</fluent-button>`
+        : `<span class="caption">${trUi('suggest.stale')}</span>`;
+    const what = s.kind === 'cut'
+      ? `<b>${trUi('suggest.kind.cut')}</b> ${at ? seekAt(finalT(at.b0)) : ''} <span class="caption">${trUi('cut.item', [tc(s.m0), tc(s.m1), (s.m1 - s.m0).toFixed(1)])}</span>${s.excerpt ? `<span class="qa-diff"><del>${esc(s.excerpt)}</del></span>` : ''}`
+      : s.kind === 'switch'
+        ? `<b>${trUi('suggest.kind.switch')}</b> ${at ? seekAt(finalT(at.b)) : ''}${s.excerpt ? `<span class="qa-diff"><ins>${esc(s.excerpt)}</ins></span>` : ''}`
+        : `<b>${trUi('suggest.kind.text')}</b> <span class="caption">${esc(s.target)}</span><span class="qa-diff"><del>${esc(s.before ?? '')}</del> → <ins>${esc(s.text ?? '')}</ins></span>`;
+    return `<li class="suggest-item"><span>${what}<span class="caption suggest-reason">${trUi('suggest.reason', [esc(s.reason)])}</span></span>${state}</li>`;
+  };
+  const suggestResult = () => {
+    if (!suggest) return '';
+    const reasons = suggest.skipped ?? [];
+    return `<div class="qa-result" tabindex="-1">
+      <b>${suggest.items.length ? trUi('suggest.count', [suggest.items.length, esc(suggest.llm ?? '')]) : trUi('suggest.none')}</b>
+      ${suggest.truncated ? `<p class="caption">${trUi('suggest.truncated')}</p>` : ''}
+      ${suggest.items.length ? `<ul class="qa-changes">${suggest.items.map(suggestionItem).join('')}</ul>` : ''}
+      ${reasons.length ? `<details><summary class="caption">${trUi('suggest.skipped', [reasons.length])}</summary><ul class="qa-reasons">${reasons.map(r => `<li><b>${esc(r.detail)}</b> ${esc(serverText(r.reason))}</li>`).join('')}</ul></details>` : ''}
+    </div>`;
+  };
+  // ---- 切り替え (FR-REV-20): scene cards on the body timeline; review switches (plan.switches) keep master time so they survive rebuilds ----
+  const nearCard = (b) => (plan.inserts ?? []).some(i => i.enabled && (i.kind === 'card' || i.kind === 'recap') && Math.abs(i.at - b) < 1.5);
+  const switchTag = { auto: trUi('switch.src.auto'), user: trUi('switch.src.user'), cue: trUi('switch.src.cue'), ai: trUi('switch.src.ai') };
+  const switchCandList = () => {
+    const c = switchCands?.hash === planHash ? switchCands : null;
+    if (!c) return `<p class="caption">${trUi('switch.loading')}</p>`;
+    if (c.error) return errorBar(c.error);
+    if (!c.has_transcript) return `<p class="caption">${trUi('switch.noTranscript')}</p>`;
+    if (!c.candidates.length) return `<p class="caption">${trUi('switch.noCands')}</p>`;
+    return `<ul class="notes switch-cands">${c.candidates.map((x, k) => `<li>${seekAt(finalT(x.at))} <span class="repair-tag manual">${esc(x.cue)}</span> ${esc(x.sentence)}
+      <span class="caption">${trUi('suggest.reason', [esc(trUi('switch.cueReason', [x.cue]))])}</span>
+      <fluent-button size="small" appearance="subtle" data-switch-cand="${k}">${trUi('switch.add')}</fluent-button></li>`).join('')}</ul>`;
+  };
+  const switchPanel = () => {
+    const own = new Map((plan.switches ?? []).map(s => [s.id, s]));
+    const cards = (plan.inserts ?? []).filter(i => i.kind === 'card' && !isTsukkomiCard(i)).sort((a, b) => a.at - b.at);
+    const rows = cards.map(i => {
+      const s = own.get(i.id), src = s?.source ?? 'auto';
+      const edit = i.enabled
+        ? `<input type="number" class="native switch-at" data-id="${esc(i.id)}" min="0" step="0.1" value="${i.at.toFixed(1)}" style="width:80px" aria-label="${trUi('switch.atAria', [esc(i.text || i.id)])}">
+          <fluent-button size="small" appearance="subtle" data-switch-now="${esc(i.id)}">${trUi('cut.now')}</fluent-button>
+          <fluent-button size="small" appearance="subtle" data-switch-move="${esc(i.id)}">${trUi('switch.move')}</fluent-button>
+          <fluent-button size="small" appearance="subtle" data-switch-del="${esc(i.id)}">${trUi('switch.remove')}</fluent-button>`
+        : `<fluent-button size="small" appearance="subtle" data-switch-on="${esc(i.id)}">${trUi('switch.restore')}</fluent-button>`;
+      return `<li class="switch-item ${i.enabled ? '' : 'off'}">${i.enabled ? seekAt(insertStart(i)) : `<span class="caption">${trUi('switch.off')}</span>`}
+        <b>${esc(i.text || '—')}</b> <span class="repair-tag ${src === 'ai' ? 'ai' : src === 'auto' ? 'rule' : 'manual'}">${switchTag[src] ?? esc(src)}</span>${s?.reason ? ` <span class="caption">${trUi('suggest.reason', [esc(s.reason)])}</span>` : ''}
+        <span class="row">${edit}</span></li>`;
+    }).join('');
+    return `<h3>${trUi('switch.title')}</h3><p class="caption">${trUi('switch.help')}</p>
+      ${rows ? `<ul class="notes switch-list">${rows}</ul>` : `<p class="caption">${trUi('switch.none')}</p>`}
+      <div class="row"><fluent-button size="small" appearance="primary" id="switchAddNow">${trUi('switch.addNow')}</fluent-button></div>
+      <h4>${trUi('switch.cands')}</h4><div id="switchCands">${switchCandList()}</div>
+      <div id="switchMsg" role="status"></div>`;
+  };
+  const wireSwitchCands = () => $$('[data-switch-cand]').forEach(b => b.addEventListener('click', () => {
+    const x = switchCands?.hash === planHash ? switchCands.candidates[Number(b.dataset.switchCand)] : null;
+    if (x) patch([{ op: 'add_switch', value: x.at, type: 'cue', text: trUi('switch.cueReason', [x.cue]) }], '#switchMsg');
+  }));
+  const loadSwitchCands = () => {
+    const hash = planHash;
+    if (!hash || switchCands?.hash === hash || switchLoading === hash) return;
+    switchLoading = hash;
+    api(`/api/editplans/${epId}/switch-candidates`)
+      .then(r => ({ hash, candidates: r.candidates ?? [], has_transcript: !!r.has_transcript }), error => ({ hash, candidates: [], error }))
+      .then(c => {
+        if (gone()) return;
+        if (switchLoading === hash) switchLoading = null;
+        if (hash !== planHash) return;
+        switchCands = c;
+        const box = $('#switchCands');
+        if (box) {
+          box.innerHTML = switchCandList(); wireSwitchCands();
+          $$('#switchCands button.timestamp-seek').forEach(b => b.addEventListener('click', () => {
+            const time = Number(b.dataset.time), video = $('#pv video');
+            if (tl) tl.seek(time); else if (video) video.currentTime = time;
+          }));
+        }
+      });
+  };
+  const wireSwitchPanel = () => {
+    const invalid = () => { $('#switchMsg').innerHTML = info(trUi('switch.invalid', [bodyLen().toFixed(1)]), 'warning'); };
+    $('#switchAddNow')?.addEventListener('click', () => { const t = nowBody(); if (t != null) patch([{ op: 'add_switch', value: Math.round(t * 1000) / 1000 }], '#switchMsg'); });
+    $$('[data-switch-now]').forEach(b => b.addEventListener('click', () => {
+      const t = nowBody(), inp = $$('input.switch-at').find(x => x.dataset.id === b.dataset.switchNow);
+      if (t != null && inp) inp.value = t.toFixed(1);
+    }));
+    $$('[data-switch-move]').forEach(b => b.addEventListener('click', () => {
+      const inp = $$('input.switch-at').find(x => x.dataset.id === b.dataset.switchMove), v = Number(inp?.value);
+      if (!inp || inp.value === '' || !(v >= 0 && v <= bodyLen())) { invalid(); return; }
+      patch([{ op: 'move_switch', target: b.dataset.switchMove, value: v }], '#switchMsg');
+    }));
+    $$('[data-switch-del]').forEach(b => b.addEventListener('click', () => patch([{ op: 'remove_switch', target: b.dataset.switchDel }], '#switchMsg')));
+    $$('[data-switch-on]').forEach(b => b.addEventListener('click', () => patch([{ op: 'set_insert_enabled', target: b.dataset.switchOn, enabled: true }], '#switchMsg')));
+    wireSwitchCands();
+    loadSwitchCands();
+  };
+  const cutPanel = () => {
+    const cuts = plan.cuts ?? [];
+    const form = canCut() ? `<p class="caption">${trUi('cut.help')}</p>
+      <div class="row cut-form">
+        <label class="caption">${trUi('cut.start')} <input type="number" class="native" id="cutStart" min="0" step="0.1" value="${esc(cutDraft.start)}" style="width:88px"></label>
+        <fluent-button size="small" appearance="subtle" id="cutStartNow">${trUi('cut.now')}</fluent-button>
+        <label class="caption">${trUi('cut.end')} <input type="number" class="native" id="cutEnd" min="0" step="0.1" value="${esc(cutDraft.end)}" style="width:88px"></label>
+        <fluent-button size="small" appearance="subtle" id="cutEndNow">${trUi('cut.now')}</fluent-button>
+        <fluent-button size="small" appearance="primary" id="cutApply">${trUi('cut.apply')}</fluent-button></div>
+      <p class="caption">${trUi('cut.bodyLen', [bodyLen().toFixed(1)])}</p>
+      ${cuts.length ? `<ul class="notes cut-list">${cuts.map(c => `<li>${trUi('cut.item', [tc(c.t0), tc(c.t1), (c.t1 - c.t0).toFixed(1)])}${c.source === 'ai' ? ' <span class="repair-tag ai">AI</span>' : ''}${c.reason ? ` <span class="caption">${esc(c.reason)}</span>` : ''}
+        <fluent-button size="small" appearance="subtle" data-restore-cut="${esc(c.id)}">${trUi('cut.restore')}</fluent-button></li>`).join('')}</ul>` : ''}`
+      : `<p class="caption">${trUi('cut.unavailable')}</p>`;
+    return `<h3>${trUi('cut.title')}</h3>${form}<div id="cutMsg" role="status"></div>
+      ${switchPanel()}
+      <h3>${trUi('suggest.title')}</h3>
+      <p class="caption">${trUi('suggest.help')}${llmDest ? trUi('suggest.dest', [esc(llmDest)]) : trUi('suggest.noLlm')}</p>
+      <div class="row"><input class="native" id="suggestInstruction" maxlength="300" placeholder="${trUi('suggest.placeholder')}" aria-label="${trUi('suggest.placeholder')}" value="${esc(suggest?.instruction ?? '')}">
+        <fluent-button size="small" appearance="primary" id="suggestRun" ${suggesting || !llmDest ? 'disabled' : ''}>${SPARKLE}${suggesting ? trUi('suggest.running') : trUi('suggest.run')}</fluent-button></div>
+      ${suggesting ? `<fluent-progress-bar aria-label="${trUi('suggest.running')}"></fluent-progress-bar>` : ''}
+      <div id="suggestMsg" role="status">${suggestResult()}</div>`;
+  };
+  const runSuggest = async () => {
+    if (suggesting) return;
+    const instruction = $('#suggestInstruction')?.value.trim() ?? '';
+    suggesting = true; draw();
+    try {
+      const r = await api(`/api/editplans/${epId}/suggestions`, { method: 'POST', body: { instruction: instruction || null } });
+      if (gone()) return;
+      // pin each cut to master time now, while the body times still match this plan
+      suggest = { ...r, instruction, items: r.suggestions.map(s => s.kind === 'cut' ? { ...s, m0: masterOf(s.start), m1: masterOf(s.end) } : s.kind === 'switch' ? { ...s, m: masterOf(s.start) } : { ...s }) };
+    } catch (e) { if (gone()) return; suggesting = false; draw(); $('#suggestMsg').innerHTML = errorBar(e); return; }
+    suggesting = false; draw();
+    $('#suggestMsg .qa-result')?.focus({ preventScroll: true });
+  };
+  const applySuggestion = async (i) => {
+    const s = suggest?.items[i], at = s && suggestionNow(s);
+    if (!at) return;
+    const op = s.kind === 'cut'
+      ? { op: 'cut_range', value: Math.round(at.b0 * 1000) / 1000, value2: Math.round(at.b1 * 1000) / 1000, type: 'ai', text: s.reason }
+      : s.kind === 'switch' ? { op: 'add_switch', value: Math.round(at.b * 1000) / 1000, type: 'ai', text: s.reason }
+      : { op: 'replace_text', target: at.telop.id, text: s.text };
+    s.applied = true;
+    if (await patch([op], '#suggestMsg') === false) { s.applied = false; draw(); }
+  };
+  const wireCutPanel = () => {
+    const start = $('#cutStart'), end = $('#cutEnd');
+    start?.addEventListener('input', () => { cutDraft.start = start.value; });
+    end?.addEventListener('input', () => { cutDraft.end = end.value; });
+    $('#cutStartNow')?.addEventListener('click', () => { const t = nowBody(); if (t != null) start.value = cutDraft.start = t.toFixed(1); });
+    $('#cutEndNow')?.addEventListener('click', () => { const t = nowBody(); if (t != null) end.value = cutDraft.end = t.toFixed(1); });
+    $('#cutApply')?.addEventListener('click', async () => {
+      const b0 = Number(start.value), b1 = Number(end.value);
+      if (start.value === '' || end.value === '' || !(b1 - b0 >= 0.1) || b0 < 0 || b1 > bodyLen() + 1e-3) { $('#cutMsg').innerHTML = info(trUi('cut.invalid', [bodyLen().toFixed(1)]), 'warning'); return; }
+      if (await patch([{ op: 'cut_range', value: b0, value2: b1 }], '#cutMsg') !== false) { cutDraft.start = cutDraft.end = ''; draw(); }
+    });
+    $$('[data-restore-cut]').forEach(b => b.addEventListener('click', () => patch([{ op: 'restore_cut', target: b.dataset.restoreCut }], '#cutMsg')));
+    $('#suggestRun')?.addEventListener('click', runSuggest);
+    $$('[data-suggest-apply]').forEach(b => b.addEventListener('click', () => applySuggestion(Number(b.dataset.suggestApply))));
+    wireSwitchPanel();
+  };
+
   const patch = (ops, msg = '#msg') => writeReview(async () => {
     try { const r = await api(`/api/editplans/${epId}`, { method: 'PATCH', body: { ops } }); if (gone()) return; plan = r.plan; qa = r.qa; planHash = r.plan_hash; approval = r.approval; finalStale = r.final_render_stale; stale = stale || r.preview_stale; lastRepair = null; draw(); }
     catch (e) { if (!gone()) ($(msg) ?? $('#msg')).innerHTML = errorBar(e); return false; }
@@ -3357,6 +3575,11 @@ async function review(epId) {
     return `${inspHead(typeLabel[t.type] ?? t.type, t.type, `<span class="caption">${esc(t.id)}</span>${t.approved ? '' : `<span class="caption warnc">${trUi('tl.state.unapproved')}</span>`}`)}
       <p class="caption">${trUi('insp.range', [tc(start), tc(end), (t.end - t.start).toFixed(2)])}</p>
       ${inspText(trUi('m656'), 'insp-text', t.text, t.summary_source ? 72 : 40)}
+      <div class="row insp-color">
+        <label class="insp-field"><span class="caption">${trUi('color.label')}</span><input type="color" id="inspColor" value="${esc((t.color ?? '#FFFFFF').toLowerCase())}"></label>
+        <span class="caption">${t.color ? esc(t.color) : trUi('color.default')}</span>
+        <label class="caption"><input type="checkbox" id="inspColorAll"> ${trUi('color.allOfType', [esc(typeLabel[t.type] ?? t.type)])}</label>
+        ${t.color || plan.telops.some(x => x.type === t.type && x.color) ? `<fluent-button size="small" appearance="subtle" id="inspColorReset">${trUi('color.reset')}</fluent-button>` : ''}</div>
       <div class="row insp-times">
         <label class="insp-field"><span class="caption">${trUi('insp.bodyStart')}</span><input type="number" class="native insp-time" value="${t.start.toFixed(2)}" min="0" step="0.1"></label>
         <label class="insp-field"><span class="caption">${trUi('insp.bodyEnd')}</span><input type="number" class="native insp-time" value="${t.end.toFixed(2)}" min="0" step="0.1"></label></div>
@@ -3430,6 +3653,13 @@ async function review(epId) {
     if (!box) return;
     const on = (sel, type, fn) => $(sel, box)?.addEventListener(type, fn);
     on('.insp-text', 'change', (e) => patch([{ op: 'replace_text', target: id, text: e.target.value }], msg));
+    const colorOp = (color) => {
+      const t = plan.telops.find(x => x.id === id);
+      stale = true;
+      patch([$('#inspColorAll', box)?.checked && t ? { op: 'set_telop_color', type: t.type, text: color } : { op: 'set_telop_color', target: id, text: color }], msg);
+    };
+    on('#inspColor', 'change', (e) => colorOp(e.target.value));
+    on('#inspColorReset', 'click', () => colorOp(''));
     const times = $$('.insp-time', box);
     times.forEach(inp => inp.addEventListener('change', () => patch([{ op: 'set_telop_time', target: id, value: Number(times[0].value), value2: Number(times[1].value) }], msg)));
     on('#inspApprove', 'click', () => patch([{ op: 'approve', target: id }], msg));
@@ -3520,6 +3750,7 @@ async function review(epId) {
             ${plan.series ? `<p class="caption">${trUi('m620')}</p>` : `<h3>${trUi('m621')}</h3>
             <div class="row"><fluent-button size="small" data-adj="start:1">${trUi('m622')}</fluent-button><fluent-button size="small" data-adj="start:-1">${trUi('m623')}</fluent-button></div>
             <div class="row"><fluent-button size="small" data-adj="end:-1">${trUi('m624')}</fluent-button><fluent-button size="small" data-adj="end:1">${trUi('m625')}</fluent-button></div>`}
+            ${cutPanel()}
           </div>
         </details>
         ${qaPanel(panelOpen('.qa-panel'))}
@@ -3582,6 +3813,7 @@ async function review(epId) {
     { const v = $('#pv video'), t = tlState.time; if (v && t > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(t, v.duration || t); }, { once: true }); }
     wireQaPanel();
     wireTextSearch();
+    wireCutPanel();
     $$('button.timestamp-seek').forEach(button => button.addEventListener('click', () => {
       const time = Number(button.dataset.time);
       if (!Number.isFinite(time)) return;

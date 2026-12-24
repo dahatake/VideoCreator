@@ -67,7 +67,7 @@ public sealed class SceneCardTests : IAsyncLifetime
         _http.Dispose();
         await _app.DisposeAsync();
         store.Dispose();
-        Directory.Delete(_root, true);
+        await Fixtures.DeleteDirectoryAsync(_root);
     }
 
     async Task<SourceAsset> SourceAsync(string name = "source.mp4", bool black = false)
