@@ -406,6 +406,8 @@ for (const c of audioChannels) {
   }
 }
 serverPatterns.push(
+  [/^前回の自動修復でも直せませんでした：(.+)$/, ['前回の自動修復でも直せませんでした：{0}', 'The last auto-repair could not fix this: {0}', '上次自动修复也未能修正：{0}', '지난 자동 수복으로도 고치지 못했습니다: {0}'], true],
+  [/^登録済みの固有名詞が字幕 1 枚より長く、分けられません（文字を縮小して表示します）：「(.+)」([\d.]+) 字、基準 1 行 (\d+) 字・毎秒 ([\d.]+) 字・(\d+) 行$/, ['登録済みの固有名詞が字幕 1 枚より長く、分けられません（文字を縮小して表示します）：「{0}」{1} 字、基準 1 行 {2} 字・毎秒 {3} 字・{4} 行', 'A registered proper noun is longer than one caption and cannot be split (it is shown in smaller type): "{0}" is {1} characters; the limit is {2} per line, {3} per second, {4} line(s).', '已登记的专有名词比一条字幕还长，无法拆分（将缩小字号显示）：「{0}」{1} 字，标准为每行 {2} 字、每秒 {3} 字、{4} 行。', '등록된 고유명사가 자막 한 장보다 길어 나눌 수 없습니다(글자를 줄여 표시합니다): 「{0}」 {1}자, 기준은 한 줄 {2}자·초당 {3}자·{4}줄입니다.']],
   [/^E-AUDIO-GAPS: 音切れ（無音の欠落）が(\d+)か所あり、うち発話の途中が(\d+)か所です。$/, ['E-AUDIO-GAPS: 音切れ（無音の欠落）が{0}か所あり、うち発話の途中が{1}か所です。', 'Pre-check: {0} dropout(s) (stretches of digital silence), {1} of them in the middle of speech.', '预检查：有 {0} 处音频中断（静音缺口），其中 {1} 处在说话途中。', '사전 점검: 음 끊김(무음 구간)이 {0}곳 있으며 그중 {1}곳은 말하는 도중입니다.']],
   [/^E-AUDIO-PLAN: 生成の前に自動で修復します（約(\d+)分の追加処理。操作は不要です）。$/, ['E-AUDIO-PLAN: 生成の前に自動で修復します（約{0}分の追加処理。操作は不要です）。', 'The audio is repaired automatically before generation (about {0} extra minutes, nothing for you to do).', '生成前会自动修复音频（约需额外 {0} 分钟，无需任何操作）。', '생성하기 전에 오디오를 자동으로 복구합니다(약 {0}분 추가, 따로 할 일은 없습니다).']],
   [/^E-AUDIO-REVIEW: 修復しきれていない音切れが(\d+)か所あります。聞いて確認してください: (.+)$/, ['E-AUDIO-REVIEW: 修復しきれていない音切れが{0}か所あります。聞いて確認してください: {1}', '{0} dropout(s) could not be repaired for certain. Please listen to them (L/R = channel, time, length): {1}', '有 {0} 处音频中断未能确定修复，请听一听确认（L/R=声道、时间、长度）：{1}', '확실히 복구하지 못한 음 끊김이 {0}곳 있습니다. 들어서 확인하세요(L/R=채널, 시각, 길이): {1}']],

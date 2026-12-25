@@ -13,13 +13,16 @@ public sealed record JobDeletionResult(string JobId, int Documents, int Renders,
 /// </summary>
 public static class JobDeletion
 {
+    internal static string? PlanJobId(Store store, string planId) =>
+        store.Derived(Kinds.EditPlan, planId, "job", json => Json.Deserialize<EditPlan>(json).Provenance.JobId ?? "") is { Length: > 0 } id ? id : null;
+
     /// <summary>Edit plans that belong to the job: referenced by a candidate or stamped with the job id.</summary>
     public static List<string> PlanIds(Store store, Job job)
     {
         var ids = store.List<Candidate>(Kinds.Candidate, job.Id).Select(c => c.EditPlanId).OfType<string>().ToHashSet();
         // the job a plan was made by never changes, so each (multi-MB) plan is parsed for it once per version, not on every listing
         foreach (var id in store.Ids(Kinds.EditPlan, job.ProjectId))
-            if (store.Derived(Kinds.EditPlan, id, "job", json => Json.Deserialize<EditPlan>(json).Provenance.JobId ?? "") == job.Id) ids.Add(id);
+            if (PlanJobId(store, id) == job.Id) ids.Add(id);
         return [.. ids];
     }
 

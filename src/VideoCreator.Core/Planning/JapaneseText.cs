@@ -57,11 +57,18 @@ public static partial class JapaneseText
     public static bool IsPunct(string token) => token.Length > 0 && token.All(c => Punct.Contains(c));
     public static bool IsParticle(string token) => Particles.Contains(token);
     public static bool CanStartLine(string token) => token.Length > 0 && !NoLineStart.Contains(token[0]) && !IsParticle(token) && !Attached.Contains(token);
-    public static bool CanEndLine(string token) => token.Length > 0 && !NoLineEnd.Contains(token[^1]);
+    public static bool CanEndLine(string token) => token.Length > 0 && !EndsBadly(token);
+
+    /// <summary>The text ends with a 行末禁則 mark; 「C#」「F#」 end with # as part of the name, not as a prefixed number sign.</summary>
+    static bool EndsBadly(string text) => NoLineEnd.Contains(text[^1])
+        && !(text[^1] is '#' or '＃' && text.Length > 1 && char.IsAsciiLetter(text[^2]));
 
     /// <summary>Particles that also work as a sentence-opening conjunction (「。で、えっと」「。でも」): fine at the head of a caption right after 。？！.</summary>
     static readonly HashSet<string> Conjunctions = ["で", "でも", "では", "と", "が", "けど", "けれど", "ので"];
     public static bool CanStartSentence(string token) => Conjunctions.Contains(token);
+    /// <summary>Conjunctions that the recogniser may split at a leading 「だ」「で」 (「だ｜って」): judged on the displayed caption head.</summary>
+    static readonly string[] OpeningConjunctions = ["だって", "だから", "だけど", "だけれど", "だったら", "だとしたら", "ですから", "でしたら"];
+    public static bool OpensSentence(string text) => OpeningConjunctions.Any(c => text.StartsWith(c, StringComparison.Ordinal));
     public static bool EndsSentence(string token) => token.Length > 0 && "。！？!?".Contains(token[^1]);
 
     /// <summary>Words that open with a particle's letter but are whole words (相づち 「はい」, 「なりたて」の「なり」, 「できる」…): a caption starting with one is no left-over particle.
@@ -135,13 +142,16 @@ public static partial class JapaneseText
     }
 
     /// <summary>True when position <paramref name="k"/> of <paramref name="text"/> falls strictly inside an occurrence of one of <paramref name="terms"/>
-    /// (registered proper nouns, case-insensitive): a line, caption or reveal break there would show the noun cut (「Ignit｜e」「畠｜山」).</summary>
-    public static bool InsideTerm(string text, int k, IReadOnlyList<string>? terms)
+    /// (registered proper nouns, case-insensitive): a line, caption or reveal break there would show the noun cut (「Ignit｜e」「畠｜山」).
+    /// A term wider than <paramref name="lineWidth"/> cannot stay on one line: a break at one of its own spaces (「Azure Functions｜hosted skills」) is allowed.</summary>
+    public static bool InsideTerm(string text, int k, IReadOnlyList<string>? terms, double lineWidth = double.PositiveInfinity)
     {
         if (terms == null || k <= 0 || k >= text.Length) return false;
+        bool atSpace = text[k - 1] is ' ' or '　' || text[k] is ' ' or '　';
         foreach (var term in terms)
         {
             if (term.Length < 2) continue;
+            if (atSpace && DisplayWidth(term) > lineWidth) continue;
             for (int a = text.IndexOf(term, StringComparison.OrdinalIgnoreCase); a >= 0 && a < k; a = text.IndexOf(term, a + 1, StringComparison.OrdinalIgnoreCase))
                 if (k < a + term.Length) return true;
         }
@@ -153,6 +163,8 @@ public static partial class JapaneseText
     {
         if (prev.Length == 0 || next.Length == 0) return 0;
         var c = BreakPenalty(prev[^1], next[0]);
+        // two recognised English words (「Azure」「Functions」) are two words, like a space between them; a break there is allowed but not sought
+        if (c >= Forbidden && KindOf(prev[^1]) == Kind.Latin && KindOf(next[0]) == Kind.Latin) return 6;
         if (c >= Forbidden) return c;
         if (IsParticle(next) || Attached.Contains(next)) return Detached;
         // no Japanese word starts with ん, and a hiragana る right after a word is its inflection (「やって｜るんです」)
@@ -160,6 +172,15 @@ public static partial class JapaneseText
         if (IsParticle(prev) || prev.Length > 1 && IsParticle(prev[^1].ToString()) && KindOf(prev[^2]) != Kind.Hiragana) c = Math.Min(c, 1);   // 文節 ends after a particle
         if (BreakScore(prev) >= 3) c = 0;
         return c;
+    }
+
+    /// <summary>Kinsoku cost of breaking <paramref name="text"/> at <paramref name="k"/> into the trimmed <paramref name="left"/> / <paramref name="right"/>:
+    /// at a space between two Latin words or numbers (「Azure Functions｜hosted」) the line may break, as in English; inside one it may not.</summary>
+    static double SeamPenalty(string left, string right, string text, int k)
+    {
+        var c = BreakPenalty(left[^1], right[0]);
+        bool atSpace = text[k - 1] is ' ' or '　' || text[k] is ' ' or '　';
+        return c >= Forbidden && atSpace && !NoLineStart.Contains(right[0]) && !NoLineEnd.Contains(left[^1]) ? 0 : c;
     }
 
     /// <summary>
@@ -178,7 +199,7 @@ public static partial class JapaneseText
             var left = text[..k].TrimEnd(' ', '　'); var right = text[k..].TrimStart(' ', '　');
             if (left.Length == 0 || right.Length == 0) continue;
             // kinsoku outranks fit and balance: a break that breaks a rule is never an option (the line then runs long and the font shrinks)
-            if (BreakPenalty(left[^1], right[0]) >= Forbidden || InsideTerm(text, k, keep)) continue;
+            if (SeamPenalty(left, right, text, k) >= Forbidden || InsideTerm(text, k, keep, maxWidth)) continue;
             double wl = DisplayWidth(left), wr = DisplayWidth(right);
             // splitting a word across lines reads worse than shrinking a slightly long line
             double cost = BreakPenalty(text[k - 1], text[k]) + (InsideWord(text[..k], text[k..]) ? 30 : 0) + Math.Abs(wl - wr) * 0.6 + (wl > wr ? 0.5 : 0)
@@ -200,13 +221,13 @@ public static partial class JapaneseText
         List<string>? best = null; double bestCost = double.PositiveInfinity;
         for (int k1 = 1; k1 < text.Length - 1; k1++)
         {
-            if (char.IsLowSurrogate(text[k1]) || InsideTerm(text, k1, keep)) continue;
+            if (char.IsLowSurrogate(text[k1]) || InsideTerm(text, k1, keep, maxWidth)) continue;
             for (int k2 = k1 + 1; k2 < text.Length; k2++)
             {
-                if (char.IsLowSurrogate(text[k2]) || InsideTerm(text, k2, keep)) continue;
+                if (char.IsLowSurrogate(text[k2]) || InsideTerm(text, k2, keep, maxWidth)) continue;
                 string a = text[..k1].TrimEnd(blank), b = text[k1..k2].Trim(blank), c = text[k2..].TrimStart(blank);
                 if (a.Length == 0 || b.Length == 0 || c.Length == 0) continue;
-                if (BreakPenalty(a[^1], b[0]) >= Forbidden || BreakPenalty(b[^1], c[0]) >= Forbidden) continue;
+                if (SeamPenalty(a, b, text, k1) >= Forbidden || SeamPenalty(b, c, text, k2) >= Forbidden) continue;
                 double wa = DisplayWidth(a), wb = DisplayWidth(b), wc = DisplayWidth(c);
                 double cost = breakCost[k1] + breakCost[k2] + (Math.Abs(wa - wb) + Math.Abs(wb - wc)) * 0.6
                     + (Math.Max(0, wa - maxWidth) + Math.Max(0, wb - maxWidth) + Math.Max(0, wc - maxWidth)) * 60;
@@ -235,7 +256,7 @@ public static partial class JapaneseText
         foreach (var l in lines.Select(l => l.Trim(' ', '　')).Where(l => l.Length > 0))
         {
             if (NoLineStart.Contains(l[0])) yield return $"行頭「{l[0]}」";
-            if (NoLineEnd.Contains(l[^1])) yield return $"行末「{l[^1]}」";
+            if (EndsBadly(l)) yield return $"行末「{l[^1]}」";
         }
     }
 

@@ -824,4 +824,48 @@ public sealed class ProgressTests : IDisposable
         finally { await q2.StopAsync(CancellationToken.None); }
         NothingPublished();
     }
+
+    [Fact]
+    public async Task Exports_render_side_by_side_up_to_the_limit_and_a_later_job_waits_for_them()
+    {
+        using var store = new Store(Path.Combine(Data, "db.sqlite"));
+        var started = 0;
+        using var release = new ManualResetEventSlim();
+        PipelineRunner Runner()
+        {
+            Interlocked.Increment(ref started);
+            release.Wait(TimeSpan.FromSeconds(30));
+            throw new InvalidOperationException("fixture");
+        }
+        var q = new JobQueue(store, Runner, new JobEvents(), NullLogger<JobQueue>.Instance, exportConcurrency: 2);
+        var plan = new EditPlan { EditplanId = "ep_side", ProjectId = "missing", Preset = Fixtures.Presets["P4"].Ref, Audio = new AudioSpec { Master = "a1" } };
+        var job = new Job { Id = "job_after_exports", ProjectId = "missing", PresetIds = ["P4"] };
+        async Task Until(Func<bool> done)
+        {
+            var end = DateTime.UtcNow.AddSeconds(30);
+            while (!done() && DateTime.UtcNow < end) await Task.Delay(25, Ct);
+            Assert.True(done());
+        }
+        await q.StartAsync(Ct);
+        try
+        {
+            foreach (var r in new[] { "r_side000001", "r_side000002", "r_side000003" }) q.EnqueueExport(r, plan, 1);
+            q.EnqueueJob(job);
+            await Until(() => Volatile.Read(ref started) == 2);
+            await Task.Delay(300, Ct);
+            Assert.Equal(2, Volatile.Read(ref started));
+            Assert.Equal(["rendering", "rendering", "queued"], new[] { "r_side000001", "r_side000002", "r_side000003" }.Select(r => q.Exports[r].State));
+            Assert.Equal(JobStatus.Queued, store.Get<Job>(Kinds.Job, job.Id)!.Status);
+
+            release.Set();
+            await Until(() => store.Get<Job>(Kinds.Job, job.Id)!.Status == JobStatus.Failed);
+            Assert.Equal(4, Volatile.Read(ref started));
+            Assert.All(q.Exports.Values, e => Assert.Equal("failed", e.State));
+        }
+        finally
+        {
+            release.Set();
+            await q.StopAsync(CancellationToken.None);
+        }
+    }
 }

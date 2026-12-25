@@ -59,7 +59,28 @@ public static class QaRepair
             r = await RunOnceAsync(ctx with { Plan = r.Plan }, checkIds, llm, deferAiOverflow, ct);
             changes.AddRange(r.Changes);
         }
-        return r with { Changes = changes, Before = first.Before, Llm = r.Llm ?? first.Llm };
+        return Stamp(ctx.Plan, r with { Changes = changes, Before = first.Before, Llm = r.Llm ?? first.Llm }, checkIds);
+    }
+
+    /// <summary>The plan state a <see cref="QaRepairLeft"/> record belongs to. Approving content and the edit log do not change what a repair can do,
+    /// so they keep the record (a reviewer approving AI text must not bring back 「AI で修復できます」 for what the repair could not fix).</summary>
+    public static string LeftHash(EditPlan plan) => EditPlanFingerprint.Of(plan with
+    {
+        Provenance = new(),
+        Telops = plan.Telops.Select(t => t.Approved ? t : t with { Approved = true }).ToList(),
+        Inserts = plan.Inserts.Select(i => i.Approved ? i : i with { Approved = true }).ToList(),
+        Ticker = plan.Ticker is { } k ? k with { Items = k.Items.Select(i => i.Approved ? i : i with { Approved = true }).ToList() } : null,
+    });
+
+    /// <summary>Records on the repaired plan what this run could not fix (findings left only by the per-run bound excepted: the next click takes them),
+    /// so 自動チェック stops offering 「AI で修復できます」 for them until the plan changes. A run limited to some checks keeps the others' record.</summary>
+    static QaRepairResult Stamp(EditPlan start, QaRepairResult r, IReadOnlyCollection<string>? checkIds)
+    {
+        var hash = LeftHash(r.Plan);
+        bool scoped = checkIds is { Count: > 0 };
+        var kept = scoped && start.RepairLeft is { } old && old.PlanHash == hash ? old.Items.Where(i => !checkIds!.Contains(i.CheckId)) : [];
+        var items = kept.Concat(r.Skipped.Where(s => !s.Retry).Select(s => new QaRepairLeftItem(s.CheckId, s.Target, s.Reason))).ToList();
+        return r with { Plan = r.Plan with { RepairLeft = items.Count == 0 ? null : new(hash, items) } };
     }
 
     static async Task<QaRepairResult> RunOnceAsync(QaContext ctx, IReadOnlyCollection<string>? checkIds, IHighlightSelector? llm, bool deferAiOverflow, CancellationToken ct)
@@ -85,7 +106,7 @@ public static class QaRepair
             if (pr.CheckId != "H-10" && pr.Method == "rule" && !CaptionsPreserved(plan, pr.Plan, pr.CheckId == "S-08"))
                 return "字幕の語句や発話との対応が意図せず変わるため採用しませんでした";
             var after = QaEngine.PlanChecks(qctx with { Plan = pr.Plan });
-            var why = Regression(current, plan, after, pr.Plan, pr);
+            var why = Regression(current, plan, after, pr.Plan, pr, prep.TermOverlong);
             if (why != null) return why;
             var edited = pr.ResultItem ?? pr.Item;
             plan = pr.Plan with { Provenance = pr.Plan.Provenance with { Edits = [.. pr.Plan.Provenance.Edits, new EditRecord(DateTimeOffset.Now, "qa_repair", edited.Target, pr.Before, pr.After)] } };
@@ -131,7 +152,8 @@ public static class QaRepair
         bool IsCaption(string id) => plan.Telops.Any(t => t.Id == id && t.Type == TelopType.Caption);
         RepairRules();
         var aiTargets = Targets(current).Where(x => x.Item.Kind is "telop" or "insert"
-            && (IsCaption(x.Item.Target) ? WordChecks.Contains(x.CheckId) : AiChecks.Contains(x.CheckId))).ToList();
+            && (IsCaption(x.Item.Target) ? WordChecks.Contains(x.CheckId) && !(x.CheckId == "S-02" && plan.Telops.First(t => t.Id == x.Item.Target) is var c0 && OverlongTerm(plan, ctx, c0) != null)
+                : AiChecks.Contains(x.CheckId))).ToList();
         bool IsOpen((string CheckId, QaItem Item) x) => openTargets.Contains((x.CheckId, x.Item.Target));
         string? llmName = null;
         if (aiTargets.Count > 0)
@@ -255,6 +277,9 @@ public static class QaRepair
     public static List<QaResult> Assess(QaContext ctx, List<QaResult> results, bool llm)
     {
         var plan = ctx.Plan;
+        // what the last repair of this very plan tried and could not fix is not offered again (it would fail the same way)
+        var left = plan.RepairLeft is { } rl && rl.PlanHash == LeftHash(plan)
+            ? rl.Items.GroupBy(i => (i.CheckId, i.Target)).ToDictionary(g => g.Key, g => g.First().Reason) : null;
         Prep? prep = null; Dictionary<string, HashSet<string>>? flags = null;
         var caption = plan.Telops.Where(t => t.Type == TelopType.Caption).Select(t => t.Id).ToHashSet();
         // H-10/H-11 have few findings: their rule is checked with the full re-check the repair applies (it may make another check worse)
@@ -264,7 +289,8 @@ public static class QaRepair
         {
             if (pr == null || pr.CheckId != "H-10" && pr.Method == "rule" && !CaptionsPreserved(plan, pr.Plan, pr.CheckId == "S-08")) return false;
             current ??= QaEngine.PlanChecks(qctx);
-            return Regression(current, plan, QaEngine.PlanChecks(qctx with { Plan = pr.Plan }), pr.Plan, pr) == null;
+            prep ??= new Prep(plan, ctx);
+            return Regression(current, plan, QaEngine.PlanChecks(qctx with { Plan = pr.Plan }), pr.Plan, pr, prep.TermOverlong) == null;
         }
         string? Mark(string check, QaItem i)
         {
@@ -276,7 +302,8 @@ public static class QaRepair
                 case "H-07" or "S-09": return text && llm ? "ai" : null;
                 case "S-02" or "S-08" when caption.Contains(i.Target):
                     prep ??= new Prep(plan, ctx); flags ??= Flags(plan, prep);
-                    return RuleProposals(check, plan, ctx, i, prep, flags).Any() ? "rule" : llm ? "ai" : null;
+                    return RuleProposals(check, plan, ctx, i, prep, flags).Any() ? "rule"
+                        : llm && !(check == "S-02" && plan.Telops.First(t => t.Id == i.Target) is var c0 && OverlongTerm(plan, ctx, c0) != null) ? "ai" : null;
                 case "S-08": return Accepted(EdgeProposal(plan, i)) ? "rule" : null;
                 case "S-02": return text && llm ? "ai" : null;
                 default: return null;
@@ -288,6 +315,8 @@ public static class QaRepair
             if (q.Advice is not { } a || q.Items is not { Count: > 0 } items || !QaAdvisor.IsRepairable(q.CheckId)) { res.Add(q); continue; }
             var marked = items.Select(i =>
             {
+                if (left != null && left.TryGetValue((q.CheckId, i.Target), out var why))
+                    return i with { Repair = null, Note = $"前回の自動修復でも直せませんでした：{why}" };
                 var m = Mark(q.CheckId, i);
                 string? note = null;
                 if (m == null && i.Kind == "telop" && caption.Contains(i.Target) && q.CheckId is "S-02" or "S-08")
@@ -323,6 +352,8 @@ public static class QaRepair
     static string Unfixable(string check, EditPlan plan, QaContext ctx, Prep prep, string id)
     {
         var limits = $"1 行 {prep.Checks.LineChars} 字・毎秒 {ctx.Preset.Telop.Caption.MaxCps} 字";
+        if (check == "S-02" && plan.Telops.FirstOrDefault(t => t.Id == id) is { } over && OverlongTerm(plan, ctx, over) is { } term)
+            return $"登録済みの固有名詞が字幕 1 枚より長く、分けられません（文字を縮小して表示します）：「{term}」{JapaneseText.DisplayWidth(term)} 字、基準 {limits}・{Math.Max(1, ctx.Preset.Telop.Caption.MaxLines)} 行";
         if (check == "S-02") return $"話す速さか言葉の切れ目のため、区切り直すと別の字幕が基準を超えます：基準 {limits}";
         if (check == "S-08") return $"前の字幕へ移す・区切り直す・結合のどれでも、ほかの字幕が基準を超えるか話者・カットが変わります：基準 {limits}";
         var caps = Caps(plan);
@@ -345,15 +376,15 @@ public static class QaRepair
     static HashSet<string> TargetKeys(EditPlan plan, string target) =>
         plan.Telops.FirstOrDefault(t => t.Id == target) is { Type: TelopType.Caption } t ? Keys(t).ToHashSet() : ["#" + target];
 
-    static HashSet<string> FlaggedKeys(List<QaResult> res, EditPlan plan, string check)
+    static HashSet<string> FlaggedKeys(List<QaResult> res, EditPlan plan, string check, HashSet<string>? except = null)
     {
         var set = new HashSet<string>();
-        foreach (var i in res.FirstOrDefault(q => q.CheckId == check)?.Items ?? []) set.UnionWith(TargetKeys(plan, i.Target));
+        foreach (var i in res.FirstOrDefault(q => q.CheckId == check)?.Items ?? []) if (except?.Contains(i.Target) != true) set.UnionWith(TargetKeys(plan, i.Target));
         return set;
     }
 
     /// <summary>Null when <paramref name="next"/> clears the proposal's finding and nothing else gets worse.</summary>
-    static string? Regression(List<QaResult> prev, EditPlan prevPlan, List<QaResult> next, EditPlan nextPlan, Proposal pr)
+    static string? Regression(List<QaResult> prev, EditPlan prevPlan, List<QaResult> next, EditPlan nextPlan, Proposal pr, Func<Telop, bool>? accepted = null)
     {
         bool stays = WordChecks.Contains(pr.CheckId)
             ? FlaggedKeys(next, nextPlan, pr.CheckId).Overlaps(TargetKeys(prevPlan, pr.Item.Target))
@@ -367,7 +398,10 @@ public static class QaRepair
             if (WordChecks.Contains(n.CheckId))
             {
                 var old = FlaggedKeys(prev, prevPlan, n.CheckId);
-                added = FlaggedKeys(next, nextPlan, n.CheckId).Any(k => !old.Contains(k));
+                // an over-long registered term taking a neighbour's particle (see Prep.TermOverlong) is not a new S-02 finding
+                var skip = n.CheckId == "S-02" && pr.CheckId != "S-02" && accepted != null
+                    ? nextPlan.Telops.Where(t => t.Type == TelopType.Caption && accepted(t)).Select(t => t.Id).ToHashSet() : null;
+                added = FlaggedKeys(next, nextPlan, n.CheckId, skip).Any(k => !old.Contains(k));
             }
             else
             {
@@ -393,6 +427,9 @@ public static class QaRepair
         public readonly Dictionary<string, int> WordIndex = [];
         public readonly List<double> Cuts = [];
         public readonly CaptionChecks Checks;
+        /// <summary>An S-02 caption over the limit only because a registered proper noun is longer than a caption (it is shrunk to fit),
+        /// carrying at most a particle beside the term: accepted, so a neighbour may hand it 「って」 rather than start with it.</summary>
+        public readonly Func<Telop, bool> TermOverlong;
 
         public Prep(EditPlan plan, QaContext ctx)
         {
@@ -402,6 +439,7 @@ public static class QaRepair
             double acc = 0;
             foreach (var c in plan.Timeline) { acc += c.Length; Cuts.Add(acc); }
             Checks = new CaptionChecks(ctx.Preset, plan.Canvas.Width, ctx.Transcript, plan.ProperNouns);
+            TermOverlong = x => OverlongTerm(plan, ctx, x) is { } term && JapaneseText.DisplayWidth(x.Text) <= JapaneseText.DisplayWidth(term) + 2;
         }
 
         /// <summary>Output time of the caption's first and last recognised word.</summary>
@@ -453,6 +491,7 @@ public static class QaRepair
             foreach (var c in WordChecks)
             {
                 if (prep.Checks.Of(c, caps[i], Earlier(caps, i)) == null) continue;
+                if (c == "S-02" && check != "S-02" && prep.TermOverlong(caps[i])) continue;
                 if (c == check && keys.Any(targetKeys.Contains)) return false;
                 if (!keys.All(flags[c].Contains)) return false;
             }
@@ -558,6 +597,34 @@ public static class QaRepair
         return null;
     }
 
+    /// <summary>S-02: English words the recogniser gave as separate words but the caption runs together (「AzureFunctionsSkill」, a token no line can
+    /// break) get a half-width space between them (<see cref="CaptionText.LatinSeam"/>), never inside a registered proper noun; the words stay as they are.</summary>
+    static Proposal? SpacingProposal(EditPlan plan, QaContext ctx, QaItem item, Prep prep)
+    {
+        if (plan.Language is not ("ja-JP" or "zh-CN") || plan.Telops.FirstOrDefault(x => x.Id == item.Target) is not { Enabled: true, Type: TelopType.Caption } t) return null;
+        var text = t.Text;
+        var at = new List<int>();
+        int pos = 0, prevEnd = -1;
+        string? prev = null;
+        foreach (var id in t.SourceWordIds)
+        {
+            if (!prep.WordIndex.TryGetValue(id, out var wi)) { prev = null; continue; }
+            var raw = ctx.Transcript.Words[wi].Text.Trim();
+            if (raw.Length == 0) continue;
+            var w = raw;
+            int k = text.IndexOf(w, pos, StringComparison.OrdinalIgnoreCase);
+            if (k < 0 && (w = JapaneseText.NormalizeTelop(raw)).Length > 0) k = text.IndexOf(w, pos, StringComparison.OrdinalIgnoreCase);
+            if (k < 0 || w.Length == 0) { prev = null; continue; }
+            if (prev != null && k == prevEnd && CaptionText.LatinSeam(prev, w) && !JapaneseText.InsideTerm(text, k, plan.ProperNouns)) at.Add(k);
+            pos = prevEnd = k + w.Length;
+            prev = w;
+        }
+        if (at.Count == 0) return null;
+        var spaced = text;
+        for (int n = at.Count - 1; n >= 0; n--) spaced = spaced.Insert(at[n], " ");
+        return new("S-02", item, "rule", SetTelop(plan, t.Id, x => x with { Text = spaced }), text, spaced, false);
+    }
+
     static IEnumerable<Proposal> One(Proposal? p) => p == null ? [] : [p];
 
     /// <summary>Rule candidates for one finding, least invasive first. Captions keep the speaker's exact words: only time, grouping and word boundaries move.
@@ -569,7 +636,7 @@ public static class QaRepair
             "H-10" => One(MaskProposal(plan, ctx, item)),
             "H-11" => One(BindProposal(plan, ctx, item)),
             "S-08" => One(EdgeProposal(plan, item)).Concat(One(KinsokuProposal(plan, ctx, item, prep))).Concat(Resegment(plan, ctx, item, check, prep)),
-            "S-02" => Resegment(plan, ctx, item, check, prep),
+            "S-02" => One(SpacingProposal(plan, ctx, item, prep)).Concat(Resegment(plan, ctx, item, check, prep)),
             _ => [],
         };
         return WordChecks.Contains(check) ? all.Where(pr => LocalOk(plan, pr.Plan, flags, check, item.Target, prep)) : all;
@@ -688,6 +755,18 @@ public static class QaRepair
     /// <summary>Characters one caption may show on screen (line width × lines).</summary>
     static int CaptionBudget(EditPlan plan, QaContext ctx) => AssWriter.CaptionLineChars(ctx.Preset, plan.Canvas.Width) * Math.Max(1, ctx.Preset.Telop.Caption.MaxLines);
 
+    /// <summary>A registered proper noun in caption <paramref name="t"/> wider than a whole caption (「Azure Functions hosted skills」 on a 10-character
+    /// single-line short): no regrouping fits it and the AI must keep it as written, so S-02 there is not repairable (the renderer shrinks the font).</summary>
+    static string? OverlongTerm(EditPlan plan, QaContext ctx, Telop t)
+    {
+        static string Bare(string s) => new(JapaneseText.NormalizeTelop(s).Where(c => !char.IsWhiteSpace(c)).ToArray());
+        if (plan.ProperNouns is not { Count: > 0 } nouns) return null;
+        int budget = CaptionBudget(plan, ctx);
+        var text = Bare(t.Text);
+        return nouns.Where(n => JapaneseText.DisplayWidth(n) > budget && Bare(n) is { Length: > 0 } b && text.Contains(b, StringComparison.OrdinalIgnoreCase))
+            .MaxBy(JapaneseText.DisplayWidth);
+    }
+
     /// <summary>
     /// Captions regrouped with a neighbour, words untouched: join it with the caption before/after (as subtitle editors merge a
     /// flickering 「はい」), or move words across the boundary (「…ですね｜で」, an over-long line handing its tail to the next caption).
@@ -705,7 +784,7 @@ public static class QaRepair
         var p = ctx.Preset.Telop.Caption;
         double maxWidth = AssWriter.CaptionLineChars(ctx.Preset, plan.Canvas.Width) * Math.Max(1, p.MaxLines);
         // cheap pre-check: every caption the candidate produces fits on screen and stays up long enough to see (speed is judged by LocalOk)
-        bool Fits(params Telop[] xs) => xs.All(x => JapaneseText.DisplayWidth(x.Text) <= maxWidth && x.End - x.Start >= 0.2);
+        bool Fits(params Telop[] xs) => xs.All(x => (JapaneseText.DisplayWidth(x.Text) <= maxWidth || check != "S-02" && prep.TermOverlong(x)) && x.End - x.Start >= 0.2);
         var wordIndex = prep.WordIndex;
         var mapped = prep.Mapped;
         // the regrouped captions then take the free time around them (as the timing rule does); the pre-check runs on the result
@@ -745,13 +824,22 @@ public static class QaRepair
         // Math.Clamp throws when the span is shorter than 0.4s (min > max); fall back to the midpoint
         static double SafeBoundary(double at, double start, double end) =>
             Math.Round(end - start < 0.4 ? (start + end) / 2 : Math.Clamp(at, start + 0.2, end - 0.2), 3);
+        // the word said before word k; blank words continue the corrected term before them (TermSearch) and never start a caption
+        static string SpokenBefore(List<TelopBuilder.Mapped> ws, int k)
+        {
+            for (int i = k - 1; i >= 0; i--) if (!string.IsNullOrWhiteSpace(ws[i].Word.Text)) return ws[i].Word.Text;
+            return "";
+        }
         IEnumerable<Proposal> Moves(Telop a, Telop b)
         {
             if (Words(a) is not { } wa || Words(b) is not { } wb) yield break;
             var all = wa.Concat(wb).ToList();
-            foreach (var k in Enumerable.Range(1, all.Count - 1).Where(k => k != wa.Count && Math.Abs(k - wa.Count) <= 3).OrderBy(k => Math.Abs(k - wa.Count)))
+            // distance in spoken words: the blank words after a corrected term (TermSearch) do not count
+            int Said(int from, int to) => Enumerable.Range(Math.Min(from, to), Math.Abs(to - from)).Count(i => !string.IsNullOrWhiteSpace(all[i].Word.Text));
+            foreach (var k in Enumerable.Range(1, all.Count - 1).Where(k => k != wa.Count && Said(k, wa.Count) <= 3).OrderBy(k => Said(k, wa.Count)))
             {
-                if (JapaneseText.IsPunct(all[k].Word.Text) || CaptionText.BreakCost(all[k - 1].Word.Text, all[k].Word.Text, plan.Language) >= JapaneseText.Detached) continue;
+                if (string.IsNullOrWhiteSpace(all[k].Word.Text) || JapaneseText.IsPunct(all[k].Word.Text)
+                    || CaptionText.BreakCost(SpokenBefore(all, k), all[k].Word.Text, plan.Language) >= JapaneseText.Detached) continue;
                 var (A, B) = (all.Take(k).ToList(), all.Skip(k).ToList());
                 var ta = CaptionText.Join(A.Select(w => w.Word.Text), plan.Language);
                 var tb = CaptionText.Join(B.Select(w => w.Word.Text), plan.Language);
@@ -759,7 +847,7 @@ public static class QaRepair
                 double boundary = SafeBoundary(B[0].Start, a.Start, b.End);
                 var na = a with { Text = ta, End = boundary, SourceWordIds = A.Select(w => w.Word.Id).ToList() };
                 var nb = b with { Text = tb, Start = boundary, SourceWordIds = B.Select(w => w.Word.Id).ToList() };
-                if (JapaneseText.DisplayWidth(ta) > maxWidth || JapaneseText.DisplayWidth(tb) > maxWidth) continue;
+                if (!Fits(na with { End = na.Start + 1 }, nb with { End = nb.Start + 1 })) continue;
                 if (Settle(SetTelop(SetTelop(plan, a.Id, _ => na), b.Id, _ => nb), a.Id, b.Id) is not { } p2) continue;
                 yield return new(check, item, "rule", p2, $"{a.Text}｜{b.Text}", $"{ta}｜{tb}", false);
             }
@@ -774,8 +862,8 @@ public static class QaRepair
             var newId = x.Id + "b";
             for (int n = 2; ids.Contains(newId); n++) newId = $"{x.Id}b{n}";
             var options = Enumerable.Range(1, ws.Count - 1)
-                .Where(k => !JapaneseText.IsPunct(ws[k].Word.Text))
-                .Select(k => (k, cost: CaptionText.BreakCost(ws[k - 1].Word.Text, ws[k].Word.Text, plan.Language)))
+                .Where(k => !string.IsNullOrWhiteSpace(ws[k].Word.Text) && !JapaneseText.IsPunct(ws[k].Word.Text))
+                .Select(k => (k, cost: CaptionText.BreakCost(SpokenBefore(ws, k), ws[k].Word.Text, plan.Language)))
                 .Where(o => o.cost < JapaneseText.Detached)
                 .Select(o =>
                 {
@@ -828,7 +916,16 @@ public static class QaRepair
                 var source = Masking.MaskText(SceneDescriptionPlanner.SourceText(range.T0, range.T1, plan.Timeline, ctx.Transcript),
                     Masking.Clean(ctx.MaskWords));
                 var style = ctx.Preset.Telop.IsVariety ? "現在がツッコミ調の疑問文なら、その形式を維持してよい。" : "";
-                return ("summary", t.Text, $"{SceneDescriptionPlanner.MaxDescriptionWidth} 文字以内で句点まで含む完全な一文。日本語ではです・ます調。{style}根拠区間内の値・固有名詞の表記だけを使い、省略や発話の途中切断をしない。", $"根拠区間の発話: {source}");
+                // S-09 only accepts a sentence that itself says no, so the model is shown which spoken sentences carry the negation
+                var negated = checks.Contains("S-09")
+                    ? CandidateValidator.SentencesOf(ctx.Transcript, SceneDescriptionPlanner.SourceSpans(range.T0, range.T1, plan.Timeline))
+                        .Select(s => s.Text).Where(TelopGrounding.HasNegation).Distinct().Take(4)
+                        .Select(s => Masking.MaskText(s, Masking.Clean(ctx.MaskWords))).ToList()
+                    : [];
+                var keep = negated.Count > 0
+                    ? $"根拠区間の否定文（{string.Join("／", negated.Select(s => $"「{s}」"))}）のうち要点に合うものの否定を、「〜ない」「〜ません」「〜なかった」の形で一文に残す（「〜ではなく」「〜なし」だけでは否定と見なされない）。"
+                    : "";
+                return ("summary", t.Text, $"{SceneDescriptionPlanner.MaxDescriptionWidth} 文字以内で句点まで含む完全な一文。日本語ではです・ます調。{style}{keep}根拠区間内の値・固有名詞の表記だけを使い、省略や発話の途中切断をしない。", $"根拠区間の発話: {source}");
             }
             var near = Spoken(prep.MappedList, ctx.Transcript.Language, t.Start - 1.5, t.End + 1.5);
             var evidence = VideoLanguages.JoinWords(TelopGrounding.Evidence(t, plan.Timeline, ctx.Transcript).Select(w => w.Text), ctx.Transcript.Language);

@@ -19,7 +19,7 @@ const kindLabel = kind => ({
 const stateLabel = state => ({ running: trUi('act.s.running'), queued: trUi('act.s.queued'), paused: trUi('act.s.paused') }[state] ?? '');
 const actionLabel = act => ({ pause: trUi('act.pause'), resume: trUi('act.resume'), cancel: trUi('act.cancel') }[act] ?? act);
 const controllable = i => i.target && (i.kind === 'job' || i.kind.startsWith('export'));
-const targetHref = i => !i.target ? null : i.kind === 'job' ? `#/job/${encodeURIComponent(i.target)}`
+const targetHref = i => !i.target ? null : i.kind === 'job' ? `#/job/${encodeURIComponent(i.target)}/analysis`
   : i.kind.startsWith('export') ? `#/render/${encodeURIComponent(i.target)}` : null;
 
 // the templates of a job as shown in the current language (the server sends the Japanese names)

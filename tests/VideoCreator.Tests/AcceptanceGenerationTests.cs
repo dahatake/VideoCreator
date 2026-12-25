@@ -82,11 +82,14 @@ public sealed class AcceptanceGenerationTests : IDisposable
         var seriesJob = new Job { Id = "series", ProjectId = project.Id, PresetIds = ["P4"], Options = options };
         var serial = await runner.GenerateAsync(seriesJob, progress, Ct);
         string? earlyId = null;
+        Job? planned = null;
         var updates = new List<JobUpdate>();
-        var parallel = await Runner(2).GenerateAsync(seriesJob with { Id = "series-two" },
+        using var pause = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Runner(2).GenerateAsync(seriesJob with { Id = "series-two" },
             new VideoCreator.Media.SyncProgress<JobUpdate>(u =>
             {
                 updates.Add(u);
+                planned ??= u.PlannedJob;
                 if (earlyId != null || u.FirstPreviewId == null) return;
                 earlyId = u.FirstPreviewId;
                 Assert.Equal(JobStatus.Previewing, u.Stage);
@@ -96,7 +99,18 @@ public sealed class AcceptanceGenerationTests : IDisposable
                 var render = store.Get<Render>(Kinds.Render, earlyId)!;
                 Assert.True(File.Exists(render.Path));
                 Assert.NotEmpty(render.Qa);
-            }), Ct);
+                pause.Cancel();
+            }), pause.Token));
+        Assert.NotNull(planned);
+        var first = store.Get<Candidate>(Kinds.Candidate, planned.CandidateIds[0])!;
+        var firstPlan = store.Get<EditPlan>(Kinds.EditPlan, first.EditPlanId!)!;
+        var edited = firstPlan with { Audio = firstPlan.Audio with { SfxEnabled = !firstPlan.Audio.SfxEnabled } };
+        store.Put(Kinds.EditPlan, edited.EditplanId, project.Id, edited);
+        var parallel = await Runner(2).GenerateAsync(planned with { FirstPreviewId = earlyId },
+            new VideoCreator.Media.SyncProgress<JobUpdate>(updates.Add), Ct);
+        Assert.Equal(planned.CandidateIds, parallel.CandidateIds);
+        Assert.Equal(edited.Audio.SfxEnabled, store.Get<EditPlan>(Kinds.EditPlan, edited.EditplanId)!.Audio.SfxEnabled);
+        Assert.Equal(earlyId, store.Get<Candidate>(Kinds.Candidate, first.Id)!.PreviewRenderId);
         var shorts = await runner.GenerateAsync(new Job { Id = "short", ProjectId = project.Id, PresetIds = ["P12"], Options = options }, progress, Ct);
 
         EditPlan LoadPlan(string id)

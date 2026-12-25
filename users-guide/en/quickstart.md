@@ -89,6 +89,10 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 - If your organization's policy requires API key authentication, choose **API key** under **Authentication** and enter the key you received securely from your administrator. Azure CLI is not needed in that case. The key is stored so that only this Windows user on this PC can decrypt it.
 - Azure services are metered. Destinations and estimated costs are shown before generation. Check your organization's transmission/data-use policy.
 
+![Actual settings screen. Set up your connection in ③ Microsoft Foundry](images/screen-settings.svg)
+
+The red boxes and numbers are guide annotations. This is a test setup: use the values your administrator gives you, not those in the image.
+
 ## 4. Add footage and choose P4
 
 1. Enter Project name; click **New project**.
@@ -101,11 +105,17 @@ To confirm the file has not been tampered with, use the `SHA256SUMS.txt` and `gh
 
 ![Assets, patterns, generation in the real app](images/screen-project.svg)
 
+Add footage in **④**. Scroll down in the middle column **⑤** to select **P4** ([see where P4 appears](images/screen-patterns.svg)). Set the orientation in the right column **⑥**, then select **⑧** to generate.
+
 This screen has three columns. Scroll within each to reveal lower controls. Settings in the right column are grouped; click a heading to expand or collapse it. The four-step bar (**Edit settings → Generate → Review & edit → Deliverables**) shows progress. After returning to Edit settings, use the bar to reopen this project's analysis, existing candidates, or deliverables. Switch patterns below the bar without restarting any work.
 
 ## 5. Review and revise candidates
 
-Generation (step Generate) shows overall/current-task progress. Finished candidates appear in the candidate list of step Review & edit. Play each candidate and check:
+The Generate step shows overall progress and progress for the current task. When the first video is ready, **Early preview of the first video** appears. Play it there or choose **Review & edit** to open the list. Remaining previews are generated in the background without switching away from the video you are reviewing.
+
+![Early preview: ① Review & edit, ② remaining work, ③ player](images/screen-first-preview.svg)
+
+Play a candidate and check:
 
 - Does it preserve the original meaning and make sense independently?
 - Subtitle spelling, proper nouns, numbers, readability.
@@ -126,6 +136,8 @@ Choose either:
 - **Review multiple videos individually, export together:** **Approve and review next**, then on the last **Approve and export from the list** → in the candidate list's **Export approved videos**, **Export selected videos** (approved not-yet-exported videos are preselected). **Approve and return to the list** lets you check remaining work in the list's **Review progress**. Editing requires reapproval.
 
 Both approval and export happen in step Review & edit. Check exported videos in step Deliverables (**View deliverables** in the candidate list); the Deliverables screen never starts an export.
+
+When exporting several videos, you can play and save each finished video in **Deliverables** without waiting for the others. More results appear on the same screen. Check queued or running work under **Running jobs** at the top.
 
 Finished files are saved in the **`Artifacts` folder** inside the project's folder (default `Videos\VideoCreator\<project name>`), in a **folder named after the pattern** (the pattern name shown on screen; with the English UI, e.g. `Artifacts\Highlight clip (long → 30 s)`). Deleting the project deletes its finished files too. Videos that earlier versions exported to pattern folders directly under the storage location are moved into each project's `Artifacts` at startup. In the deliverables list, play/seek each completed final file. Inspect its absolute path; **Copy path** or **Open folder** opens storage. Individual completion screens offer the same operations and final QA.
 

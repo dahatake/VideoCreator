@@ -73,7 +73,7 @@ The three scripts in [users-guide/tools](../tools) recreate the guide's screen f
 | Script | Role |
 |---|---|
 | [seed.cs](../tools/seed.cs) | Creates a 260-second synthetic video (test pattern + sine tone), the “guide-demo” project, and a transcript cache in an empty directory |
-| [capture.mjs](../tools/capture.mjs) | Operates the dedicated instance, captures each screen, and writes SVGs with red frames and numbers. Also verifies generation, final QA, the eight output keys, and that series stops without AI; prints `PASS` at the end |
+| [capture.mjs](../tools/capture.mjs) | Generates candidates in the dedicated instance, captures the first preview while others are still generating, then opens Review & edit. Writes numbered, red-framed SVGs and checks final QA, eight output keys, and the stop without AI for series before printing `PASS` |
 | [validate.mjs](../tools/validate.mjs) | Checks SVG syntax, embedded PNGs, title/description, no external references or scripts, text overflow, rendering in Edge, and the structure of translated documents |
 
 ### 1. Prerequisites
@@ -132,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs rejects non-loopback URLs and greys out repository and user-profile paths. Success ends with `PASS (en): …`. To switch languages, stop the app and start again from seed with a new empty directory. After capturing, press Ctrl+C in the launch terminal (the Windows build stays in the notification area; if it does not stop, right-click the VideoCreator icon there and choose "Quit") and delete the dedicated directory and build output.
+capture.mjs rejects non-loopback URLs and greys out local paths and the approver's account name. Success ends with `PASS (en): …`. To switch languages, stop the app and start again from seed with a new empty directory. After capturing, press Ctrl+C in the launch terminal (the Windows build stays in the notification area; if it does not stop, right-click the VideoCreator icon there and choose "Quit") and delete the dedicated directory and build output.
 
 ## Update checklist
 

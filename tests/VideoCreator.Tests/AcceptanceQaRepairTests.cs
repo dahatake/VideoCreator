@@ -138,4 +138,38 @@ public sealed class AcceptanceQaRepairTests : IAsyncLifetime
         Assert.Equal(hash0, undone.GetProperty("plan_hash").GetString());
         Assert.Equal("warn", Check(undone, "S-02").GetProperty("status").GetString());
     }
+
+    [Fact]
+    public async Task Registering_an_unspoken_proper_noun_updates_the_project_and_current_edit_plan()
+    {
+        var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep16")!;
+        Rt.Store.Put(Kinds.EditPlan, plan.EditplanId, plan.ProjectId, plan with
+        {
+            Telops = [.. plan.Telops, new Telop { Id = "name", Type = TelopType.Emphasis, Start = 20, End = 22, Text = "Innovation Hub" }],
+        });
+
+        using var existing = await _http.PutAsJsonAsync($"/api/projects/{plan.ProjectId}/proper-nouns", new
+        {
+            proper_nouns = new[] { new { display_text = "既存用語", reading = "", variants = Array.Empty<string>(), type = "other" } },
+        }, Ct);
+        existing.EnsureSuccessStatusCode();
+
+        using var saved = await _http.PostAsJsonAsync($"/api/editplans/{plan.EditplanId}/proper-nouns",
+            new { target = "name", display_text = "Innovation" }, Ct);
+        saved.EnsureSuccessStatusCode();
+        var view = await saved.Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        Assert.Equal("Innovation", view.GetProperty("plan").GetProperty("proper_nouns").EnumerateArray().Last().GetString());
+        var project = await _http.GetFromJsonAsync<JsonElement>($"/api/projects/{plan.ProjectId}", Ct);
+        var nouns = project.GetProperty("project").GetProperty("proper_nouns").EnumerateArray().Select(noun => noun.GetProperty("display_text").GetString()).ToArray();
+        Assert.Equal(new[] { "既存用語", "Innovation" }, nouns);
+        Assert.Contains(Check(view, "H-07").GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("target").GetString() == "name" && item.GetProperty("detail").GetString()!.Contains("「Hub」"));
+        Assert.DoesNotContain(Check(view, "H-07").GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("target").GetString() == "name" && item.GetProperty("detail").GetString()!.Contains("「Innovation」"));
+
+        using var number = await _http.PostAsJsonAsync($"/api/editplans/{plan.EditplanId}/proper-nouns",
+            new { target = "name", display_text = "500" }, Ct);
+        Assert.Equal(System.Net.HttpStatusCode.UnprocessableEntity, number.StatusCode);
+    }
 }

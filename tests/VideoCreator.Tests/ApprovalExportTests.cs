@@ -105,14 +105,16 @@ public sealed class ApprovalExportTests : IAsyncLifetime
     static string? Code(JsonElement body) => body.GetProperty("error").GetProperty("code").GetString();
 
     [Fact]
-    public async Task A_series_with_one_playable_preview_cannot_be_approved_or_exported_yet()
+    public async Task A_completed_preview_can_be_edited_approved_and_queued_while_the_rest_are_pending()
     {
         var job = Rt.Store.Get<Job>(Kinds.Job, JobId)!;
         var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
         const string preview = "r_first";
         var asset = Rt.Store.Get<SourceAsset>(Kinds.Asset, "a1")!;
         Rt.Store.Put(Kinds.Render, preview, plan.EditplanId, new Render { Id = preview, EditplanId = plan.EditplanId, Kind = "preview", Path = asset.Path });
-        var partial = job with { Status = JobStatus.Paused, Options = job.Options with { Parts = 3 }, FirstPreviewId = preview };
+        var candidate = Rt.Store.Get<Candidate>(Kinds.Candidate, "c1")!;
+        Rt.Store.Put(Kinds.Candidate, candidate.Id, JobId, candidate with { PreviewRenderId = preview });
+        var partial = job with { Status = JobStatus.Previewing, Options = job.Options with { Parts = 3 }, FirstPreviewId = preview };
         Rt.Store.Put(Kinds.Job, JobId, job.ProjectId, partial);
         var saved = await _http.GetFromJsonAsync<JsonElement>($"/api/jobs/{JobId}", Ct);
         Assert.Equal(preview, saved.GetProperty("first_preview_id").GetString());
@@ -120,7 +122,18 @@ public sealed class ApprovalExportTests : IAsyncLifetime
         request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 127);
         using var media = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
         Assert.Equal(HttpStatusCode.PartialContent, media.StatusCode);
-        foreach (var response in new[] { await ApproveAsync("c1", true), await ExportAsync("c1"), await _http.PostAsync("/api/editplans/ep1/render", null, Ct) })
+        var list = await ListAsync();
+        Assert.True(list["c1"].GetProperty("review_available").GetBoolean());
+        Assert.False(list["c2"].GetProperty("review_available").GetBoolean());
+        var patterns = await _http.GetFromJsonAsync<JsonElement>($"/api/projects/{_project}/patterns", Ct);
+        Assert.Equal(1, patterns[0].GetProperty("reviewable_candidates").GetInt32());
+        using (var workflow = await _http.PutAsJsonAsync($"/api/projects/{_project}/workflow-state", new { step = "exports", job_id = JobId }, Ct))
+            workflow.EnsureSuccessStatusCode();
+        using (var edit = await _http.PatchAsJsonAsync("/api/editplans/ep1", new { ops = new[] { new { op = "set_sfx", enabled = false } } }, Ct))
+            edit.EnsureSuccessStatusCode();
+        using (var approved = await ApproveAsync("c1", true)) approved.EnsureSuccessStatusCode();
+        foreach (var response in new[] { await _http.GetAsync("/api/editplans/ep2", Ct), await ApproveAsync("c2", true),
+            await ExportAsync("c1", "c2"), await _http.PostAsync("/api/editplans/ep2/render", null, Ct) })
         {
             using (response)
             {
@@ -129,9 +142,17 @@ public sealed class ApprovalExportTests : IAsyncLifetime
             }
         }
         Assert.Empty(Q.Exports);
-        Rt.Store.Put(Kinds.Job, JobId, job.ProjectId, partial with { Status = JobStatus.Ready });
-        using var approved = await ApproveAsync("c1", true);
-        approved.EnsureSuccessStatusCode();
+        using var batch = await ExportAsync("c1");
+        Assert.Equal(HttpStatusCode.Accepted, batch.StatusCode);
+        var item = (await batch.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("exports")[0];
+        var renderId = item.GetProperty("render_id").GetString()!;
+        var queued = await _http.GetFromJsonAsync<JsonElement>($"/api/renders/{renderId}", Ct);
+        Assert.Equal(JobId, queued.GetProperty("job_id").GetString());
+        Q.CancelExport(renderId);
+        Rt.Store.Put(Kinds.Job, JobId, job.ProjectId, partial with { Status = JobStatus.Cancelled });
+        list = await ListAsync();
+        Assert.True(list["c1"].GetProperty("review_available").GetBoolean());
+        Assert.False(list["c2"].GetProperty("review_available").GetBoolean());
     }
 
     [Fact]

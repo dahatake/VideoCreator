@@ -15,6 +15,7 @@ public static class Api
     public sealed record CreateProject(string? Name, string Language = "ja-JP", string? DefaultName = null);
     public sealed record RenameProject(string? Name, string? Language = null);
     public sealed record PutProjectProperNouns(List<ProjectProperNoun?>? ProperNouns);
+    public sealed record AddEditPlanProperNoun(string? Target, string? DisplayText);
     public sealed record AddAsset(string Path, bool? MeetingRecording = null);
     public sealed record ConfirmRights(string AssetId, bool Confirmed);
     public sealed record StartJob(List<string> PresetIds, string? Instruction, JobOptions? Options = null, string? DerivedFromJobId = null);
@@ -102,7 +103,7 @@ public static class Api
     {
         /// <summary>Order of the single-export checks: a refused batch answers with the first code that any candidate hit.</summary>
         public static readonly (string Code, int Status)[] Precedence =
-            [("E-NOT-FOUND", 404), ("E-NOT-APPROVED", 409), ("E-PLAN-STALE", 409), ("E-IMAGE-CONFIG", 422), ("E-QA-HARDFAIL", 422), ("E-EXPORT-BUSY", 409)];
+            [("E-NOT-FOUND", 404), ("E-JOB-NOT-READY", 409), ("E-NOT-APPROVED", 409), ("E-PLAN-STALE", 409), ("E-IMAGE-CONFIG", 422), ("E-QA-HARDFAIL", 422), ("E-EXPORT-BUSY", 409)];
     }
 
     /// <summary>Approval as shown in the UI: <c>stale</c> = approved, but the plan was edited afterwards.</summary>
@@ -149,7 +150,9 @@ public static class Api
             repairId = "qr_" + Guid.NewGuid().ToString("N")[..12];
             rt.Store.Put(Kinds.QaRepair, repairId, id, new QaRepairSnapshot(repairId, id, plan, EditPlanFingerprint.Of(res.Plan), DateTimeOffset.Now));
         }
-        var view = planView(plan, res.Changes.Count > 0 ? res.Plan : plan);
+        // nothing changed: only the record of what could not be fixed (outside the fingerprint) is kept, so 自動チェック stops offering it
+        else if (res.Plan.RepairLeft != plan.RepairLeft) rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, res.Plan);
+        var view = planView(plan, res.Plan);
         return Results.Json(new { repair = new { repair_id = repairId, changes = res.Changes, skipped = res.Skipped, llm = res.Llm,
             llm_destination = rt.LlmDestination, fixed_count = res.Changes.Count }, result = view }, Json.Options);
     });
@@ -164,12 +167,12 @@ public static class Api
             if (saved.Step is "job" or "candidates" or "exports" && saved.JobId is string jobId
                 && rt.Store.Get<Job>(Kinds.Job, jobId) is { ProjectId: var jobProject } job && jobProject == project.Id)
             {
-                if (saved.Step == "job" || job.Status is JobStatus.Ready or JobStatus.Done)
+                if (saved.Step == "job" || CanOpenReview(job))
                     return saved;
                 return saved with { Step = "job", EditPlanId = null, RenderId = null };
             }
             if (saved.Step == "review" && saved.EditPlanId is string planId
-                && rt.Store.Get<EditPlan>(Kinds.EditPlan, planId) is { ProjectId: var planProject } && planProject == project.Id)
+                && rt.Store.Get<EditPlan>(Kinds.EditPlan, planId) is { } review && review.ProjectId == project.Id && CanReviewPlan(rt, review))
                 return saved;
             if (saved.Step == "render" && saved.RenderId is string renderId)
             {
@@ -189,7 +192,7 @@ public static class Api
             ? new ProjectWorkflowState { Step = "project" }
             : new ProjectWorkflowState
             {
-                Step = resumeJob.Status is JobStatus.Ready or JobStatus.Done ? "candidates" : "job",
+                Step = CanOpenReview(resumeJob) ? "candidates" : "job",
                 JobId = resumeJob.Id,
             };
     }
@@ -217,11 +220,20 @@ public static class Api
         };
     }
 
-    static bool SeriesNotReady(Job? job) =>
-        job is { Options.IsSeries: true, Status: not (JobStatus.Ready or JobStatus.Done) };
+    static bool CanOpenReview(Job job) => job.Status is JobStatus.Ready or JobStatus.Done || job.FirstPreviewId != null;
 
-    static IResult SeriesNotReadyError() =>
-        Error(409, "E-JOB-NOT-READY", "全話のプレビューが完成してから承認・書き出しができます");
+    static bool InRoster(Job? job, Candidate c) => job == null || job.CandidateIds.Count == 0 || job.CandidateIds.Contains(c.Id);
+
+    static bool CanReview(Job? job, Candidate? c) =>
+        job == null || job.Status is JobStatus.Ready or JobStatus.Done ||
+        (c is { PreviewRenderId: not null } && InRoster(job, c) && (job.CandidateIds.Count > 1 || job.FirstPreviewId != null));
+
+    static bool CanReviewPlan(Runtime rt, EditPlan plan) =>
+        plan.Provenance.JobId is not { } jobId || CanReview(rt.Store.Get<Job>(Kinds.Job, jobId),
+            plan.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null);
+
+    const string PreviewNotReadyMessage = "この動画のプレビューが完成してから確認・修正できます";
+    static IResult PreviewNotReadyError() => Error(409, "E-JOB-NOT-READY", PreviewNotReadyMessage);
 
     static IResult Error(int status, string code, string message, object? detail = null) =>
         Results.Json(new { error = new { code, message, detail } }, Json.Options, statusCode: status);
@@ -466,8 +478,8 @@ public static class Api
                         var job = state.JobId == null ? null : rt.Store.Get<Job>(Kinds.Job, state.JobId);
                         if (job?.ProjectId != id || state.EditPlanId != null || state.RenderId != null)
                             return Error(422, "E-VALIDATION", "このプロジェクトの生成ジョブを指定してください");
-                        if (state.Step != "job" && job!.Status is not (JobStatus.Ready or JobStatus.Done))
-                            return Error(422, "E-VALIDATION", "完了した生成ジョブだけ候補画面を保存できます");
+                        if (state.Step != "job" && !CanOpenReview(job!))
+                            return Error(422, "E-VALIDATION", "プレビューが完成した候補がある生成ジョブだけ候補画面を保存できます");
                         saved = state with { UpdatedAt = DateTimeOffset.UtcNow };
                         break;
                     }
@@ -476,6 +488,7 @@ public static class Api
                         var plan = state.EditPlanId == null ? null : rt.Store.Get<EditPlan>(Kinds.EditPlan, state.EditPlanId);
                         if (plan?.ProjectId != id || state.JobId != null || state.RenderId != null)
                             return Error(422, "E-VALIDATION", "このプロジェクトの編集計画を指定してください");
+                        if (!CanReviewPlan(rt, plan)) return PreviewNotReadyError();
                         saved = state with { UpdatedAt = DateTimeOffset.UtcNow };
                         break;
                     }
@@ -571,6 +584,46 @@ public static class Api
             rt.Store.Put(Kinds.Project, id, null, p);
             return Results.Json(p, Json.Options);
         });
+        api.MapPost("/editplans/{id}/proper-nouns", (Runtime rt, JobQueue q, string id, AddEditPlanProperNoun req) =>
+            rt.Store.Atomic<IResult>(() =>
+            {
+                var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
+                if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+                if (!CanReviewPlan(rt, plan)) return PreviewNotReadyError();
+                if (q.ActiveExport(id) != null) return StaleError();
+                var project = rt.Store.Get<Project>(Kinds.Project, plan.ProjectId);
+                if (project == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
+                var display = NormalizeProperNounText(req.DisplayText);
+                var normalized = display.Normalize(System.Text.NormalizationForm.FormKC);
+                if (req.Target is not { Length: > 0 } || display.Length == 0 || TextLength(display) > PlanEditor.MaxProperNounLength ||
+                    display.Any(char.IsControl) ||
+                    !JapaneseText.ProperTokens(normalized).Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                    return Error(422, "E-VALIDATION", "指摘された固有名詞を指定してください");
+
+                var telop = plan.Telops.FirstOrDefault(t => t.Id == req.Target && t.Enabled);
+                var runner = rt.CreateRunner();
+                var finding = ShownQa(rt, runner, plan).FirstOrDefault(check => check.CheckId == "H-07")?.Items?
+                    .FirstOrDefault(item => item.Kind == "telop" && item.Target == req.Target);
+                if (telop == null || finding == null || !finding.Detail.Contains($"「{display}」", StringComparison.Ordinal))
+                    return Error(409, "E-PLAN-STALE", "指摘が更新されています。自動チェックを確認してください");
+
+                var projectNouns = project.ProperNouns ?? [];
+                if (projectNouns.Count >= 100) return Error(422, "E-VALIDATION", "固有名詞は1プロジェクトあたり100件以内で指定してください");
+                var planNouns = plan.ProperNouns ?? [];
+                var alreadyInPlan = planNouns.Contains(display, StringComparer.OrdinalIgnoreCase);
+                if (!alreadyInPlan && planNouns.Count >= PlanEditor.MaxProperNouns)
+                    return Error(422, "E-VALIDATION", $"固有名詞は {PlanEditor.MaxProperNouns} 件までです");
+                var updatedProjectNouns = projectNouns.Append(new ProjectProperNoun { DisplayText = display, Type = ProperNounType.Other }).ToList();
+                var phraseCount = rt.Options.Dictionary.Concat(updatedProjectNouns.SelectMany(noun => new[] { noun.DisplayText, noun.Reading }.Concat(noun.Variants)))
+                    .Where(text => text.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                if (phraseCount > 500) return Error(422, "E-VALIDATION", "共有辞書を含む音声認識フレーズは500件以内にしてください");
+
+                var updated = PlanEditor.Apply(plan, [new PlanOp("set_proper_nouns", Text: string.Join('\n',
+                    alreadyInPlan ? planNouns : planNouns.Append(display)))]);
+                rt.Store.Put(Kinds.Project, project.Id, null, project with { ProperNouns = updatedProjectNouns });
+                rt.Store.Put(Kinds.EditPlan, id, plan.ProjectId, updated);
+                return Results.Json(PlanView(rt, runner, plan, updated), Json.Options);
+            }));
         api.MapDelete("/projects/{id}", (Runtime rt, JobQueue q, SceneCardService cards, BackgroundWork bg, ProjectsLocation loc, RemoveFolder remove, string id) =>
         {
             var p = rt.Store.Get<Project>(Kinds.Project, id);
@@ -1125,7 +1178,7 @@ public static class Api
         api.MapPost("/projects/{id}/jobs", (Runtime rt, JobQueue q, string id, StartJob req) => StartGeneration(rt, q, id, req.PresetIds, req.Instruction, [], req.Options,
             req.DerivedFromJobId != null && rt.Store.Get<Job>(Kinds.Job, req.DerivedFromJobId)?.ProjectId == id ? req.DerivedFromJobId : null));
         api.MapGet("/jobs/{jobId}", (Runtime rt, string jobId) => rt.Store.Get<Job>(Kinds.Job, jobId) is Job j ? Results.Json(j, Json.Options) : Error(404, "E-NOT-FOUND", "ジョブがありません"))
-            .WithSummary("Get the generation job, including its first playable series preview when available")
+            .WithSummary("Get the generation job, including its first playable multi-video preview when available")
             .Produces<Job>().Produces(StatusCodes.Status404NotFound);
         api.MapPost("/jobs/{jobId}/cancel", (JobQueue q, string jobId) => q.Cancel(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"))
             .WithSummary("Cancel a queued, running or paused generation job");
@@ -1184,18 +1237,21 @@ public static class Api
         api.MapGet("/jobs/{jobId}/candidates", (Runtime rt, JobQueue q, string jobId) =>
         {
             // polled every second while exports run: a plan (several MB) is only read and hashed again after it changed
-            var cands = rt.Store.List<Candidate>(Kinds.Candidate, jobId).OrderBy(c => c.Rank).Select(c =>
+            var job = rt.Store.Get<Job>(Kinds.Job, jobId);
+            var cands = rt.Store.List<Candidate>(Kinds.Candidate, jobId).Where(c => InRoster(job, c)).OrderBy(c => c.Rank).Select(c =>
             {
-                var hash = c.EditPlanId is string ep ? PlanHash(rt, ep) : null;
-                var preview = c.PreviewRenderId is string r ? rt.Store.Get<Render>(Kinds.Render, r) : null;
+                var ready = CanReview(job, c);
+                var hash = ready && c.EditPlanId is string ep ? PlanHash(rt, ep) : null;
+                var preview = ready && c.PreviewRenderId is string r ? rt.Store.Get<Render>(Kinds.Render, r) : null;
                 var finals = hash == null ? [] : rt.Store.List<Render>(Kinds.Render, c.EditPlanId!, "kind", "final");
                 var shown = finals.FirstOrDefault(x => !RenderValidity.IsStale(x, hash));
                 return new
                 {
                     candidate = c,
+                    review_available = ready,
                     preview,
                     preview_stale = preview != null && RenderValidity.IsStale(preview, hash),
-                    preview_url = c.PreviewRenderId is string r2 ? $"/api/media/{r2}" : null,
+                    preview_url = preview != null ? $"/api/media/{preview.Id}" : null,
                     approval = ApprovalView(c, hash),
                     // newest export of this plan in this session (queued / rendering / failed / cancelled / done)
                     export = hash == null ? null : q.LatestExport(c.EditPlanId!),
@@ -1210,8 +1266,9 @@ public static class Api
         api.MapPut("/jobs/{jobId}/candidates/{id}/approval", (Runtime rt, JobQueue q, string jobId, string id, ApproveCandidateRequest req) => rt.Store.Atomic<IResult>(() =>
         {
             var c = rt.Store.Get<Candidate>(Kinds.Candidate, id);
-            if (c == null || !rt.Store.Ids(Kinds.Candidate, jobId).Contains(id)) return Error(404, "E-NOT-FOUND", "候補がありません");
-            if (SeriesNotReady(rt.Store.Get<Job>(Kinds.Job, jobId))) return SeriesNotReadyError();
+            var job = rt.Store.Get<Job>(Kinds.Job, jobId);
+            if (c == null || !InRoster(job, c) || !rt.Store.Ids(Kinds.Candidate, jobId).Contains(id)) return Error(404, "E-NOT-FOUND", "候補がありません");
+            if (!CanReview(job, c)) return PreviewNotReadyError();
             var plan = c.EditPlanId is string ep ? rt.Store.Get<EditPlan>(Kinds.EditPlan, ep) : null;
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
             if (q.ActiveExport(plan.EditplanId) != null) return StaleError();
@@ -1229,10 +1286,9 @@ public static class Api
         {
             var job = rt.Store.Get<Job>(Kinds.Job, jobId);
             if (job == null) return Error(404, "E-NOT-FOUND", "ジョブがありません");
-            if (SeriesNotReady(job)) return SeriesNotReadyError();
             var ids = (req.CandidateIds ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
             if (ids.Count == 0) return Error(422, "E-VALIDATION", "書き出す候補を1つ以上選んでください");
-            var all = rt.Store.List<Candidate>(Kinds.Candidate, jobId).ToDictionary(c => c.Id);
+            var all = rt.Store.List<Candidate>(Kinds.Candidate, jobId).Where(c => InRoster(job, c)).ToDictionary(c => c.Id);
             var runner = rt.CreateRunner();
             var picked = new List<(Candidate C, EditPlan Plan)>();
             var problems = new List<BatchExportProblem>();
@@ -1240,9 +1296,10 @@ public static class Api
             foreach (var id in ids)
             {
                 if (!all.TryGetValue(id, out var c)) return Error(404, "E-NOT-FOUND", "この候補一覧にない候補が含まれています");
-                var plan = c.EditPlanId is string ep ? rt.Store.Get<EditPlan>(Kinds.EditPlan, ep) : null;
                 string name = c.Series?.Label ?? $"#{c.Rank}";
                 BatchExportProblem Problem(string code, string reason, object? failures = null) => new(id, name, code, reason, failures);
+                if (!CanReview(job, c)) { problems.Add(Problem("E-JOB-NOT-READY", PreviewNotReadyMessage)); continue; }
+                var plan = c.EditPlanId is string ep ? rt.Store.Get<EditPlan>(Kinds.EditPlan, ep) : null;
                 if (plan == null) { problems.Add(Problem("E-NOT-FOUND", "編集計画がありません")); continue; }
                 if (c.Approval == null) { problems.Add(Problem("E-NOT-APPROVED", "承認されていません")); continue; }
                 if (c.Approval.PlanHash != EditPlanFingerprint.Of(plan)) { problems.Add(Problem("E-PLAN-STALE", "承認後に修正されています。もう一度確認して承認してください")); continue; }
@@ -1290,7 +1347,8 @@ public static class Api
             if (rt.Store.Get<Project>(Kinds.Project, id) == null) return Error(404, "E-NOT-FOUND", "プロジェクトがありません");
             var patterns = rt.Store.List<Job>(Kinds.Job, id).Select(j =>
             {
-                var cands = rt.Store.List<Candidate>(Kinds.Candidate, j.Id);
+                var cands = rt.Store.List<Candidate>(Kinds.Candidate, j.Id).Where(c => InRoster(j, c)).ToList();
+                var reviewable = cands.Where(c => CanReview(j, c)).OrderBy(c => c.Rank).ToList();
                 var planIds = JobDeletion.PlanIds(rt.Store, j);
                 // a plan (several MB) is read and hashed only when it has exported files, and then once for all of them
                 var finals = planIds.Sum(e =>
@@ -1305,9 +1363,10 @@ public static class Api
                     job = j,
                     preset_names = j.PresetIds.Select(p => rt.Presets.TryGetValue(p, out var pr) ? pr.Name : p).ToList(),
                     candidates = cands.Count,
+                    reviewable_candidates = reviewable.Count,
                     approved = cands.Count(c => c.Approval != null),
                     exported = finals,
-                    review_plan_id = (cands.FirstOrDefault(c => c.Approval == null) ?? cands.FirstOrDefault())?.EditPlanId,
+                    review_plan_id = (reviewable.FirstOrDefault(c => c.Approval == null) ?? reviewable.FirstOrDefault())?.EditPlanId,
                     busy = q.IsJobBusy(j.Id, planIds),
                 };
             });
@@ -1337,6 +1396,7 @@ public static class Api
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
             var candidate = plan.Provenance.CandidateId is { } cid ? rt.Store.Get<Candidate>(Kinds.Candidate, cid) : null;
+            if (plan.Provenance.JobId is { } jobId && !CanReview(rt.Store.Get<Job>(Kinds.Job, jobId), candidate)) return PreviewNotReadyError();
             var hash = EditPlanFingerprint.Of(plan);
             var staleFinal = rt.Store.List<Render>(Kinds.Render, id).FirstOrDefault(r => r.Kind == "final") is { } latest && RenderValidity.IsStale(latest, hash);
             return Results.Json(new { plan, plan_hash = hash, qa = ShownQa(rt, rt.CreateRunner(), plan, planHash: hash),
@@ -1346,6 +1406,7 @@ public static class Api
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            if (!CanReviewPlan(rt, plan)) return PreviewNotReadyError();
             if (q.ActiveExport(id) != null) return StaleError();
             var runner = rt.CreateRunner();
             try
@@ -1566,6 +1627,7 @@ public static class Api
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            if (!CanReviewPlan(rt, plan)) return PreviewNotReadyError();
             // The render belongs to the app, not to this request: closing or reloading the page keeps it going, the result is
             // saved on the candidate, and asking again for the same plan content joins the running render.
             var hash = EditPlanFingerprint.Of(plan);
@@ -1597,8 +1659,8 @@ public static class Api
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
-            if (plan.Provenance.JobId is { } jobId && SeriesNotReady(rt.Store.Get<Job>(Kinds.Job, jobId))) return SeriesNotReadyError();
             var candidate = plan.Provenance.CandidateId is { } cId ? rt.Store.Get<Candidate>(Kinds.Candidate, cId) : null;
+            if (plan.Provenance.JobId is { } jobId && !CanReview(rt.Store.Get<Job>(Kinds.Job, jobId), candidate)) return PreviewNotReadyError();
             if (candidate?.Approval == null) return Error(409, "E-NOT-APPROVED", "内容を確認し、候補を承認してから書き出してください");
             if (candidate.Approval.PlanHash != EditPlanFingerprint.Of(plan)) return StaleError();
             var exportRunner = rt.CreateRunner();
@@ -1622,10 +1684,12 @@ public static class Api
             {
                 var stale = Stale(rt, r);
                 return Results.Json(new { state = stale ? "stale" : "done", render = r,
-                    qa_stale = stale, error_code = stale ? "E-PLAN-STALE" : null, editplan_id = r.EditplanId, project_id = rt.Store.Parent(Kinds.EditPlan, r.EditplanId) }, Json.Options);
+                    qa_stale = stale, error_code = stale ? "E-PLAN-STALE" : null, editplan_id = r.EditplanId,
+                    project_id = rt.Store.Parent(Kinds.EditPlan, r.EditplanId), job_id = JobDeletion.PlanJobId(rt.Store, r.EditplanId) }, Json.Options);
             }
             if (q.Exports.TryGetValue(id, out var s))
-                return Results.Json(new { s.RenderId, s.EditplanId, s.State, s.Message, s.Failures, s.ErrorCode, s.Progress, s.Step, s.QueuedAt, s.PlanHash, s.PatternName, project_id = rt.Store.Parent(Kinds.EditPlan, s.EditplanId) }, Json.Options);
+                return Results.Json(new { s.RenderId, s.EditplanId, s.State, s.Message, s.Failures, s.ErrorCode, s.Progress, s.Step, s.QueuedAt, s.PlanHash, s.PatternName,
+                    project_id = rt.Store.Parent(Kinds.EditPlan, s.EditplanId), job_id = JobDeletion.PlanJobId(rt.Store, s.EditplanId) }, Json.Options);
             return Error(404, "E-NOT-FOUND", "書き出しがありません");
         });
         api.MapPost("/renders/{id}/cancel", (JobQueue q, string id) =>

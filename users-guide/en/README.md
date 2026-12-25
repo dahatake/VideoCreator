@@ -13,6 +13,8 @@ For users unfamiliar with video editing/development and software engineers custo
 
 ## Read for your goal
 
+**First time? Start with the [quickstart](quickstart.md).** Use one video you are allowed to edit and play the finished MP4 all the way through. The Azure setup and API pages are for IT and developers.
+
 | Goal | Document |
 |---|---|
 | Launch and make your first video | [Quickstart](quickstart.md) |

@@ -151,16 +151,18 @@ public static class TelopBuilder
         double target = total / lines;
         // cost of a break after word k (between k and k+1): kinsoku/文節 quality, relieved by a breath pause
         var breakCost = new double[n];
+        // a corrected term's text sits on its first word and leaves the rest blank (TermSearch): a blank word is the previous word's continuation
+        string PrevText(int k) { for (int i = k; i >= 0; i--) if (!string.IsNullOrWhiteSpace(raw[i])) return raw[i]; return ""; }
         for (int k = 0; k + 1 < n; k++)
         {
-            var c = CaptionText.BreakCost(ws[k].Word.Text, ws[k + 1].Word.Text, language);
+            var c = CaptionText.BreakCost(PrevText(k), ws[k + 1].Word.Text, language);
             if (c < JapaneseText.Forbidden && ws[k + 1].Start - ws[k].End >= 0.25) c = Math.Max(0, c - 3);
             breakCost[k] = c;
         }
         var best = new double[n + 1]; var from = new int[n + 1];
         Array.Fill(best, double.PositiveInfinity); best[0] = 0;
         // a katakana/Latin/number word split by ASR into several tokens is one unit: never cut, shrunk to fit if longer than a caption
-        var unitStart = Enumerable.Range(0, n + 1).Select(k => language != "ja-JP" || k == 0 || k == n || !JapaneseText.InsideWord(raw[k - 1], raw[k])).ToArray();
+        var unitStart = Enumerable.Range(0, n + 1).Select(k => k == 0 || k == n || !string.IsNullOrWhiteSpace(raw[k]) && (language != "ja-JP" || !JapaneseText.InsideWord(raw[k - 1], raw[k]))).ToArray();
         // so is a registered proper noun, whatever its script (「畠｜山」, "Microsoft｜Ignite"); matched with spaces removed, as ASR tokens carry none
         if (keep is { Count: > 0 })
         {

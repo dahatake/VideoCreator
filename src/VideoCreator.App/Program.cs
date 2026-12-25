@@ -163,7 +163,7 @@ builder.Services.AddSingleton<ProjectsLocation>();
 builder.Services.AddSingleton<ProjectSnapshots>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ProjectSnapshots>());
 builder.Services.AddSingleton<RemoveFolder>(ProjectDeletion.SendToRecycleBin);
-builder.Services.AddSingleton(sp => new JobQueue(sp.GetRequiredService<Runtime>().Store, () => sp.GetRequiredService<Runtime>().CreateRunner(), sp.GetRequiredService<JobEvents>(), sp.GetRequiredService<ILogger<JobQueue>>()));
+builder.Services.AddSingleton(sp => new JobQueue(sp.GetRequiredService<Runtime>().Store, () => sp.GetRequiredService<Runtime>().CreateRunner(), sp.GetRequiredService<JobEvents>(), sp.GetRequiredService<ILogger<JobQueue>>(), options.ExportConcurrency));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<JobQueue>());
 builder.Services.AddSingleton<BackgroundWork>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BackgroundWork>());

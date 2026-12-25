@@ -54,7 +54,8 @@ public sealed class CaptionChecks
         // after a pause the caption opens a new utterance; a particle left over from the previous caption is spoken without a break
         if (i0 > 0 && tr.Words[i0].T0 - tr.Words[i0 - 1].T1 >= NewUtteranceGap) return null;
         // 「。で、えっと」: a conjunction opening a new sentence, not a particle left over from the previous caption
-        if (JapaneseText.CanStartSentence(w0) && i0 > 0 && JapaneseText.EndsSentence(tr.Words[i0 - 1].Text)) return null;
+        if (JapaneseText.CanStartSentence(w0) || JapaneseText.OpensSentence(Bare(t.Text)))
+            if (i0 > 0 && JapaneseText.EndsSentence(tr.Words[i0 - 1].Text)) return null;
         return caps.Any(o => o.End >= t.Start - 0.05 && o.Start < t.Start && o.Speaker == t.Speaker) ? $"先頭が「{w0}」" : null;
     }
 

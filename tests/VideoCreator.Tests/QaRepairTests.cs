@@ -141,6 +141,7 @@ public sealed class QaRepairTests
         Assert.All(llm.Prompts, p =>
         {
             Assert.Contains("種類: summary", p);
+            Assert.Contains("根拠区間の否定文（「費用は増えません。」）", p);   // S-09 names the sentence whose negation must stay
             Assert.Contains("費用は増えません。", p);
             Assert.DoesNotContain("範囲の外です。", p);
             Assert.DoesNotContain("別の議題です。", p);
@@ -153,6 +154,53 @@ public sealed class QaRepairTests
     }
 
     const string Long = "今日はみんなでパワーアップの方法を話します";
+
+    static QaItem RepairItem(QaContext c, string check, string target) =>
+        QaRepair.Assess(c, QaEngine.PlanChecks(c), llm: true).Single(q => q.CheckId == check).Items!.Single(i => i.Target == target);
+
+    [Fact] // what a repair tried and could not fix is no longer offered as 「AI で修復できます」 on the plan it left; approving keeps that, editing offers it again
+    public async Task Repair_records_what_it_could_not_fix_and_stops_offering_it()
+    {
+        var tr = TranscriptOf(("A社は100万円、B社は500万円", 1));
+        var ctx = Ctx(Plan(T("e1", TelopType.Emphasis, 1, 3, "A社500万円", "w0")), tr);
+        Assert.Equal("ai", RepairItem(ctx, "H-11", "e1").Repair);
+
+        var r = await QaRepair.RunAsync(ctx, null, new RepairLlm(_ => "A社500万円"), Ct);   // the model gives the same text back
+
+        Assert.Contains(r.Skipped, s => (s.CheckId, s.Target) == ("H-11", "e1"));
+        Assert.Contains(r.Plan.RepairLeft!.Items, i => (i.CheckId, i.Target) == ("H-11", "e1"));
+        var left = RepairItem(ctx with { Plan = r.Plan }, "H-11", "e1");
+        Assert.Null(left.Repair);
+        Assert.StartsWith("前回の自動修復でも直せませんでした", left.Note);
+        var approved = r.Plan with { Telops = [.. r.Plan.Telops.Select(t => t with { Approved = true })] };
+        Assert.Null(RepairItem(ctx with { Plan = approved }, "H-11", "e1").Repair);
+        var edited = r.Plan with { Telops = [.. r.Plan.Telops.Select(t => t with { Text = "A社 500万円" })] };
+        Assert.Equal("ai", RepairItem(ctx with { Plan = edited }, "H-11", "e1").Repair);
+        Assert.Equal(EditPlanFingerprint.Of(r.Plan with { RepairLeft = null }), EditPlanFingerprint.Of(r.Plan));
+    }
+
+    [Fact] // a registered name wider than a whole caption (shrunk by the renderer): the 「って」 after it joins it instead of opening the next caption,
+           // across the blank words TermSearch leaves behind the corrected name, and its S-02 is reported as not repairable rather than sent to the AI
+    public async Task Overlong_registered_term_takes_its_particle_and_is_not_offered_to_the_ai()
+    {
+        const string term = "Azure Functions hosted skills";
+        var tr = Timed((1, 2, term), (2, 3, ""), (3, 4, ""), (4, 4.3, "って"), (4.3, 5, "言って"));
+        var p = Fixtures.Presets["P4"];
+        p = p with { Telop = p.Telop with { Caption = p.Telop.Caption with { MaxLines = 1, MaxCharsPerLine = 10 } } };
+        var plan = Plan(T("c1", TelopType.Caption, 1, 4, term, "w0", "w1", "w2"), T("c2", TelopType.Caption, 4, 6, "って言って", "w3", "w4")) with { ProperNouns = [term] };
+        var ctx = Ctx(plan, tr) with { Preset = p };
+        Assert.Contains(Check(ctx, "S-08").Items!, i => i.Target == "c2");
+        Assert.Null(RepairItem(ctx, "S-02", "c1").Repair);
+
+        var r = await QaRepair.RunAsync(ctx, null, new RepairLlm(_ => null), Ct);
+
+        Assert.Contains(r.Changes, c => (c.CheckId, c.Method, c.After) == ("S-08", "rule", $"{term}って｜言って"));
+        Assert.Equal(["w0", "w1", "w2", "w3"], r.Plan.Telops.Single(t => t.Id == "c1").SourceWordIds);
+        var after = QaRepair.Assess(ctx with { Plan = r.Plan }, QaEngine.PlanChecks(ctx with { Plan = r.Plan }), llm: true);
+        Assert.DoesNotContain(after.SelectMany(q => q.Items ?? []), i => i.Repair is "ai" or "rule");
+        Assert.Contains("登録済みの固有名詞が字幕 1 枚より長く", RepairItem(ctx with { Plan = r.Plan }, "S-02", "c1").Note);
+        AssertCaptionWordsPreserved(ctx.Plan, r.Plan);
+    }
 
     /// <summary>One utterance split into recogniser words, 0.4 s each from <paramref name="t0"/>.</summary>
     static Transcript Words(double t0, params string[] words)
@@ -441,6 +489,9 @@ public sealed class QaRepairTests
         Assert.Equal([], Flagged(Tr("来た", "でも", "Copilot", "はね"), T("c1", TelopType.Caption, 1, 1.4, "来た", "w0"), T("c2", TelopType.Caption, 1.4, 2.6, "Copilotはね", "w1", "w2", "w3")));   // 「でも」 is not shown
         Assert.Equal([], Flagged(Tr("はい", "が", "実はね"), T("c1", TelopType.Caption, 1, 1.4, "はい", "w0") with { Speaker = 2 }, T("c2", TelopType.Caption, 1.4, 2.2, "が実はね", "w1", "w2")));
         Assert.Equal(["c2 先頭が「が」"], Flagged(Tr("はい", "が", "実はね"), T("c1", TelopType.Caption, 1, 1.4, "はい", "w0"), T("c2", TelopType.Caption, 1.4, 2.2, "が実はね", "w1", "w2")));
+        // 「。だって」: the recogniser splits the conjunction into 「だ｜って」; without 「。」 the 「だって」 is a left-over hearsay ending
+        Assert.Equal([], Flagged(Tr("いいですよね", "。", "だ", "って", ".NET"), T("c1", TelopType.Caption, 1, 1.8, "いいですよね", "w0", "w1"), T("c2", TelopType.Caption, 1.8, 3, "だって.NET", "w2", "w3", "w4")));
+        Assert.Equal(["c2 先頭が「だ」"], Flagged(Tr("行くん", "だ", "って", "さ"), T("c1", TelopType.Caption, 1, 1.4, "行くん", "w0"), T("c2", TelopType.Caption, 1.4, 2.6, "だってさ", "w1", "w2", "w3")));
     }
 
     [Fact] // 「はい」(は｜い) is an 相づち, 「なりたて」(な｜り｜たて) a verb, and a caption after a pause opens a new utterance: none is a particle left over from the caption before

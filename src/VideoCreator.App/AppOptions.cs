@@ -14,6 +14,8 @@ public sealed class AppOptions
     public bool OpenBrowser { get; set; } = true;
     /// <summary>Experimental series preview scheduling after the first episode: 1 = sequential (default), 2 = concurrent.</summary>
     public int SeriesPreviewConcurrency { get; set; } = 1;
+    /// <summary>Final exports rendered side by side (1–4). A generation job still runs on its own.</summary>
+    public int ExportConcurrency { get; set; } = 2;
     /// <summary>US-11 / NFR-SEC-04 (v1.1): no LLM calls. Speech-to-text (Azure Speech: MAI-Transcribe-2.5 or the standard model) is still used because captions are mandatory.</summary>
     public bool LocalOnly { get; set; }
     public string? FaceModel { get; set; }

@@ -296,6 +296,22 @@ public class CaptionLayoutTests
         Assert.Equal("ーすごい", JapaneseText.KinsokuSafe("ーすごい"));
     }
 
+    [Fact] // 行末禁則 # is a prefixed number sign (#1); in 「C#」「F＃」 it closes the name and may end a line
+    public void Language_names_ending_in_sharp_may_end_a_line()
+    {
+        Assert.Empty(JapaneseText.KinsokuViolations(["この人はC#", "F＃"]));
+        Assert.True(JapaneseText.CanEndLine("C#"));
+        Assert.Equal(["行末「#」"], JapaneseText.KinsokuViolations(["番号は#"]));
+        Assert.False(JapaneseText.CanEndLine("#"));
+    }
+
+    [Fact] // Japanese joins recognised words without spaces, but English words side by side stay spaced, so a line can break between them
+    public void Join_keeps_a_space_between_english_words_in_japanese()
+    {
+        Assert.Equal("あのAzure Functions Skillって", CaptionText.Join(["あの", "Azure", "Functions", "Skill", "って"], "ja-JP"));
+        Assert.Equal("C#の.NET", CaptionText.Join(["C#", "の", ".NET"], "ja-JP"));
+    }
+
     [Fact] // S-08: generated captions pass; a hand edit that starts a caption with ー or ends it with 「 is flagged
     public void Qa_flags_kinsoku_in_captions()
     {

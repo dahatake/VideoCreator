@@ -762,9 +762,9 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
   - 采纳条件：来源URL为搜索工具返回的页面（用`NewsTickerService.NormalizeUrl`比对）、听错的写法（≥3字）确实在转写中、拼写≤30字、不是已登记词。最多20条。
   - 应用（`TermSearch.Apply`）：由长到短跨词替换。拼写放入该写法起始的词，被跨越的词保留ID与时间，文字为剩余部分（可为空），因此字幕、依据ID、剪辑点仍有效。
   - 保存：以`Terms`写入转写缓存（空表示已搜索但无需修正），同一转写不再搜索。搜索失败则不改动，下次运行重试。修正连同来源显示在`warnings`。无AI连接（仅本地）时不运行。修正后的拼写也加入不可从中间切断的词（`PlanRequest.ProperNouns`）。
-- **S-08 的误检修正**：开头助词检查以实际显示在画面上的字幕为准。若先前去除迟疑或手动修正已让原首词不再显示，例如“でも｜Copilotはね”中的“でも”，则不再指摘。转写中紧接句号的句首接续词，例如“。で、えっと”中的“で”，由 `JapaneseText.CanStartSentence` 允许。前一字幕属于另一说话人时，也不将其作为违规指出。识别器把一个词拆开的开头（は｜い→はい、な｜り｜たて→なりたて，`JapaneseText.StartsWord` 词首列表）以及与前一词间隔 0.6 秒以上后开始的字幕（`CaptionChecks.NewUtteranceGap`）同样不指摘。
+- **S-08 的误检修正**：开头助词检查以实际显示在画面上的字幕为准。若先前去除迟疑或手动修正已让原首词不再显示，例如“でも｜Copilotはね”中的“でも”，则不再指摘。转写中紧接句号的句首接续词，例如“。で、えっと”中的“で”，由 `JapaneseText.CanStartSentence` 允许。前一字幕属于另一说话人时，也不将其作为违规指出。识别器把一个词拆开的开头（は｜い→はい、な｜り｜たて→なりたて，`JapaneseText.StartsWord` 词首列表）以及与前一词间隔 0.6 秒以上后开始的字幕（`CaptionChecks.NewUtteranceGap`）同样不指摘。紧接句号、被识别器拆成“だ｜って”的句首接续词（だって、だから、だけど 等，`JapaneseText.OpensSentence`，按画面字幕开头判定）也不指摘。像“C#”“F#”这样紧跟英文字母、结束名称的“#”，不作为行末禁则的前置符号（“#1”）处理。
 - 修前计划存qarepair，POST /api/editplans/{id}/qa/repair/{repairId}/undo精确回含hash，所以旧批准导出有效性亦回。修后又编409 E-PLAN-STALE，第二撤404；删模式项目一起删。
-- 结果在点击项卡内，若全部问题消失则面板顶，并滚入；常显已修未修及最多四种最多原因，全部折叠未修项。修复后，上次修复未能修好的问题不再计为“可用AI修复”，并附原因移到不可修一侧。AI改过的字幕不自动批准（H-08），因此结果中显示“批准已确认的N项AI修改”，H-08卡片显示“确认并批准列表中的N项”，确认后一键批准。
+- 结果在点击项卡内，若全部问题消失则面板顶，并滚入；常显已修未修及最多四种最多原因，全部折叠未修项。修复后，上次修复未能修好的问题不再计为“可用AI修复”，并附原因移到不可修一侧。该记录与修复后计划的指纹一起保存在修复后 EditPlan 的 `repair_left`（`QaRepairLeft`）中，重新加载或批准内容都不会消失，计划改变后失效（不计入指纹）。含有比一张字幕还长的已登记专有名词的字幕，其 S-02 无论重新分段还是 AI（不改专有名词）都无法修复，因此不计为“可用AI修复”，并以专有名词及其字数为原因显示（字幕缩小显示）。识别器修正的专有名词之后留下的空词视为前一词的延续，不作为字幕开头。S-09 的 AI 修复会向 LLM 展示依据区间中的否定句，并要求以检查认可的否定形式（〜ない、〜ません）保留。AI改过的字幕不自动批准（H-08），因此结果中显示“批准已确认的N项AI修改”，H-08卡片显示“确认并批准列表中的N项”，确认后一键批准。
 - 验证：
   - [QaRepairTests.cs](../../../tests/VideoCreator.Tests/QaRepairTests.cs)：成品时、延合移二分、全文词ID保、短重复在AI拒绝时不删、无法读完的附和不删除而不显示（`Unreadable_backchannels_are_switched_off_not_deleted`）、拒绝从词中间截断的AI方案（`Ai_shortening_that_cuts_inside_a_word_is_rejected`）、AI字幕校对及批准、未说出数字/名称或丢失否定的拒绝、仅装饰AI短未批、S08误检（はい、なりたて、停顿后发言）、不跨人剪、拒恶化、限额分批、无LLM、事前none快语因及事前实际同、无LLM H11 rule。
   - [TermSearchTests.cs](../../../tests/VideoCreator.Tests/TermSearchTests.cs)：跨词名称替换（おーぱす→Opus、エムエーアイ→MAI）保ID与时间；词内、重复替换；拒绝搜索未返回的来源、转写中没有的写法、已登记词、无法读取的回答。
@@ -787,7 +787,7 @@ Project1:nJob，每次候选新Job即模式，旧不消。候选计划导出属J
   - [ProjectWorkflowResumeTests.cs](../../../tests/VideoCreator.Tests/ProjectWorkflowResumeTests.cs)exports往返、带edit_plan_id422；全293过。
   - [verify-multi-export.mjs](../../../ui/verify-multi-export.mjs) 使用真实 Edge 和 Playwright，API 为模拟响应。三条视频 Job 共 23 项检查，对应 PRD AT-18：显示进度、切换视频、只批准当前视频后进入下一个、不重复批准已批准内容、最后一个视频返回候选列表批量导出、四步步骤栏链接、仅默认选择已批准未导出内容、一次批量请求导出所选视频、成果物列表无批准导出操作并保存 exports、检查期间另一界面已批准时不再返回它，以及批量拒绝时零启动并逐视频显示硬性失败项。
   - verify-acceptance十一单条批准先于导、[verify-qa-approval.mjs](../../../ui/verify-qa-approval.mjs)十七全过；前者workflow-state新增后缺mock停，已补。
-- 限制：按排名部分串行非并行，批量导出选择不存。
+- 限制：按排名／分集顺序开始，默认最多同时渲染两个（`ExportConcurrency`，1–4），批量导出选择不存。
 - 步骤整理（PRD 1.2.8）：步骤栏由六阶段（素材、模式、生成、候选、检查与修改、导出）改为四步（编辑设置、生成、检查与修改、成果物）。按后期流程（编辑→检查与批准→交付），批准与导出（单条、批量）在“检查与修改”进行，“成果物”只读。项目界面＝“1 编辑设置”，生成中 Job＝“2 生成”，候选列表与逐视频检查＝“3 检查与修改”，成果物列表与导出进度／完成（`#/render/{id}`）＝“4 成果物”。服务端 API 与工作位置阶段（`candidates`、`exports` 等）不变。
 - code统一PRD1.2.6 Q10b：逐候选同单render依未批→批后改→硬失败→忙。detail逐code，硬含check结果、忙含render_id；全局取所有最先404 NOT-FOUND→409 NOT-APPROVED→409 PLAN-STALE→422 QA-HARDFAIL→409 EXPORT-BUSY。只选一即同单。旧忙硬皆NOT-APPROVED；现候选列表硬下列项。ApprovalExportTests验证硬忙单批同、混因全局和逐code。
 

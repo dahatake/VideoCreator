@@ -73,7 +73,7 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 | 스크립트 | 역할 |
 |---|---|
 | [seed.cs](../tools/seed.cs) | 빈 디렉터리에 260초 합성 동영상(테스트 패턴＋사인파), 프로젝트 「guide-demo」, 전사 캐시를 만듦 |
-| [capture.mjs](../tools/capture.mjs) | 전용 인스턴스를 조작해 각 화면을 촬영하고 빨간 테두리와 번호를 겹친 SVG를 출력. 생성·최종 QA·8개 출력 키·AI 없는 시리즈 중단도 검증하고 마지막에 `PASS` 표시 |
+| [capture.mjs](../tools/capture.mjs) | 전용 인스턴스에서 후보를 생성하고, 나머지가 생성되는 동안 첫 미리 보기를 촬영한 뒤 검토 및 수정으로 이동. 빨간 테두리와 번호를 넣은 SVG를 출력하고, 최종 QA·출력 키 8개·AI 미연결 시 시리즈 중단을 검증한 뒤 `PASS` 표시 |
 | [validate.mjs](../tools/validate.mjs) | SVG 구문·내장 PNG·제목과 설명·외부 참조와 스크립트 금지·텍스트 넘침·Edge 렌더링, 번역 문서 구조를 검사 |
 
 ### 1. 전제
@@ -132,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs는 loopback이 아닌 URL을 거부하고 리포지토리와 사용자 프로필 경로를 회색으로 가립니다. 마지막에 `PASS (ko): …`가 표시되면 성공입니다. 언어를 바꿀 때는 앱을 멈춘 뒤 새 빈 디렉터리로 seed부터 다시 합니다. 촬영 후에는 실행 터미널에서 Ctrl+C를 누르고(Windows 버전은 알림 영역에 상주하므로, 멈추지 않으면 알림 영역의 VideoCreator 아이콘을 마우스 오른쪽 단추로 클릭해 「종료」) 전용 디렉터리와 빌드 출력을 삭제하세요.
+capture.mjs는 loopback이 아닌 URL을 거부하고 작업 PC의 경로와 승인자 계정 이름을 회색으로 가립니다. 마지막에 `PASS (ko): …`가 표시되면 성공입니다. 언어를 바꿀 때는 앱을 멈춘 뒤 새 빈 디렉터리로 seed부터 다시 합니다. 촬영 후에는 실행 터미널에서 Ctrl+C를 누르고(Windows 버전은 알림 영역에 상주하므로, 멈추지 않으면 알림 영역의 VideoCreator 아이콘을 마우스 오른쪽 단추로 클릭해 「종료」) 전용 디렉터리와 빌드 출력을 삭제하세요.
 
 ## 갱신 체크리스트
 

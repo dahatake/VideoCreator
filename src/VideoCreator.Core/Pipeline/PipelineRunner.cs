@@ -17,7 +17,11 @@ using VideoCreator.Storage;
 
 namespace VideoCreator.Pipeline;
 
-public sealed record JobUpdate(string JobId, JobStatus Stage, double Progress, string Message, double? StepProgress = null, string? Step = null, string? FirstPreviewId = null);
+public sealed record JobUpdate(string JobId, JobStatus Stage, double Progress, string Message, double? StepProgress = null, string? Step = null, string? FirstPreviewId = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Job? PlannedJob { get; init; }
+}
 
 /// <summary>Retail list prices (JPY, Japan East) from prices.azure.com, retrieved 2026-11-07.</summary>
 public sealed record Pricing(double AsrJpyPerHour = 56.96, double LlmInJpyPer1M = 791.15, double LlmOutJpyPer1M = 4746.90)
@@ -596,6 +600,11 @@ public sealed class PipelineRunner(PipelineServices s)
     /// <summary>Generate candidates + previews for a job (FR-SEL, FR-SOL, FR-TEL, FR-RND-02).</summary>
     public async Task<Job> GenerateAsync(Job job, IProgress<JobUpdate> progress, CancellationToken ct)
     {
+        // Older jobs exposed their first series preview without yet recording the planned roster.
+        if (job.CandidateIds.Count == 0 && job.FirstPreviewId != null)
+            job = job with { CandidateIds = s.Store.List<Candidate>(Kinds.Candidate, job.Id).OrderBy(c => c.Rank).Select(c => c.Id).ToList() };
+        if (job.CandidateIds.Count > 1)
+            return await RenderJobPreviewsAsync(job, progress, ct);
         _redo = job.Options.ReuseAnalysis ? null : new(StringComparer.OrdinalIgnoreCase);
         _asrCalls = 0;
         try { return await GenerateCoreAsync(job, progress, ct); }
@@ -606,12 +615,11 @@ public sealed class PipelineRunner(PipelineServices s)
     {
         var sw = Stopwatch.StartNew(); var stageTimes = new Dictionary<string, double>();
         double overall = 0; var loggedTenth = -1;
-        string? firstPreviewId = null;
         // overall never moves backwards; step = measured 0..1 of the current sub-task (null = not measurable → indeterminate bar)
         void Stage(JobStatus st, double pct, string msg, double? step = null, string? stepLabel = null)
         {
             overall = Math.Max(overall, pct);
-            progress.Report(new JobUpdate(job.Id, st, Math.Round(overall, 4), msg, step is double v ? Math.Round(v, 4) : null, stepLabel, firstPreviewId));
+            progress.Report(new JobUpdate(job.Id, st, Math.Round(overall, 4), msg, step is double v ? Math.Round(v, 4) : null, stepLabel));
             var tenth = step is double t ? (int)(t * 10) : -1;
             if (step == null || tenth != loggedTenth) s.Log($"[{job.Id}] {st} {overall:P0} {msg}{(step is double d ? $" — {stepLabel} {d:P0}" : "")}");
             loggedTenth = tenth;
@@ -1044,47 +1052,70 @@ public sealed class PipelineRunner(PipelineServices s)
             warnings.Add($"条件を満たす重複しない区間が{candidates.Count}件だけのため、候補は{candidates.Count}本です（希望{presented}本）。重複する区間や条件外の区間は追加しません");
         Mark("plan");
 
-        var fractions = new double[candidates.Count];
+        var cost = new CostEstimate(_asrCalls > 0 ? Math.Round(tr.Duration / 60, 1) : 0, outcome.InputTokens, outcome.OutputTokens,
+            Math.Round((_asrCalls > 0 ? tr.Duration / 3600 * s.Pricing.AsrJpyPerHour : 0) + outcome.InputTokens / 1e6 * s.Pricing.LlmInJpyPer1M + outcome.OutputTokens / 1e6 * s.Pricing.LlmOutJpyPer1M, 2),
+            Pricing.Basis + "（実績）");
+        if (outcome.FullTextChars > 0 && outcome.SentChars > 0)
+            s.Log($"[{job.Id}] LLM input chars {outcome.SentChars}/{outcome.FullTextChars} ({100.0 * outcome.SentChars / outcome.FullTextChars:F0}%)");
+        return await RenderJobPreviewsAsync(job with
+        {
+            CandidateIds = candidates.Select(c => c.Id).ToList(),
+            LlmModel = outcome.Model, PromptVersion = seriesParts.Count > 0 ? SeriesPromptVersion : SelectionPrompt.Version,
+            StageSeconds = stageTimes, Cost = cost, Warnings = warnings,
+        }, progress, ct);
+    }
+
+    async Task<Job> RenderJobPreviewsAsync(Job job, IProgress<JobUpdate> progress, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        var candidates = job.CandidateIds.Select(id => s.Store.Get<Candidate>(Kinds.Candidate, id)
+            ?? throw new PipelineException("E-NOT-FOUND", "プレビューを作成する候補がありません")).ToList();
+        var fractions = candidates.Select(c => c.PreviewRenderId != null ? 1d : 0d).ToArray();
+        string? firstPreviewId = job.FirstPreviewId ?? (candidates.Count > 1 ? candidates[0].PreviewRenderId : null);
         var previewProgress = new Lock();
-        bool series = seriesParts.Count > 0;
+        bool series = candidates[0].Series != null;
         int concurrency = series && candidates.Count > 2 ? s.SeriesPreviewConcurrency : 1;
+        // Freeze the roster before opening any plan for editing. Resuming must never rebuild an exposed plan.
+        progress.Report(new JobUpdate(job.Id, JobStatus.Previewing, Math.Round(0.65 + 0.3 * fractions.Average(), 4),
+            "プレビューを作成しています", FirstPreviewId: firstPreviewId) { PlannedJob = candidates.Count > 1 ? job : null });
         async Task RenderCandidate(int i, CancellationToken token)
         {
             var candidate = candidates[i];
+            if (candidate.PreviewRenderId != null) return;
             var label = series ? $"{candidate.Series?.Label} {i + 1}/{candidates.Count}" : $"{i + 1}/{candidates.Count}";
             var msg = series ? $"プレビューを作成しています（{label}・長いので数分かかります）" : $"プレビューを作成しています（{label}）";
+            int loggedTenth = -1;
             void Report(double fraction, string? step = null, string? ready = null)
             {
                 lock (previewProgress)
                 {
                     if (ready != null) firstPreviewId = ready;
                     fractions[i] = Math.Max(fractions[i], fraction);
-                    double combined = fractions.Average();
-                    if (concurrency == 2 && i > 0)
-                        Stage(JobStatus.Previewing, 0.65 + 0.3 * combined, "プレビューを並列で作成しています", combined, "全話のプレビュー");
-                    else
-                        Stage(JobStatus.Previewing, 0.65 + 0.3 * combined, msg, fractions[i], step == null ? $"プレビュー {label}" : $"プレビュー {label}: {step}");
+                    var combined = fractions.Average();
+                    var parallel = concurrency == 2 && i > 0;
+                    var stepProgress = parallel ? combined : fractions[i];
+                    var stepLabel = parallel ? "全話のプレビュー" : step == null ? $"プレビュー {label}" : $"プレビュー {label}: {step}";
+                    var overall = Math.Round(0.65 + 0.3 * combined, 4);
+                    progress.Report(new JobUpdate(job.Id, JobStatus.Previewing, overall,
+                        parallel ? "プレビューを並列で作成しています" : msg, Math.Round(stepProgress, 4), stepLabel, firstPreviewId));
+                    var tenth = (int)(stepProgress * 10);
+                    if (tenth != loggedTenth) s.Log($"[{job.Id}] {JobStatus.Previewing} {overall:P0} {msg} — {stepLabel} {stepProgress:P0}");
+                    loggedTenth = tenth;
                 }
             }
             Report(0);
-            var plan = s.Store.Get<EditPlan>(Kinds.EditPlan, candidate.EditPlanId!)!;
+            var plan = candidate.EditPlanId is { } ep ? s.Store.Get<EditPlan>(Kinds.EditPlan, ep) : null;
+            if (plan == null) throw new PipelineException("E-NOT-FOUND", "プレビューを作成する編集計画がありません");
             var render = await RenderAsync(plan, preview: true, token, progress: new SyncProgress<(double Progress, string Step)>(p => Report(p.Progress, p.Step)));
             s.Store.Put(Kinds.Candidate, candidate.Id, job.Id, candidate with { PreviewRenderId = render.Id });
-            if (series && i == 0) Report(1, ready: render.Id);
+            Report(1, ready: candidates.Count > 1 && i == 0 ? render.Id : null);
         }
         await RenderPreviewsAsync(candidates.Count, concurrency, RenderCandidate, ct);
-        Mark("preview");
-
-        var cost = new CostEstimate(_asrCalls > 0 ? Math.Round(tr.Duration / 60, 1) : 0, outcome.InputTokens, outcome.OutputTokens,
-            Math.Round((_asrCalls > 0 ? tr.Duration / 3600 * s.Pricing.AsrJpyPerHour : 0) + outcome.InputTokens / 1e6 * s.Pricing.LlmInJpyPer1M + outcome.OutputTokens / 1e6 * s.Pricing.LlmOutJpyPer1M, 2),
-            Pricing.Basis + "（実績）");
-        if (outcome.FullTextChars > 0 && outcome.SentChars > 0)
-            s.Log($"[{job.Id}] LLM input chars {outcome.SentChars}/{outcome.FullTextChars} ({100.0 * outcome.SentChars / outcome.FullTextChars:F0}%)");
         return job with
         {
-            Status = JobStatus.Ready, Progress = 1, Message = seriesParts.Count > 0 ? $"{candidates.Count} 本のシリーズ（{string.Join("・", candidates.Select(c => c.Series?.Label))}）ができました" : $"{candidates.Count} 件の候補ができました",
-            CandidateIds = candidates.Select(c => c.Id).ToList(), FirstPreviewId = firstPreviewId,
-            LlmModel = outcome.Model, PromptVersion = seriesParts.Count > 0 ? SeriesPromptVersion : SelectionPrompt.Version, StageSeconds = stageTimes, Cost = cost, Warnings = warnings,
+            Status = JobStatus.Ready, Progress = 1, Message = series ? $"{candidates.Count} 本のシリーズ（{string.Join("・", candidates.Select(c => c.Series?.Label))}）ができました" : $"{candidates.Count} 件の候補ができました",
+            FirstPreviewId = firstPreviewId,
+            StageSeconds = new(job.StageSeconds) { ["preview"] = Math.Round(sw.Elapsed.TotalSeconds, 2) },
         };
     }
 
@@ -1521,10 +1552,17 @@ public sealed class PipelineRunner(PipelineServices s)
         // plans made before proper nouns were stored on them still keep the project's registered nouns whole on screen (render copy only: the plan hash is unchanged)
         var shown = plan.ProperNouns == null && KeepWholeTerms(plan.ProjectId) is { Count: > 0 } terms ? plan with { ProperNouns = terms } : plan;
         toRender = shown;
+        var enhancing = CacheLocks.GetOrAdd(Path.Combine(s.DataDir, "cache", "screen-enhancer"), _ => new(1));
         if (!preview)
         {
-            (toRender, notes) = await ScreenEnhancer.ApplyAsync(s.Ff, s.UpscaleModel, shown, assets, Path.Combine(s.DataDir, "cache"),
-                progress == null ? null : new SyncProgress<double>(v => progress.Report((0, $"拡大表示する画面録画を高画質化しています（{v:P0}）"))), ct);
+            // exports may render side by side; the enhancer's self-check and pieces are cached per source in shared folders
+            await enhancing.WaitAsync(ct);
+            try
+            {
+                (toRender, notes) = await ScreenEnhancer.ApplyAsync(s.Ff, s.UpscaleModel, shown, assets, Path.Combine(s.DataDir, "cache"),
+                    progress == null ? null : new SyncProgress<double>(v => progress.Report((0, $"拡大表示する画面録画を高画質化しています（{v:P0}）"))), ct);
+            }
+            finally { enhancing.Release(); }
             foreach (var n in notes) s.Log(n);
         }
         Render render;

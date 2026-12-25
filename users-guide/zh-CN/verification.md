@@ -73,7 +73,7 @@ node ui\verify-multi-export.mjs http://127.0.0.1:18788
 | 脚本 | 作用 |
 |---|---|
 | [seed.cs](../tools/seed.cs) | 在空目录中创建 260 秒合成视频（测试图案＋正弦波）、项目“guide-demo”和转写缓存 |
-| [capture.mjs](../tools/capture.mjs) | 操作专用实例截取各界面，输出叠加红框和编号的 SVG。同时验证生成、最终 QA、8 个输出键以及无 AI 时系列会停止，最后显示 `PASS` |
+| [capture.mjs](../tools/capture.mjs) | 在专用实例中生成候选，在其余预览仍在生成时截取首个预览，再打开检查与修改。输出带红框和编号的 SVG，验证最终 QA、8 个输出键及无 AI 时系列停止，最后显示 `PASS` |
 | [validate.mjs](../tools/validate.mjs) | 检查 SVG 语法、内嵌 PNG、标题和说明、禁止外部引用和脚本、文字溢出、Edge 渲染，以及译文文档结构 |
 
 ### 1. 前提
@@ -132,7 +132,7 @@ node scripts\verify-localized-docs.mjs
 git diff --check -- README.md users-guide
 ```
 
-capture.mjs 会拒绝非 loopback 的 URL，并以灰色遮盖仓库和用户配置文件路径。最后显示 `PASS (zh-CN): …` 即为成功。切换语言时，请停止应用，并使用新的空目录从 seed 重新开始。截图完成后，在启动终端按 Ctrl+C（Windows 版常驻通知区域；如果未停止，请右键单击通知区域中的 VideoCreator 图标并选择“退出”），并删除专用目录和构建输出。
+capture.mjs 会拒绝非 loopback 的 URL，并以灰色遮盖工作电脑的路径和批准者的账户名。最后显示 `PASS (zh-CN): …` 即为成功。切换语言时，请停止应用，并使用新的空目录从 seed 重新开始。截图完成后，在启动终端按 Ctrl+C（Windows 版常驻通知区域；如果未停止，请右键单击通知区域中的 VideoCreator 图标并选择“退出”），并删除专用目录和构建输出。
 
 ## 更新检查清单
 

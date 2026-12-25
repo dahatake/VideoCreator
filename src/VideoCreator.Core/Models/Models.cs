@@ -481,7 +481,7 @@ public static class EditPlanFingerprint
     public static string Of(EditPlan plan)
     {
         using var sink = new HashingStream();
-        System.Text.Json.JsonSerializer.Serialize(sink, plan with { QaApprovals = null }, Json.Options);
+        System.Text.Json.JsonSerializer.Serialize(sink, plan with { QaApprovals = null, RepairLeft = null }, Json.Options);
         return Convert.ToHexString(sink.Hash());
     }
 
@@ -814,6 +814,10 @@ public sealed record EditPlan
     public List<Insert> Inserts { get; init; } = [];
     /// <summary>Review acknowledgements, excluded from the rendered-content fingerprint.</summary>
     public List<QaCheckApproval>? QaApprovals { get; init; }
+    /// <summary>What the last 「Copilotで自動修復」 tried and could not fix, valid only while the plan is the one it left (<see cref="QaRepairLeft.PlanHash"/>);
+    /// excluded from the fingerprint. Null = none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QaRepairLeft? RepairLeft { get; init; }
     /// <summary>News pattern: the fixed lower ticker with related items found by web search (each with its source and retrieval time). Null = no ticker.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NewsTicker? Ticker { get; init; }
@@ -1102,7 +1106,7 @@ public sealed record Job
     public JobOptions Options { get; init; } = new();
     public List<string> ExcludeCandidateIds { get; init; } = [];
     public List<string> CandidateIds { get; init; } = [];
-    /// <summary>Completed first series preview for playback before the series is ready to edit or export.</summary>
+    /// <summary>First completed preview of a multi-video job.</summary>
     public string? FirstPreviewId { get; init; }
     /// <summary>The job this one was made from ("別の候補を出す" / "この設定で作り直す"); informational, survives the parent's deletion.</summary>
     public string? DerivedFromJobId { get; init; }
@@ -1116,6 +1120,10 @@ public sealed record Job
 public enum QaStatus { Pass, Warn, Fail, NotRun }
 
 public sealed record QaCheckApproval(string CheckId, string PlanHash, string ResultHash, DateTimeOffset At, string By);
+
+/// <summary>Findings an auto-repair left on the plan with fingerprint <paramref name="PlanHash"/>, with why (see <see cref="EditPlan.RepairLeft"/>).</summary>
+public sealed record QaRepairLeft(string PlanHash, List<QaRepairLeftItem> Items);
+public sealed record QaRepairLeftItem(string CheckId, string Target, string Reason);
 
 public sealed record QaResult(string CheckId, QaStatus Status, string Measured, string Threshold, string Message)
 {

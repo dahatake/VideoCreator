@@ -62,7 +62,7 @@ try {
   await btn.click();
   const item = panel.locator('.act-jobs li[data-kind="job"]');
   await item.waitFor();
-  assert.equal(await item.locator('.act-kind').getAttribute('href'), `#/job/${encodeURIComponent(jobId)}`, 'the item opens its progress page');
+  assert.equal(await item.locator('.act-kind').getAttribute('href'), `#/job/${encodeURIComponent(jobId)}/analysis`, 'the item opens its progress page');
   assert.equal(await item.locator('.act-sub a').first().getAttribute('href'), `#/p/${encodeURIComponent(project.id)}`, 'the item links to its project');
   assert.ok((await panel.locator('.caption').last().textContent()).length > 0, 'the note says the work goes on after the browser is closed');
   await page.screenshot({ path: join(dir, 'activity-running.png'), clip: { x: 0, y: 0, width: 800, height: 520 } });

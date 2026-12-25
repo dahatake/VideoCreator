@@ -81,10 +81,10 @@ try {
     }
     if (p === '/api/renders/r-slow') {
       await new Promise(resolve => setTimeout(resolve, 300));
-      return route.fulfill({ json: { state: 'done', render: { qa: [] }, editplan_id: 'ep-1', project_id: 'p-e' } });
+      return route.fulfill({ json: { state: 'done', render: { qa: [] }, editplan_id: 'ep-1', project_id: 'p-e', job_id: 'job-e' } });
     }
     let m = p.match(/^\/api\/renders\/r-(\d)$/);
-    if (m) return route.fulfill({ json: { state: 'done', render: { qa: [] }, editplan_id: `ep-${m[1]}`, project_id: 'p-e' } });
+    if (m) return route.fulfill({ json: { state: 'done', render: { qa: [] }, editplan_id: `ep-${m[1]}`, project_id: 'p-e', job_id: 'job-e' } });
     if (/^\/api\/editplans\/ep-\d$/.test(p)) return route.fulfill({ json: { plan: { provenance: { job_id: 'job-e' } } } });
     m = p.match(/^\/api\/renders\/r-(\d)\/artifacts$/);
     if (m) {

@@ -31,9 +31,12 @@ Developers launching from source can double-click `run.cmd` in the repository; t
 
 1. Create a project in the browser, add one video and confirm usage rights.
 2. Choose **P4 Highlight clip (long → 30 s)** and set **Output orientation** to **Portrait 9:16 (1080×1920)**. Leave series off and **Filter long videos** at **Balanced**, check destinations/costs, then generate.
-3. Play a candidate; check subtitles, meaning, framing and sound. Approve and export.
-4. Play the entire finished MP4. **Opening the saved MP4 and subtitles from their output folder (default `Videos\VideoCreator\<pattern name>`) is your first success.** Post manually under company policy.
-![Preparation, operation and deliverables](images/overview.svg)
+3. In **Review & edit**, play a candidate and check subtitles, meaning, framing and sound. Approve and export one you like; you do not have to wait for the other candidates.
+4. Play the entire finished MP4. **Opening the saved MP4 and subtitles from their output folder (default `Videos\VideoCreator\<project name>\Artifacts\<pattern name>`) is your first success.** Post manually under company policy.
+
+![Actual Edit settings screen showing footage, patterns and the generate button](images/screen-project.svg)
+
+The red boxes and numbers are guide annotations. See the [quickstart](quickstart.md) for where to click and what to do next.
 
 If something fails, do not repeatedly regenerate: open [troubleshooting](troubleshooting.md). Even if the page opens, subtitle generation is not ready while the top still shows `Transcription: None` (with the source edition's `run.cmd`, `FAIL` indicates a local prerequisite failure and `WARN` is a warning). Give support the time, operation, error code and app version, without attaching footage or confidential subtitles.
 

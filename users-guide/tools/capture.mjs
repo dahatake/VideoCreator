@@ -34,6 +34,7 @@ const titles = {
   'screen-generation-extras': L('3. 編集設定：音・登壇者紹介・オープニング／クロージング・場面転換', '3. Edit settings: sound, speakers, opening/closing, transitions', '3. 편집 설정: 소리·발표자 소개·오프닝/클로징·장면 전환', '3. 编辑设置：声音、演讲者介绍、片头/片尾与场景转换'),
   'screen-series-options': L('3. 編集設定：シリーズに分ける', '3. Edit settings: split into a series', '3. 편집 설정: 시리즈로 나누기', '3. 编辑设置：分成系列'),
   'screen-progress': L('手順 2 自動編集の分析（進み具合）', 'Step 2 Automatic edit analysis (progress)', '2단계 자동 편집 분석(진행 상황)', '步骤 2 自动编辑分析（进度）'),
+  'screen-first-preview': L('1本目の先行プレビュー', 'Early preview of the first video', '첫 영상 미리 보기', '第一段视频的抢先预览'),
   'screen-candidates': L('手順 3 確認・修正：候補の一覧', 'Step 3 Review and edit: candidate list', '3단계 확인·수정: 후보 목록', '步骤 3 检查与修改：候选列表'),
   'screen-series': L('シリーズの候補（前編・後編）', 'Series candidates (part 1 and part 2)', '시리즈 후보(전편·후편)', '系列候选（上篇与下篇）'),
   'screen-review': L('確認・修正：プレビュー・承認・インスペクター・タイムライン', 'Review: preview, approval, inspector and timeline', '확인·수정: 미리 보기·승인·인스펙터·타임라인', '检查与修改：预览、批准、检查器与时间线'),
@@ -79,14 +80,16 @@ const settle = async () => {
 };
 const expand = () => page.evaluate(() => document.body.classList.remove('fit'));
 
-// Greys out text that shows this PC's folders (repository, user profile).
+// Greys out personal paths and the approval account on the capture PC.
 const needles = [repo, homedir()].map(p => p.toLowerCase());
 const markPersonal = () => page.evaluate(list => {
   document.querySelectorAll('[data-vc-mask]').forEach(e => e.removeAttribute('data-vc-mask'));
   const hit = s => list.some(n => (s ?? '').toLowerCase().includes(n));
-  for (const el of document.querySelectorAll('textarea, input')) if (hit(el.value)) el.setAttribute('data-vc-mask', '');
+  const mask = el => { if (el.checkVisibility()) el.setAttribute('data-vc-mask', ''); };
+  for (const el of document.querySelectorAll('textarea, input')) if (hit(el.value)) mask(el);
+  document.querySelectorAll('.appr-badge > span.caption').forEach(mask);
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (hit(n.nodeValue)) n.parentElement.setAttribute('data-vc-mask', '');
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (hit(n.nodeValue)) mask(n.parentElement);
 }, needles);
 
 // Measures callout boxes in document coordinates (or viewport coordinates for top-layer dialogs).
@@ -95,7 +98,9 @@ const measure = (selectors, viewport) => page.evaluate(({ selectors, viewport })
   if (!el) return { sel, missing: true };
   const r = el.getBoundingClientRect();
   if (!r.width || !r.height) return { sel, missing: true };
-  const label = (el.getAttribute('aria-label') || el.querySelector('h2,h3,b,label')?.textContent || el.textContent || '')
+  const safe = el.cloneNode(true);
+  safe.querySelectorAll('[data-vc-mask]').forEach(node => node.remove());
+  const label = (safe.hasAttribute('data-vc-mask') ? '' : safe.getAttribute('aria-label') || safe.querySelector('h2,h3,b,label')?.textContent || safe.textContent || '')
     .trim().replace(/\s+/g, ' ').slice(0, 32);
   return { sel, label, x: r.x + (viewport ? 0 : scrollX), y: r.y + (viewport ? 0 : scrollY), w: r.width, h: r.height };
 }), { selectors, viewport });
@@ -160,6 +165,7 @@ try {
       !settings.local_only || settings.transmission?.asr_endpoint !== 'http://127.0.0.1:1')
     throw new Error('Capture requires the isolated guide-demo seed, LocalOnly=true and ASR endpoint http://127.0.0.1:1/.');
   await page.waitForSelector('.project-card');
+  await page.waitForSelector('#provider');
   await shot('screen-home', ['.brand', '#provider', '#settings-btn', '#theme-toggle', '#ui-language', '#name',
     '#new-video-language', '#new fluent-button', '.project-card', '.project-card .del'], { viewport: true });
 
@@ -195,10 +201,10 @@ try {
     { clip: await span('.preset:has(.preset-radio[data-id="P14"])', 'section:has(#short-title)', 16, 400, 520) });
   const gen = await docBox('section:has(#h-gen)');
   await shot('screen-generation', ['[data-group="trim"]',
-    '#orientation', '#peopleFocus', '[data-group="series"]', '[data-group="scope"]',     '[data-group="sound"]', '[data-group="speaker"]', '[data-group="engage"]',
+    '#orientation', '#peopleFocus', '[data-group="series"]', '[data-group="scope"]', '[data-group="sound"]', '[data-group="speaker"]', '[data-group="engage"]',
     '[data-group="pack"]', '[data-group="analysis"]', '#transmission', '#costInfo', '#gen'],
     { clip: { x: gen.x - 16, y: gen.y - 16, width: gen.width + 32, height: gen.height + 32 } });
-      await page.locator('[data-group="engage"]').evaluate(d => { d.open = false; });
+  await page.locator('[data-group="engage"]').evaluate(d => { d.open = false; });
   for (const g of ['sound', 'speaker', 'pack']) {
     const toggle = page.locator(`[data-group="${g}"] > :first-child`).first();
     if (!(await page.locator(`[data-group="${g}"]`).evaluate(e => e.open ?? e.querySelector('[aria-expanded]')?.getAttribute('aria-expanded') === 'true')))
@@ -215,8 +221,16 @@ try {
   await page.waitForURL(/#\/job\//);
   await page.waitForSelector('#stages .stage[aria-current="step"]');
   await shot('screen-progress', ['.job-progress-head', '#jobBar', '#elapsed', '#stages', '#cancel', 'section.card:has(#stages) + section.card']);
-  await waitCandidates();
   const jobId = page.url().split('/').pop();
+  await page.waitForSelector('#firstSeriesPlayer video', { timeout: 600000 });
+  await shot('screen-first-preview', ['#jobReview', '#firstSeriesHint', '#firstSeriesPlayer video'],
+    { clip: await span('#jobReview', '#firstSeriesPreview', 16, 12, 720) });
+  if (!await page.locator('#stages .stage[aria-current="step"]').count())
+    throw new Error('The first preview was not captured while generation was still running.');
+  await page.locator('#jobReview').click();
+  await waitCandidates();
+  await page.waitForSelector('article.card .appr-btn', { timeout: 600000 });
+  await page.waitForSelector('#workProgress > p[role="status"]', { state: 'detached', timeout: 600000 });
   const candidates = await api(`/api/jobs/${jobId}/candidates`);
   if (!candidates.length || candidates.some(c => c.preview.qa.some(q => q.check_id.startsWith('H-') && q.status === 'fail')))
     throw new Error('No usable preview candidates.');
@@ -240,7 +254,7 @@ try {
     { clip: { x: 0, y: 160, width: 1440, height: timeline.bottom - 160 + 16 } });
   const left = await docBox('.audio-panel'), qa = await docBox('.qa-panel');
   await shot('screen-review-panels', ['.audio-panel > summary', '#bgmSel', '#sfxSw', '.audio-panel > .stack > details:nth-of-type(2)',
-    '[data-adj]', '.audio-panel > .stack > details:first-of-type', '.qa-panel > summary', '#qaApproveAll', '#qaRepair',
+    '[data-adj]', '.audio-panel > .stack > details:first-of-type', '.qa-panel > summary', '#qaApproveAll', '#qaRepair, .qa-panel p.pass',
     '.qa-panel .qa-passed', '.telop-panel > summary'],
     { clip: { x: 0, y: left.y - 16, width: 1440, height: Math.max(left.bottom, qa.bottom) - left.y + 32 } });
   const telop = await docBox('.telop-panel'), opt = await docBox('section.opt-panel');

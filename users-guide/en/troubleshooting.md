@@ -48,6 +48,7 @@
 | Series fails | First confirm an AI connection (Microsoft Foundry or GitHub Copilot) in Settings; in LLM-free mode chapter headings cannot be written and generation stops with `E-TELOP-SUMMARY`. Then check speech source, supported pattern, count/duration; review within-topic split warnings |
 | “Preview is outdated” | Plan changes are saved; refresh preview before judging |
 | `E-NOT-APPROVED` | Review/approve unapproved videos. Batch errors list each video's reason (no edit plan, unapproved, modified, Viva Engage image settings problem, plan-QA failure, exporting); any failure starts nothing. Code is first applicable reason, matching single export |
+| `E-JOB-NOT-READY` | The selected video's preview is not ready. Check Generate or Running jobs. Wait rather than regenerate, or review another candidate whose preview is ready |
 | `E-EXPORT-BUSY` | Wait for that plan's export (individual/batch) |
 | `E-QA-HARDFAIL` | See QA table. Fix plan failures; inspect measurements/rendering for final-file failures. Batch lists failing checks by video |
 | `E-RND-FFMPEG` | Check free space, FFmpeg/filters, source existence, output permissions |
@@ -59,6 +60,8 @@
 Setup `--check` also makes connectivity requests. Obtain data-use authorization before testing external transmission with organizational footage.
 
 ## Read QA correctly
+
+If a finding offers **Register “…” as a proper noun**, listen to the source and check the official spelling. Register the name only if it was actually said and spelled correctly. This updates the current edit; review its subtitles and remaining warnings before approval.
 
 ![Stage-specific QA and human review](images/qa-gates.svg)
 

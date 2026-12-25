@@ -74,8 +74,11 @@ async function fetchPatterns(projectId) {
 }
 const analysisHref = (jobId) => `#/job/${encodeURIComponent(jobId)}/analysis`;
 const jobReady = (j) => j.status === 'ready' || j.status === 'done';
+const jobStopped = (j) => j.status === 'failed' || j.status === 'cancelled';
+const canOpenReview = (j) => jobReady(j) || !!j.first_preview_id;
+const reviewAvailable = (x) => x.review_available !== false;
 const analysisPending = (j) => RUNNING.includes(j.status) || j.status === 'paused' || j.status === 'rendering';
-const hasCandidates = (x) => jobReady(x.job) && x.candidates > 0;
+const hasCandidates = (x) => (x.reviewable_candidates ?? (canOpenReview(x.job) ? x.candidates : 0)) > 0;
 const patternReach = (x) => hasCandidates(x) ? (x.exported > 0 ? 3 : 2) : (analysisPending(x.job) || jobReady(x.job) ? 1 : 0);
 const patternStepHref = (x, i) => {
   if (i === 1) return patternReach(x) > 0 ? analysisHref(x.job.id) : null;
@@ -978,6 +981,9 @@ async function router() {
   main.innerHTML = info(trUi('m118'));
 }
 window.addEventListener('hashchange', router);
+$('#steps').addEventListener('click', e => {
+  if (e.target.closest('a')?.getAttribute('href') === location.hash) { e.preventDefault(); router(); }
+});
 
 // ---------------- home ----------------
 // the saved work position as the name of its step in the step bar
@@ -2306,7 +2312,7 @@ async function loadPatterns(projectId, presets, patterns) {
         <div class="caption">${trUi('m393', [x.candidates, x.approved, x.exported])}</div>
       </div>
       <div class="row">
-        <fluent-anchor-button size="small" href="#/job/${esc(j.id)}">${finished ? trUi('m391') : trUi('m392')}</fluent-anchor-button>
+        <fluent-anchor-button size="small" href="${canOpenReview(j) && finished ? `#/job/${esc(j.id)}` : analysisHref(j.id)}">${finished ? trUi('m391') : trUi('m392')}</fluent-anchor-button>
         <fluent-button size="small" class="reuse" data-job="${esc(j.id)}" ${finished ? '' : 'disabled'} aria-label="${trUi('m394', [esc(x.preset_names.join(trUi('m329')))])}">${trUi('m395')}</fluent-button>
         <fluent-button size="small" appearance="subtle" class="rm" data-job="${esc(j.id)}" ${x.busy ? 'disabled' : ''} aria-label="${trUi('m396', [esc(x.preset_names.join(trUi('m329')))])}">${trUi('m122')}</fluent-button>
       </div>
@@ -2363,11 +2369,14 @@ async function job(jobId, showAnalysis = false) {
   const j = await api(`/api/jobs/${jobId}`);
   if (gone()) return;
   let complete = jobReady(j);
-  if (complete && !showAnalysis) return candidates(j);
+  let reviewUnlocked = canOpenReview(j);
+  if (reviewUnlocked && !showAnalysis) return candidates(j);
   await saveWorkflowState(j.project_id, { step: 'job', job_id: j.id });
   if (gone()) return;
-  const stepLinks = withStepCtx({ 0: `#/p/${j.project_id}/settings` }, j.project_id, j.id);
-  setSteps(1, 1, stepLinks);
+  const setAnalysisSteps = () => setSteps(1, reviewUnlocked ? 2 : 1, withStepCtx({
+    0: `#/p/${j.project_id}/settings`, ...(reviewUnlocked ? { 2: `#/job/${j.id}` } : {}),
+  }, j.project_id, j.id));
+  setAnalysisSteps();
   const started = Date.now();
   const stages = jobStages().map(([key, label, start], i, all) => ({ key, label, start, span: (all[i + 1]?.[2] ?? 100) - start }));
   const analysisMode = j.options?.skip_analysis ? trUi('analysis.noneShort') : j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409');
@@ -2385,8 +2394,9 @@ async function job(jobId, showAnalysis = false) {
           ${failed ? '' : `<p id="jobMsg" aria-live="polite"></p>
             <div id="stepBox" class="progress-row" hidden><span id="stepLabel" class="caption"></span><fluent-progress-bar id="stepBar" max="100" aria-label="${trUi('m406')}"></fluent-progress-bar><span id="stepPct" class="caption pct"></span></div>`}
           <ol id="stages" class="job-stages" role="list">${stages.map(({ key, label }) => `<li class="stage" data-stage="${key}"><span class="dot" aria-hidden="true"></span><span>${label}</span><span class="caption stage-status"></span></li>`).join('')}</ol>
-          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `
-            <fluent-anchor-button id="jobReview" href="#/job/${esc(j.id)}" appearance="primary" ${complete ? '' : 'hidden'}>${trUi('m008')}</fluent-anchor-button>
+          <div class="row" style="margin-top:12px">
+            <fluent-anchor-button id="jobReview" href="#/job/${esc(j.id)}" appearance="primary" ${reviewUnlocked ? '' : 'hidden'}>${trUi('m008')}</fluent-anchor-button>
+            ${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `
             ${complete ? '' : `<fluent-button id="pause">${trUi('act.pause')}</fluent-button><fluent-button id="resume" appearance="primary" hidden>${trUi('act.resume')}</fluent-button><fluent-button id="cancel">${trUi('m278')}</fluent-button>`}`}${companionLink(j)}</div>
           ${failed || complete ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
           ${failed || complete ? '' : `<section id="firstSeriesPreview" hidden>
@@ -2502,9 +2512,24 @@ async function job(jobId, showAnalysis = false) {
     });
   };
   let last = { stage: j.status, progress: j.progress, message: j.message, first_preview_id: j.first_preview_id };
+  const unlockReview = (id) => {
+    if (!id) return;
+    showFirstPreview(id);
+    if (reviewUnlocked) return;
+    reviewUnlocked = true;
+    $('#jobReview').hidden = false;
+    setAnalysisSteps();
+  };
+  const showStopped = (cur) => {
+    reviewUnlocked = canOpenReview(cur);
+    setAnalysisSteps();
+    skeleton({ message: cur.message, code: cur.error_code ?? (cur.status === 'cancelled' ? 'CANCELLED' : '') });
+    update(last, cur.status === 'cancelled' ? trUi('m380') : trUi('m379'));
+  };
+  if (jobStopped(j)) { showStopped(j); return; }
   skeleton(null);
   if (complete) { update({ ...last, progress: 1 }); return; }
-  if (j.status === 'previewing' || j.status === 'paused') showFirstPreview(j.first_preview_id);
+  unlockReview(j.first_preview_id);
   if (j.status === 'paused') setPaused(true, last); else update(last);
   const timer = setInterval(updateElapsed, 1000);
   const es = new EventSource(`/api/jobs/${jobId}/events`);
@@ -2513,6 +2538,7 @@ async function job(jobId, showAnalysis = false) {
     const u = JSON.parse(ev.data);
     if (u.stage === 'ready' || u.stage === 'done') {
       es.close(); clearInterval(timer);
+      unlockReview(u.first_preview_id);
       // Do not unmount the video while someone is watching the first episode.
       if ($('#firstSeriesPlayer video')) {
         complete = true;
@@ -2524,24 +2550,23 @@ async function job(jobId, showAnalysis = false) {
         return;
       }
       if (showAnalysis) { location.hash = `#/job/${jobId}`; return; }
-      const ready = await api(`/api/jobs/${jobId}`);
-      if (!gone()) candidates(ready);
+      await router();
       return;
     }
     if (u.stage === 'failed' || u.stage === 'cancelled') {
       es.close(); clearInterval(timer);
-      const cur = await api(`/api/jobs/${jobId}`);
-      if (gone()) return;
-      skeleton({ message: cur.message, code: cur.error_code ?? (u.stage === 'cancelled' ? 'CANCELLED' : '') });
-      update(last, u.stage === 'cancelled' ? trUi('m380') : trUi('m379'));
-      updateElapsed();
-      setSteps(1, 1, stepLinks);
+      try {
+        const cur = await api(`/api/jobs/${jobId}`);
+        if (!gone()) showStopped(cur);
+      } catch (e) {
+        if (!gone()) { showStopped({ status: u.stage, message: u.message, first_preview_id: u.first_preview_id }); main.insertAdjacentHTML('afterbegin', errorBar(e)); }
+      }
       return;
     }
-    if (u.stage === 'paused') { if (u.first_preview_id) showFirstPreview(u.first_preview_id); setPaused(true, u); return; }
+    unlockReview(u.first_preview_id);
+    if (u.stage === 'paused') { setPaused(true, u); return; }
     if (paused) setPaused(false);
     last = u;
-    if (u.stage === 'queued' || u.stage === 'previewing') showFirstPreview(u.first_preview_id);
     update(u);
   };
   cleanup = () => { es.close(); clearInterval(timer); };
@@ -2562,23 +2587,24 @@ async function candidates(j) {
       <div class="row">${safeToggle()}${companionLink(j)}<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings" appearance="subtle">${trUi('m444')}</fluent-anchor-button></div></div>
     ${(j.warnings ?? []).map(w => info(serverText(w), 'warning')).join('')}
     <p class="caption">${trUi('m445', [esc(j.llm_model ?? ''), esc(j.prompt_version ?? ''), (j.cost?.estimated_jpy ?? 0).toFixed(2), Object.values(j.stage_seconds ?? {}).reduce((a, b) => a + b, 0).toFixed(0)])}</p>
+    <div id="candidateRefreshError" aria-live="polite"></div>
     ${workProgress(j, list)}
     <div class="grid cols-cands">
-      ${list.map(({ candidate: c, preview_url, preview, preview_stale }) => `
+      ${list.map(x => { const c = x.candidate; return `
         <article class="card stack" aria-label="${trUi('m436', [c.rank])}">
-          <div class="card-head"><b>#${c.rank}</b><span class="badges">${preview_stale ? `<fluent-badge appearance="tint" color="warning">${trUi('m424')}</fluent-badge>` : qaBadges(preview?.qa)}<fluent-badge appearance="tint" color="brand">${trUi('m437', [(c.segments.reduce((a, s) => a + s.t1 - s.t0, 0)).toFixed(0)])}</fluent-badge>${c.source === 'fallback' ? `<fluent-badge appearance="tint" color="warning">${trUi('m425')}</fluent-badge>` : ''}</span></div>
-          ${preview_url ? phone(preview_url) : `<p class="muted">${trUi('m426')}</p>`}
+          <div class="card-head"><b>#${c.rank}</b><span class="badges"><span data-preview-badges></span><fluent-badge appearance="tint" color="brand">${trUi('m437', [(c.segments.reduce((a, s) => a + s.t1 - s.t0, 0)).toFixed(0)])}</fluent-badge>${c.source === 'fallback' ? `<fluent-badge appearance="tint" color="warning">${trUi('m425')}</fluent-badge>` : ''}</span></div>
+          <div data-candidate-preview></div>
           <div class="headline">${esc(c.headline || c.hook_text || trUi('m427'))}</div>
           <div class="caption">${c.segments.map(s => `${fmt(s.t0)}–${fmt(s.t1)}`).join(' + ')}</div>
           <p>${esc(c.reason)}</p>
           <div class="scores">${bar(trUi('m428'), c.scores.hook)}${bar(trUi('m429'), c.scores.standalone)}${bar(trUi('m430'), c.scores.payoff)}${bar(trUi('m431'), c.scores.emotion)}${bar(trUi('m432'), c.scores.signal)}${bar(trUi('m433'), c.scores.final)}</div>
           ${c.notes?.length ? `<details><summary class="caption">${trUi('m434', [c.notes.length])}</summary><ul class="notes">${c.notes.map(n => `<li>${esc(serverText(n))}</li>`).join('')}</ul></details>` : ''}
-          <fluent-anchor-button href="#/ep/${esc(c.edit_plan_id)}">${trUi('m438')}</fluent-anchor-button>
-          ${approvalBlock(list.find(x => x.candidate.id === c.id), trUi('m435', [c.rank]))}
-        </article>`).join('')}
+          <fluent-anchor-button data-review-link href="#/ep/${esc(c.edit_plan_id)}">${trUi('m438')}</fluent-anchor-button>
+          ${approvalBlock(x, trUi('m435', [c.rank]))}
+        </article>`; }).join('')}
     </div>
     ${batchBox()}
-    <section class="card" style="margin-top:16px">
+    <section class="card" id="regenBox" style="margin-top:16px" ${jobReady(j) ? '' : 'hidden'}>
       <h2>${trUi('m446')}</h2>
       <div class="chips" id="chips">${[trUi('m439'), trUi('m440'), trUi('m441'), trUi('m442')].map(t => `<fluent-button size="small" data-t="${esc(t)}">${esc(t)}</fluent-button>`).join('')}</div>
       <div class="row" style="margin-top:8px"><fluent-text-input id="instr" maxlength="200" placeholder="${trUi('m447')}" style="flex:1" aria-label="${trUi('m448')}"></fluent-text-input><fluent-button id="regen">${trUi('m449')}</fluent-button></div>
@@ -2596,27 +2622,27 @@ async function candidates(j) {
 // ---------------- series (前編/後編): the parts in order ----------------
 function seriesView(j, list) {
   const first = list[0].candidate.series;
-  const total = list.reduce((a, x) => a + (x.preview?.duration ?? 0), 0);
   main.innerHTML = `
     <div class="row" style="justify-content:space-between"><h1>${trUi('m459', [list.length, first.series_title ? `: ${esc(first.series_title)}` : ''])}</h1>
       <div class="row">${safeToggle()}${companionLink(j)}<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings" appearance="subtle">${trUi('m444')}</fluent-anchor-button></div></div>
     ${(j.warnings ?? []).map(w => info(serverText(w), 'warning')).join('')}
-    <p class="caption">${trUi('m460', [first.requested_parts ? trUi('m450', [first.requested_parts, (first.target_sec / 60).toFixed(1)]) : trUi('m451', [(first.target_sec / 60).toFixed(1)]), fmt(total), esc(j.llm_model && j.llm_model !== 'none' ? j.llm_model : trUi('m452')), (j.cost?.estimated_jpy ?? 0).toFixed(2), Object.values(j.stage_seconds ?? {}).reduce((a, b) => a + b, 0).toFixed(0)])}</p>
+    <p class="caption" id="seriesSummary"></p>
+    <div id="candidateRefreshError" aria-live="polite"></div>
         ${workProgress(j, list)}
         <div class="grid cols-cands">
-          ${list.map(({ candidate: c, preview_url, preview, preview_stale }) => {
-            const se = c.series;
+          ${list.map(x => {
+            const c = x.candidate, se = c.series;
         return `
         <article class="card stack" aria-label="${esc(se.label)}">
-          <div class="card-head"><b>${esc(se.label)}</b><span class="badges">${preview_stale ? `<fluent-badge appearance="tint" color="warning">${trUi('m424')}</fluent-badge>` : qaBadges(preview?.qa)}<fluent-badge appearance="tint" color="brand">${preview ? fmt(preview.duration) : '—'}</fluent-badge></span></div>
-          ${preview_url ? phone(preview_url) : `<p class="muted">${trUi('m426')}</p>`}
+          <div class="card-head"><b>${esc(se.label)}</b><span class="badges"><span data-preview-badges></span><fluent-badge data-preview-duration appearance="tint" color="brand">—</fluent-badge></span></div>
+          <div data-candidate-preview></div>
           <div class="headline">${esc(c.hook_text)}</div>
           <div class="caption">${trUi('m457', [fmt(se.body.t0), fmt(se.body.t1)])}</div>
           <p class="caption">${se.part < se.parts ? trUi('m453', [esc(se.boundary)]) : trUi('m454')}</p>
           ${se.chapters?.length ? `<details open><summary class="caption">${trUi('m455', [se.chapters.length])}</summary><ul class="notes">${se.chapters.map(ch => `<li>${fmt(ch.start)} ${esc(ch.title)}</li>`).join('')}</ul></details>` : ''}
           ${c.notes?.length ? `<details><summary class="caption">${trUi('m456', [c.notes.length])}</summary><ul class="notes">${c.notes.map(n => `<li>${esc(serverText(n))}</li>`).join('')}</ul></details>` : ''}
-          <fluent-anchor-button href="#/ep/${esc(c.edit_plan_id)}">${trUi('m458', [esc(se.label)])}</fluent-anchor-button>
-          ${approvalBlock(list.find(x => x.candidate.id === c.id), se.label)}
+          <fluent-anchor-button data-review-link href="#/ep/${esc(c.edit_plan_id)}">${trUi('m458', [esc(se.label)])}</fluent-anchor-button>
+          ${approvalBlock(x, se.label)}
         </article>`;
       }).join('')}
     </div>
@@ -2631,29 +2657,41 @@ function seriesView(j, list) {
 function videoName(x) { return x.candidate.series?.label ?? trUi('m435', [x.candidate.rank]); }
 // once exported, the summary in the file name ({subtitle}); before that, the candidate's headline
 function deliverableTitle(x) { return x.subtitle || x.candidate.headline || x.candidate.hook_text || trUi('m427'); }
-function videoStatus(x) {
+function pendingPreview(j) {
+  return j.status === 'failed' ? trUi('job.previewFailed') : j.status === 'cancelled' ? trUi('job.previewCancelled')
+    : j.status === 'paused' ? trUi('act.s.paused') : trUi('job.previewPending');
+}
+function videoStatus(x, j) {
+  if (!reviewAvailable(x)) return { key: j.status, label: pendingPreview(j), color: jobStopped(j) ? 'warning' : 'informative' };
   const e = x.export;
   if (e && (e.state === 'queued' || e.state === 'rendering')) return { key: 'exporting', label: trUi('m462'), color: 'informative' };
   if (e?.state === 'paused') return { key: 'exportPaused', label: trUi('act.s.paused'), color: 'warning' };
   if (x.approval?.stale) return { key: 'stale', label: trUi('m463'), color: 'warning' };
-  if (x.approval && x.final_render_id) return { key: 'exported', label: trUi('m464'), color: 'success' };
+  if (x.final_render_id && !x.final_render_stale) return { key: 'exported', label: trUi('m464'), color: 'success' };
+  if (e?.state === 'failed') return { key: 'exportFailed', label: trUi('m493'), color: 'danger' };
+  if (e?.state === 'cancelled') return { key: 'exportCancelled', label: trUi('m380'), color: 'warning' };
   if (x.approval) return { key: 'approved', label: trUi('m465'), color: 'brand' };
   return { key: 'todo', label: trUi('m466'), color: 'informative' };
 }
-const isReviewed = (x) => ['approved', 'exported', 'exporting', 'exportPaused'].includes(videoStatus(x).key);
+const isReviewed = (x) => reviewAvailable(x) && !!x.approval && !x.approval.stale;
 // the review queue: the next unapproved video after the current one (wrapping), never the current one itself; null = back to the list to export
 function nextToReview(list, epId) {
   const i = list.findIndex(x => x.candidate.edit_plan_id === epId);
-  return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find(x => x.candidate.edit_plan_id !== epId && !isReviewed(x)) ?? null;
+  return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find(x => x.candidate.edit_plan_id !== epId && reviewAvailable(x) && !isReviewed(x)) ?? null;
 }
 function jobStepLinks(j) {
   return withStepCtx({ 0: `#/p/${j.project_id}/settings`, 1: analysisHref(j.id), 2: `#/job/${j.id}`, 3: `#/job/${j.id}/exports` }, j.project_id, j.id);
 }
+function generationProgress(j, list) {
+  if (jobReady(j)) return '';
+  return `<p class="caption" role="status">${trUi('job.previewCount', [list.filter(reviewAvailable).length, list.length])} ·
+    ${pendingPreview(j)} · <a href="${analysisHref(j.id)}">${trUi('m006')}</a></p>`;
+}
 // "n of N reviewed" + where to go next; shown on the review list and the deliverables screen
 function workProgress(j, list, onExports = false) {
   if (list.length < 2) return '';
-  const reviewed = list.filter(isReviewed).length, exported = list.filter(x => videoStatus(x).key === 'exported').length;
-  const next = list.find(x => !isReviewed(x));
+  const reviewed = list.filter(isReviewed).length, exported = list.filter(x => x.final_render_id && !x.final_render_stale).length;
+  const next = list.find(x => reviewAvailable(x) && !isReviewed(x));
   return `<section class="card work-progress" id="workProgress" aria-label="${trUi('m470')}">
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
       <div class="stack" style="gap:4px"><b>${trUi('m471', [reviewed, list.length, exported, list.length])}</b>
@@ -2661,7 +2699,11 @@ function workProgress(j, list, onExports = false) {
       <div class="row">${next ? `<fluent-anchor-button id="nextReview" href="#/ep/${esc(next.candidate.edit_plan_id)}">${trUi('m467', [esc(videoName(next))])}</fluent-anchor-button>` : ''}
         ${onExports ? '' : `<fluent-anchor-button id="toExports" href="#/job/${esc(j.id)}/exports" ${exported ? 'appearance="primary"' : ''}>${trUi('m469', [exported ? trUi('m468', [exported]) : ''])}</fluent-anchor-button>`}</div>
     </div>
-    <ol class="video-status">${list.map(x => { const s = videoStatus(x); return `<li><a href="#/ep/${esc(x.candidate.edit_plan_id)}">${esc(videoName(x))}</a> <fluent-badge appearance="tint" color="${s.color}">${s.label}</fluent-badge></li>`; }).join('')}</ol>
+    ${generationProgress(j, list)}
+    <ol class="video-status">${list.map(x => {
+      const s = videoStatus(x, j), name = esc(videoName(x));
+      return `<li>${reviewAvailable(x) ? `<a href="#/ep/${esc(x.candidate.edit_plan_id)}">${name}</a>` : name} <fluent-badge appearance="tint" color="${s.color}">${s.label}</fluent-badge></li>`;
+    }).join('')}</ol>
   </section>`;
 }
 function approvalBadge(a) {
@@ -2695,25 +2737,30 @@ function batchBox() {
 }
 function wireApprovals(j, list, deliverables = false) {
   const gone = routeGuard();
-  const steps = deliverables ? [3, 3] : [2, 2];
   const items = new Map(list.map(x => [x.candidate.id, x]));
+  const approving = new Set();
   const key = `exportBatch:${j.id}`;
   let batch = JSON.parse(sessionStorage.getItem(key) ?? '[]'); // render ids of the last batch started here
   let timer = null;
+  let refreshing = null;
   const block = (cid) => main.querySelector(`.approval[data-cand="${CSS.escape(cid)}"]`);
-  const approved = (x) => x.approval && !x.approval.stale;
+  const approved = isReviewed;
   // a paused export still holds its request: the video cannot be re-approved or exported again until it is resumed or cancelled
   const active = (x) => x.export && ['queued', 'rendering', 'paused'].includes(x.export.state);
   const setHtml = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
-  const progressSig = (all) => all.map(x => `${x.candidate.id}:${videoStatus(x).key}`).join(',');
-  let progressKey = progressSig(list);
+  let progressKey;
   const renderProgress = () => {
     const box = $('#workProgress'), all = [...items.values()];
-    const k = progressSig(all);
+    const summary = $('#seriesSummary'), first = all[0]?.candidate.series;
+    if (summary && first) setHtml(summary, trUi('m460', [first.requested_parts ? trUi('m450', [first.requested_parts, (first.target_sec / 60).toFixed(1)])
+      : trUi('m451', [(first.target_sec / 60).toFixed(1)]), fmt(all.reduce((a, x) => a + (x.preview?.duration ?? 0), 0)),
+      esc(j.llm_model && j.llm_model !== 'none' ? j.llm_model : trUi('m452')), (j.cost?.estimated_jpy ?? 0).toFixed(2),
+      Object.values(j.stage_seconds ?? {}).reduce((a, b) => a + b, 0).toFixed(0)]));
+    if ($('#regenBox')) $('#regenBox').hidden = !jobReady(j);
+    const k = `${j.status}|${all.map(x => `${videoStatus(x, j).key}:${isReviewed(x)}:${x.final_render_id}:${x.final_render_stale}`).join(',')}`;
     if (k === progressKey) return;
+    if (progressKey !== undefined && box) box.outerHTML = workProgress(j, all, deliverables);
     progressKey = k;
-    if (box) box.outerHTML = workProgress(j, all, deliverables);
-    setSteps(...steps, jobStepLinks(j));
   };
   const picked = () => [...items.values()].filter(x => block(x.candidate.id)?.querySelector('.exp-pick')?.checked && approved(x) && !active(x));
   const updateButton = () => {
@@ -2724,14 +2771,33 @@ function wireApprovals(j, list, deliverables = false) {
   };
   const show = (x) => {
     const el = block(x.candidate.id); if (!el) return;
-    const headline = deliverables && el.closest('.export-item')?.querySelector('.headline');
+    const card = el.closest('article'), ready = reviewAvailable(x);
+    for (const link of card.querySelectorAll('[data-review-link]')) link.hidden = !ready;
+    const pv = card.querySelector('[data-candidate-preview]');
+    if (pv) {
+      const src = ready ? x.preview_url : null, text = ready ? trUi('m426') : pendingPreview(j);
+      const sig = src ?? text;
+      if (pv.dataset.preview !== sig) {
+        pv.dataset.preview = sig;
+        pv.innerHTML = src ? phone(src) : `<p class="muted">${esc(text)}</p>`;
+      }
+    }
+    const pending = card.querySelector('[data-preview-pending]');
+    if (pending) { pending.hidden = ready; pending.textContent = ready ? '' : pendingPreview(j); }
+    const badges = card.querySelector('[data-preview-badges]');
+    if (badges) setHtml(badges, x.preview_stale ? `<fluent-badge appearance="tint" color="warning">${trUi('m424')}</fluent-badge>` : qaBadges(x.preview?.qa));
+    const duration = card.querySelector('[data-preview-duration]');
+    if (duration) duration.textContent = x.preview ? fmt(x.preview.duration) : '—';
+    el.hidden = !ready;
+    if (!ready) return;
+    const headline = deliverables && card.querySelector('.headline');
     if (headline && headline.textContent !== deliverableTitle(x)) headline.textContent = deliverableTitle(x);
     setHtml(el.querySelector('.appr-badge'), approvalBadge(x.approval));
     const btn = el.querySelector('.appr-btn'), pick = el.querySelector('.exp-pick');
     if (btn) {
       btn.textContent = approved(x) ? trUi('m484') : x.approval?.stale ? trUi('m485') : trUi('m486');
       if (approved(x)) btn.removeAttribute('appearance'); else btn.setAttribute('appearance', 'primary');
-      btn.disabled = active(x);
+      btn.disabled = active(x) || approving.has(x.candidate.id);
     }
     if (pick) {
       pick.disabled = !approved(x) || active(x);
@@ -2793,40 +2859,57 @@ function wireApprovals(j, list, deliverables = false) {
     $('#batchPct').textContent = `${pct}%`;
     const tail = [n('failed') ? trUi('m499', [n('failed')]) : '', n('cancelled') ? trUi('m500', [n('cancelled')]) : ''].filter(Boolean).join(trUi('m329'));
     $('#batchLabel').textContent = trUi('m501', [n('done'), work.length, tail ? `（${tail}）` : '']);
-    if (!xs.some(active)) { clearInterval(timer); timer = null; }
   };
-  const refresh = async () => {
+  const follow = () => {
+    const watching = analysisPending(j) || [...items.values()].some(active);
+    if (!watching) { clearInterval(timer); timer = null; }
+    else if (!timer) timer = setInterval(refresh, 1000);
+  };
+  const refresh = () => refreshing ??= (async () => {
+    const job = analysisPending(j) ? await api(`/api/jobs/${j.id}`) : j;
     const fresh = await api(`/api/jobs/${j.id}/candidates`);
     if (gone()) return;
+    j = job;
+    $('#candidateRefreshError').innerHTML = '';
     for (const x of fresh) { items.set(x.candidate.id, x); show(x); }
     showBatch(); updateButton(); renderProgress();
-    if (![...items.values()].some(active)) { clearInterval(timer); timer = null; }
-    else if (!timer) timer = setInterval(() => refresh().catch(() => { }), 1000);
-  };
+    follow();
+  })().catch(e => {
+    if (!gone()) setHtml($('#candidateRefreshError'), errorBar(e));
+  }).finally(() => { refreshing = null; });
+  const refreshAfterAction = async () => { await refreshing; if (!gone()) await refresh(); };
   for (const x of items.values()) {
     show(x);
     const el = block(x.candidate.id);
     el.querySelector('.appr-btn')?.addEventListener('click', async () => {
+      if (approving.has(x.candidate.id)) return;
+      approving.add(x.candidate.id);
       const btn = el.querySelector('.appr-btn'); btn.disabled = true;
       el.querySelector('.appr-msg').innerHTML = '';
       try {
         const r = await api(`/api/jobs/${j.id}/candidates/${encodeURIComponent(x.candidate.id)}/approval`, { method: 'PUT', body: { approved: !approved(items.get(x.candidate.id)) } });
+        if (gone()) return;
         const cur = { ...items.get(x.candidate.id), approval: r.approval ?? null };
-        items.set(x.candidate.id, cur); show(cur); renderProgress();
+        items.set(x.candidate.id, cur); renderProgress();
         if (approved(cur)) el.querySelector('.exp-pick').checked = true;
-      } catch (e) { el.querySelector('.appr-msg').innerHTML = errorBar(e) + (e.detail ? qaList(e.detail) : ''); show(items.get(x.candidate.id)); }
-      updateButton();
+      } catch (e) {
+        if (gone()) return;
+        el.querySelector('.appr-msg').innerHTML = errorBar(e) + (e.detail ? qaList(e.detail) : '');
+      } finally {
+        approving.delete(x.candidate.id);
+        if (!gone()) { show(items.get(x.candidate.id)); updateButton(); }
+      }
     });
     el.querySelector('.exp-pick')?.addEventListener('change', updateButton);
     const ctl = el.querySelector('.exp-ctl');
     if (ctl) wireJobControls(ctl, {
       kind: 'export', target: () => ctl.dataset.render, confirmText: () => trUi('act.confirmExport'),
-      onDone: () => { el.querySelector('.appr-msg').innerHTML = ''; refresh().catch(() => { }); },
-      onError: err => { el.querySelector('.appr-msg').innerHTML = errorBar(err); refresh().catch(() => { }); },
+      onDone: () => { if (!gone()) { el.querySelector('.appr-msg').innerHTML = ''; refreshAfterAction(); } },
+      onError: err => { if (!gone()) { el.querySelector('.appr-msg').innerHTML = errorBar(err); refresh(); } },
     });
   }
   $('#pickAll')?.addEventListener('click', () => {
-    for (const x of items.values()) { const p = block(x.candidate.id)?.querySelector('.exp-pick'); if (p && !p.disabled) p.checked = true; }
+    for (const x of items.values()) { const p = block(x.candidate.id)?.querySelector('.exp-pick'); if (p && approved(x) && !active(x)) p.checked = true; }
     updateButton();
   });
   $('#batchExport')?.addEventListener('click', async () => {
@@ -2837,23 +2920,24 @@ function wireApprovals(j, list, deliverables = false) {
       const r = await api(`/api/jobs/${j.id}/exports`, { method: 'POST', body: { candidate_ids: ids, pattern_names: shownPatternNames(j.preset_ids) } });
       batch = r.exports.map(e => e.render_id);
       sessionStorage.setItem(key, JSON.stringify(batch));
+      if (gone()) return;
       for (const x of items.values()) { const p = block(x.candidate.id)?.querySelector('.exp-pick'); if (p) p.checked = false; }
       $('#batchMsg').innerHTML = info(trUi('m502', [batch.length]), 'success');
-      await refresh();
+      await refreshAfterAction();
     } catch (e) {
+      if (gone()) return;
       // each item: video name and reason; for a hard QA failure also the failed checks (as in single export)
       const reasons = Array.isArray(e.detail) ? `<ul class="notes">${e.detail.map(d => `<li>${esc(d.name)}: ${esc(errorMessage({ code: d.code, message: d.reason }))}${d.code === 'E-QA-HARDFAIL' && Array.isArray(d.detail) ? qaList(d.detail) : ''}</li>`).join('')}</ul>` : '';
       $('#batchMsg').innerHTML = errorBar(e) + reasons;
-      await refresh().catch(() => { });
+      await refresh();
     }
   });
   // preselect what is approved and not yet exported, so one click exports it
   for (const x of items.values()) {
     const pick = block(x.candidate.id)?.querySelector('.exp-pick');
-    if (pick && !pick.disabled && videoStatus(x).key === 'approved') pick.checked = true;
+    if (pick && approved(x) && !active(x) && !x.final_render_id) pick.checked = true;
   }
-  updateButton(); showBatch();
-  if ([...items.values()].some(active) || batch.length) refresh().catch(() => { });
+  updateButton(); showBatch(); renderProgress(); follow();
   { const prev = cleanup; cleanup = () => { clearInterval(timer); prev?.(); }; }
 }
 
@@ -2864,13 +2948,11 @@ async function review(epId) {
   let { plan, qa, plan_hash: planHash, approval, final_render_stale: finalStale } = await api(`/api/editplans/${epId}`);
   if (gone()) return;
   await saveWorkflowState(plan.project_id, { step: 'review', edit_plan_id: epId });
-  const job = await api(`/api/jobs/${plan.provenance.job_id}`);
-  const cands = await api(`/api/jobs/${job.id}/candidates`);
+  let job = await api(`/api/jobs/${plan.provenance.job_id}`);
+  let cands = await api(`/api/jobs/${job.id}/candidates`);
   if (gone()) return;
   setSteps(2, 2, jobStepLinks(job));
   const me = cands.find(x => x.candidate.edit_plan_id === epId);
-  const meIdx = cands.indexOf(me);
-  const nextTodo = cands.length < 2 ? null : nextToReview(cands, epId);
   const bgmList = (await api(`/api/bgm?project_id=${encodeURIComponent(plan.project_id)}`)).map(b => ({ ...b, name: libraryTrackName(b) }));
   const projAssets = (await api(`/api/projects/${plan.project_id}`)).assets;
   const assetName = (aid) => (projAssets.find(a => a.id === aid)?.path ?? aid).split(/[\\/]/).pop();
@@ -2899,6 +2981,7 @@ async function review(epId) {
   const llmDest = (await api('/api/settings').catch(() => null))?.transmission?.llm_destination ?? null;
   if (gone()) return;
   let lastRepair = null, repairing = false, approvingQa = false, optimizing = null, lastOpt = null;
+  let registeringProperNoun = null, registeredProperNoun = null, properNounRegistrationError = null;
   // 区間を削除 / AIの編集提案 (suggestions keep master times so they stay valid after other cuts move the body timeline)
   let suggesting = false, suggest = null;
   const cutDraft = { start: '', end: '' };
@@ -3052,6 +3135,15 @@ async function review(epId) {
   const seekBtn = (it, check) => Number.isFinite(it.start)
     ? `<button class="qa-seek" type="button" data-time="${it.start.toFixed(3)}" data-target="${esc(it.target)}" data-kind="${esc(it.kind)}" aria-label="${trUi('m566', [esc(check), tc(it.start)])}">${tc(it.start)}</button>`
     : '<span class="qa-seek none" aria-hidden="true">—</span>';
+  const properNounCandidates = (q, it) => {
+    if (q.check_id !== 'H-07' || it.kind !== 'telop') return [];
+    const text = plan.telops.find(t => t.id === it.target)?.text?.normalize('NFKC') ?? '';
+    const rawDetail = qa.find(check => check.check_id === q.check_id)?.items?.find(item => item.target === it.target)?.detail ?? '';
+    return [...new Set([...String(rawDetail).matchAll(/「([^」]+)」/g)].map(match => match[1]).filter(term =>
+      term.length >= 2 && /^(?:[\u30A1-\u30F4\u30FC]+|[A-Za-z][A-Za-z0-9\-']+)$/u.test(term.normalize('NFKC')) &&
+      text.includes(term.normalize('NFKC'))))];
+  };
+  const TAG = '<svg slot="start" class="ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1H8l7 7-7 7-7-7V2.5ZM4.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z"/></svg>';
   const SPARKLE = '<svg slot="start" class="ico" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M9 2.2l1.7 4.4c.2.6.7 1.1 1.3 1.3L16.4 9.6l-4.4 1.7c-.6.2-1.1.7-1.3 1.3L9 17l-1.7-4.4c-.2-.6-.7-1.1-1.3-1.3L1.6 9.6 6 7.9c.6-.2 1.1-.7 1.3-1.3z"/><path d="M15.5 1.5l.6 1.6c.1.2.2.3.4.4l1.6.6-1.6.6c-.2.1-.3.2-.4.4l-.6 1.6-.6-1.6c-.1-.2-.2-.3-.4-.4l-1.6-.6 1.6-.6c.2-.1.3-.2.4-.4z"/></svg>';
   const BULB = '<svg class="ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor"><path d="M8 1a5 5 0 0 0-3 9v1.5c0 .3.2.5.5.5h5c.3 0 .5-.2.5-.5V10a5 5 0 0 0-3-9zm2 8.4V11H6V9.4l-.2-.2A4 4 0 1 1 10.2 9.2zM6 13h4v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/></svg>';
   const resultBlock = (r) => {
@@ -3088,7 +3180,7 @@ async function review(epId) {
       const items = assessed ? all.filter(it => it.repair && !left.has(it.target)) : all, stays = assessed ? all.filter(it => !it.repair || left.has(it.target)) : [];
       const tag = assessed && n === 0 && left.size && q.advice.repair !== 'manual' ? 'none' : q.advice?.repair;
       const listed = q.check_id === 'H-08' ? approvalOps(all) : [];
-      const row = (it) => { const note = left.has(it.target) ? trUi('qaFix.notFixed', [left.get(it.target)]) : it.note; return `<li class="qa-item" data-start="${it.start ?? ''}" data-end="${it.end ?? it.start ?? ''}">${seekBtn(it, q.check_id)}<span><span class="qa-target">${esc(targetText(it))}</span> <span class="caption">${esc(it.detail)}</span>${note ? `<span class="caption qa-note">${esc(note)}</span>` : ''}</span></li>`; };
+      const row = (it) => { const note = left.has(it.target) ? trUi('qaFix.notFixed', [left.get(it.target)]) : it.note; const nouns = properNounCandidates(q, it); return `<li class="qa-item" data-start="${it.start ?? ''}" data-end="${it.end ?? it.start ?? ''}">${seekBtn(it, q.check_id)}<span><span class="qa-target">${esc(targetText(it))}</span> <span class="caption">${esc(it.detail)}</span>${note ? `<span class="caption qa-note">${esc(note)}</span>` : ''}${nouns.map(term => `<fluent-button size="small" appearance="subtle" data-register-proper-noun="${esc(term)}" data-register-target="${esc(it.target)}" ${registeringProperNoun ? 'disabled' : ''}>${TAG}${trUi('qa.properNoun.register', [esc(term)])}</fluent-button>`).join('')}</span></li>`; };
       return `<li class="qa-issue ${q.status}" data-check="${esc(q.check_id)}">
         <div class="qa-issue-head"><span class="qa-status ${q.status}">${statusName[q.status]}</span><b>${esc(q.check_id)}</b><span>${esc(q.message)}</span></div>
         <p class="caption qa-measure">${trUi('m586', [esc(q.measured), esc(q.threshold), q.stage ? trUi('m031', [esc(q.stage)]) : ''])}</p>
@@ -3119,7 +3211,7 @@ async function review(epId) {
         <fluent-button appearance="primary" id="qaRepair" ${repairable.length && !repairing ? '' : 'disabled'} aria-describedby="qaRepairNote">${SPARKLE}${repairing === 'all' ? trUi('m579') : trUi('m588')}</fluent-button>
         ${repairing === 'all' ? `<fluent-progress-bar aria-label="${trUi('m589')}"></fluent-progress-bar>` : ''}
         <p class="caption" id="qaRepairNote">${repairable.length ? trUi('m590', [repairable.length, fixTotal]) : trUi('m591')}${llmDest ? trUi('m592', [esc(llmDest)]) : trUi('m593')}</p></div>` : `<p class="pass">${trUi('m594')}</p>`}
-      <div id="qaRepairMsg">${result}</div>
+      <div id="qaRepairMsg">${properNounRegistrationError ? errorBar(properNounRegistrationError) : registeredProperNoun ? info(trUi('qa.properNoun.saved', [esc(registeredProperNoun)]), 'success') : result}</div>
       ${issues.length ? `<ul class="qa-issues">${issues.map(issueCard).join('')}</ul>` : ''}
       ${passed.length ? `<details class="qa-passed"><summary class="caption">${trUi('m595', [passed.length])}</summary>${passed.map(q => `<div data-check="${esc(q.check_id)}">${qaList([q])}${approvalControl(q)}</div>`).join('')}</details>` : ''}
     </details>`;
@@ -3192,6 +3284,26 @@ async function review(epId) {
     $$('.qa-panel .qa-seek[data-time]').forEach(b => b.addEventListener('click', () => seek(b)));
     $('#qaRepair')?.addEventListener('click', () => runRepair(null));
     $$('[data-repair-one]').forEach(b => b.addEventListener('click', () => runRepair([b.dataset.repairOne])));
+    $$('[data-register-proper-noun]').forEach(button => button.addEventListener('click', async () => {
+      if (registeringProperNoun || repairing || approvingQa || optimizing) return;
+      const term = button.dataset.registerProperNoun, target = button.dataset.registerTarget;
+      registeringProperNoun = term;
+      registeredProperNoun = null;
+      properNounRegistrationError = null;
+      draw();
+      try {
+        const v = await api(`/api/editplans/${encodeURIComponent(epId)}/proper-nouns`, { method: 'POST', body: { target, display_text: term } });
+        if (gone()) return;
+        plan = v.plan; qa = v.qa; planHash = v.plan_hash; approval = v.approval; finalStale = v.final_render_stale; stale = stale || v.preview_stale;
+        registeredProperNoun = term;
+      } catch (e) {
+        if (gone()) return;
+        properNounRegistrationError = e;
+      } finally {
+        registeringProperNoun = null;
+        if (!gone()) draw();
+      }
+    }));
     $('#qaUndo')?.addEventListener('click', async () => {
       try {
         const v = await api(`/api/editplans/${epId}/qa/repair/${encodeURIComponent(lastRepair.repair_id)}/undo`, { method: 'POST' });
@@ -3707,6 +3819,21 @@ async function review(epId) {
     insertName: (i) => isTsukkomiCard(i) ? trUi('m512') : insertName[i.kind] ?? i.kind,
   });
 
+  const reviewNav = () => {
+    const i = cands.findIndex(x => x.candidate.edit_plan_id === epId);
+    if (i < 0 || cands.length < 2) return '';
+    const prev = cands.slice(0, i).findLast(reviewAvailable), next = cands.slice(i + 1).find(reviewAvailable);
+    return `<nav class="row video-nav" aria-label="${trUi('m607')}">
+      ${prev ? `<fluent-anchor-button size="small" appearance="subtle" id="prevVideo" href="#/ep/${esc(prev.candidate.edit_plan_id)}">${trUi('m605')}</fluent-anchor-button>` : ''}
+      <label class="caption">${trUi('m608', [i + 1, cands.length])} <select class="native" id="videoSel" aria-label="${trUi('m609')}">${cands.map((x, k) =>
+        `<option value="${esc(x.candidate.edit_plan_id)}" ${k === i ? 'selected' : ''} ${reviewAvailable(x) ? '' : 'disabled'}>${k + 1}. ${esc(videoName(x))} — ${videoStatus(k === i ? { ...x, approval } : x, job).label}</option>`).join('')}</select></label>
+      ${next ? `<fluent-anchor-button size="small" appearance="subtle" id="nextVideo" href="#/ep/${esc(next.candidate.edit_plan_id)}">${trUi('m606')}</fluent-anchor-button>` : ''}
+    </nav>`;
+  };
+  const approveNextLabel = () => {
+    const next = nextToReview(cands, epId);
+    return next ? trUi('m627', [videoName(next)]) : trUi('m628');
+  };
   const draw = () => {
     const unapprovedText = plan.telops.some(t => t.enabled && !t.approved) || active().some(i => (i.kind === 'card' || i.kind === 'recap') && i.text && !i.approved);
     const hardFail = qa.some(q => q.check_id.startsWith('H-') && q.status === 'fail'
@@ -3714,7 +3841,6 @@ async function review(epId) {
     const maxW = capStyle.max_chars_per_line ?? 14, maxCps = capStyle.max_cps ?? 6, maxLines = capStyle.max_lines ?? 1;
     const dis = hardFail ? 'disabled' : '';
     const multi = !!me && cands.length > 1;
-    const navItem = (i) => i === meIdx ? { ...cands[i], approval } : cands[i];
     const oldVideo = $('#pv video');
     if (oldVideo) tlState.time = oldVideo.currentTime;
     // keyboard edits on a timeline block keep focus on it through the redraw
@@ -3727,12 +3853,10 @@ async function review(epId) {
     const scroll = oldList ? { pageTop: window.scrollY, listTop: oldList.scrollTop } : null;
     main.innerHTML = `
       <div class="row" style="justify-content:space-between"><h1>${trUi('m008')}</h1>
-        ${multi ? `<nav class="row video-nav" aria-label="${trUi('m607')}">
-          ${meIdx > 0 ? `<fluent-anchor-button size="small" appearance="subtle" id="prevVideo" href="#/ep/${esc(cands[meIdx - 1].candidate.edit_plan_id)}">${trUi('m605')}</fluent-anchor-button>` : ''}
-          <label class="caption">${trUi('m608', [meIdx + 1, cands.length])} <select class="native" id="videoSel" aria-label="${trUi('m609')}">${cands.map((x, i) => `<option value="${esc(x.candidate.edit_plan_id)}" ${i === meIdx ? 'selected' : ''}>${i + 1}. ${esc(videoName(x))} — ${videoStatus(navItem(i)).label}</option>`).join('')}</select></label>
-          ${meIdx < cands.length - 1 ? `<fluent-anchor-button size="small" appearance="subtle" id="nextVideo" href="#/ep/${esc(cands[meIdx + 1].candidate.edit_plan_id)}">${trUi('m606')}</fluent-anchor-button>` : ''}
-        </nav>` : ''}
+        <div id="reviewVideoNav">${reviewNav()}</div>
         <div class="row">${safeToggle()}<fluent-anchor-button href="#/job/${esc(job.id)}" appearance="subtle">${trUi('m647')}</fluent-anchor-button></div></div>
+      <div id="reviewGeneration">${generationProgress(job, cands)}</div>
+      <div id="candidateRefreshError" aria-live="polite"></div>
       <div class="nle">
         <div class="nle-top">
           <section class="card nle-monitor" aria-label="${trUi('tl.monitor')}">
@@ -3747,7 +3871,7 @@ async function review(epId) {
               <h2 id="nle-approval-title">${trUi('review.approval')}</h2>
               <div id="review-approval">${approvalBadge(approval)}</div>
               ${finalStale ? info(trUi('m626'), 'warning') : ''}
-              ${multi ? `<fluent-button appearance="primary" id="approveNext" ${dis}>${nextTodo ? trUi('m627', [esc(videoName(nextTodo))]) : trUi('m628')}</fluent-button>
+              ${multi ? `<fluent-button appearance="primary" id="approveNext" ${dis}>${esc(approveNextLabel())}</fluent-button>
               <fluent-button id="approveBack" ${dis}>${trUi('m629')}</fluent-button>
               <fluent-button appearance="subtle" id="export" ${dis}>${trUi('m630')}</fluent-button>
               <p class="caption">${trUi('m631')}</p>`
@@ -3932,11 +4056,13 @@ async function review(epId) {
         btns.forEach(b => b.removeAttribute('disabled'));
       }
     };
-    $('#videoSel')?.addEventListener('change', (e) => { location.hash = `#/ep/${e.target.value}`; });
+    $('#reviewVideoNav').addEventListener('change', (e) => {
+      if (e.target.id === 'videoSel') location.hash = `#/ep/${e.target.value}`;
+    });
     // re-read the queue after approving: other videos may have been approved since this screen opened
     $('#approveNext')?.addEventListener('click', () => approveThen(async () => {
-      const next = nextToReview(await api(`/api/jobs/${job.id}/candidates`).catch(() => cands), epId);
-      location.hash = next ? `#/ep/${next.candidate.edit_plan_id}` : `#/job/${job.id}`;
+      const next = nextToReview(await api(`/api/jobs/${job.id}/candidates`), epId);
+      if (!gone()) location.hash = next ? `#/ep/${next.candidate.edit_plan_id}` : `#/job/${job.id}`;
     }));
     $('#approveBack')?.addEventListener('click', () => approveThen(() => { location.hash = `#/job/${job.id}`; }));
     $('#export').addEventListener('click', () => approveThen(async () => {
@@ -3948,6 +4074,32 @@ async function review(epId) {
     }
   };
   draw();
+  if (analysisPending(job)) {
+    let reading = false;
+    const timer = setInterval(async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const current = await api(`/api/jobs/${job.id}`);
+        const next = await api(`/api/jobs/${job.id}/candidates`);
+        if (gone()) return;
+        job = current;
+        cands = next;
+        // Replace only the episode navigation, not the mounted editor or video.
+        for (const [selector, html] of [['#reviewVideoNav', reviewNav()], ['#reviewGeneration', generationProgress(job, cands)]]) {
+          const el = $(selector);
+          if (el.innerHTML !== html) el.innerHTML = html;
+        }
+        const button = $('#approveNext'), label = approveNextLabel();
+        if (button && button.textContent !== label) button.textContent = label;
+        $('#candidateRefreshError').innerHTML = '';
+        if (!analysisPending(job)) clearInterval(timer);
+      } catch (e) {
+        if (!gone() && !$('#candidateRefreshError').hasChildNodes()) $('#candidateRefreshError').innerHTML = errorBar(e);
+      } finally { reading = false; }
+    }, 1000);
+    cleanup = () => clearInterval(timer);
+  }
   // a preview started before this page was opened (or reloaded) is still rendering on the PC: follow it to the end
   try {
     const p = await api(`/api/editplans/${epId}/preview/progress`);
@@ -3960,7 +4112,7 @@ async function exportsView(jobId) {
   const gone = routeGuard();
   const j = await api(`/api/jobs/${jobId}`);
   if (gone()) return;
-  if (!jobReady(j)) { location.hash = `#/job/${jobId}`; return; }
+  if (!canOpenReview(j)) { location.hash = analysisHref(jobId); return; }
   const list = await api(`/api/jobs/${j.id}/candidates`);
   if (gone()) return;
   await saveWorkflowState(j.project_id, { step: 'exports', job_id: j.id });
@@ -3971,6 +4123,7 @@ async function exportsView(jobId) {
     <div class="row" style="justify-content:space-between"><h1>${trUi('m662', [list.length])}</h1>
       <div class="row"><fluent-anchor-button href="#/job/${esc(j.id)}" appearance="subtle">${trUi('m712')}</fluent-anchor-button></div></div>
     <p class="caption">${trUi('m663')}</p>
+    <div id="candidateRefreshError" aria-live="polite"></div>
     ${workProgress(j, list, true)}
     <div class="stack export-list">
       ${list.map(x => `
@@ -3980,8 +4133,9 @@ async function exportsView(jobId) {
               <span class="headline">${esc(deliverableTitle(x))}</span>
               <span class="caption">${fmt(dur(x))}${x.preview_stale ? trUi('m661') : ''}</span></div>
             <div class="row"><span class="badges">${x.preview_stale ? '' : qaBadges(x.preview?.qa)}</span>
-              <fluent-anchor-button size="small" href="#/ep/${esc(x.candidate.edit_plan_id)}">${trUi('m008')}</fluent-anchor-button></div>
+              <fluent-anchor-button data-review-link size="small" href="#/ep/${esc(x.candidate.edit_plan_id)}">${trUi('m008')}</fluent-anchor-button></div>
           </div>
+          <p class="caption" data-preview-pending hidden></p>
           ${approvalBlock(x, videoName(x), true)}
           <div class="export-result" data-render=""></div>
         </article>`).join('')}
@@ -4145,6 +4299,7 @@ async function exportView(renderId) {
   let timer = null, finished = false, workflowSaved = false;
   const stop = () => { finished = true; clearInterval(timer); };
   cleanup = stop;
+  const deliverablesLink = jobId => jobId ? `<fluent-anchor-button href="#/job/${esc(jobId)}/exports" appearance="subtle">${trUi('m713')}</fluent-anchor-button>` : '';
   const poll = async () => {
     const s = await api(`/api/renders/${renderId}`);
     if (finished || gone()) return;   // an earlier poll already showed the result; re-rendering would wipe the post texts
@@ -4154,19 +4309,19 @@ async function exportView(renderId) {
       workflowSaved = true;
       if (s.state !== 'done') {
         const links = { 0: `#/p/${s.project_id}/settings` };
+        if (s.job_id) links[1] = analysisHref(s.job_id);
         if (s.editplan_id) links[2] = `#/ep/${s.editplan_id}`;
-        setSteps(3, 3, withStepCtx(links, s.project_id));
+        setSteps(3, 3, withStepCtx(links, s.project_id, s.job_id));
       }
     }
     if (s.state === 'done') {
       stop();
       const r = s.render;
       const hard = r.qa.filter(q => q.check_id.startsWith('H-'));
-      const jobId = await api(`/api/editplans/${s.editplan_id}`).then(v => v.plan?.provenance?.job_id).catch(() => null);
-      if (gone()) return;
+      const jobId = s.job_id;
       setSteps(3, 4, withStepCtx({ 0: `#/p/${s.project_id}/settings`, 2: `#/ep/${s.editplan_id}`, ...(jobId ? { 1: analysisHref(jobId) } : {}) }, s.project_id, jobId));
       main.innerHTML = `
-        <div class="row" style="justify-content:space-between"><h1>${trUi('m715')}</h1><div class="row">${jobId ? `<fluent-anchor-button href="#/job/${esc(jobId)}" appearance="subtle">${trUi('m712')}</fluent-anchor-button><fluent-anchor-button href="#/job/${esc(jobId)}/exports" appearance="subtle">${trUi('m713')}</fluent-anchor-button>` : ''}</div></div>
+        <div class="row" style="justify-content:space-between"><h1>${trUi('m715')}</h1><div class="row">${jobId ? `<fluent-anchor-button href="#/job/${esc(jobId)}" appearance="subtle">${trUi('m712')}</fluent-anchor-button>` : ''}${deliverablesLink(jobId)}</div></div>
         ${info(trUi('m714', [hard.filter(q => q.status === 'pass').length, hard.length]), 'success')}
         <section class="card stack artifact-body"></section>
         <section class="card stack"><h2>${trUi('m716')}</h2>${qaList(r.qa)}</section>`;
@@ -4174,18 +4329,18 @@ async function exportView(renderId) {
     } else if (s.state === 'cancelled') {
       stop();
       main.innerHTML = `<h1>${trUi('m717')}</h1>${info(serverText(s.message ?? trUi('m717')))}
-        <fluent-anchor-button href="#/ep/${esc(s.editplan_id)}" style="margin-top:12px">${trUi('m718')}</fluent-anchor-button>`;
+        <fluent-anchor-button href="#/ep/${esc(s.editplan_id)}" style="margin-top:12px">${trUi('m718')}</fluent-anchor-button> ${deliverablesLink(s.job_id)}`;
     } else if (s.state === 'stale') {
       stop();
       main.innerHTML = `<h1>${trUi('m720')}</h1>${info(trUi('m719'), 'warning')}
-        <fluent-anchor-button href="#/ep/${esc(s.editplan_id)}">${trUi('m718')}</fluent-anchor-button>`;
+        <fluent-anchor-button href="#/ep/${esc(s.editplan_id)}">${trUi('m718')}</fluent-anchor-button> ${deliverablesLink(s.job_id)}`;
     } else if (s.state === 'failed') {
       stop();
       main.innerHTML = `<h1>${trUi('m721')}</h1>${errorBar({ message: s.message, code: s.error_code })}${s.failures ? `<section class="card">${qaList(s.failures)}</section>` : ''}
-        <fluent-anchor-button href="#/ep/${esc(s.editplan_id)}" style="margin-top:12px">${trUi('m718')}</fluent-anchor-button>`;
+        <fluent-anchor-button href="#/ep/${esc(s.editplan_id)}" style="margin-top:12px">${trUi('m718')}</fluent-anchor-button> ${deliverablesLink(s.job_id)}`;
     } else {
       if (!$('#expBar')) {
-        main.innerHTML = `<h1>${trUi('m722')}</h1><section class="card"><p id="expMsg" aria-live="polite"></p>
+        main.innerHTML = `<div class="row" style="justify-content:space-between"><h1>${trUi('m722')}</h1>${deliverablesLink(s.job_id)}</div><section class="card"><p id="expMsg" aria-live="polite"></p>
           <div class="progress-row" id="expRow"><span class="caption">${trUi('m404')}</span><fluent-progress-bar id="expBar" max="100" aria-label="${trUi('m723')}"></fluent-progress-bar><span id="expPct" class="caption pct"></span></div>
           <p class="caption" id="expStep"></p>
           <div class="act-ctl" id="expCtl"></div><div id="expCtlMsg" class="caption act-msg" role="status"></div>

@@ -24,6 +24,7 @@ UIの表示言語はブラウザーの言語切り替えで保存します。動
 | FaceModel / UpscaleModel | 未指定ならtoolsのUltraFace / Real-ESRGANモデル |
 | LocalOnly | `false`。`true`ならLLMを使わないことを固定。ASRは停止しない |
 | SeriesPreviewConcurrency | `1`（順次）。比較実験では `VideoCreator__SeriesPreviewConcurrency=2` を設定してアプリを起動。第1話は単独で作り、第2話以降を最大2本同時に作る |
+| ExportConcurrency | `2`（設定範囲は `1`〜`4`）。最終書き出しの同時実行数。`VideoCreator__ExportConcurrency=1` で1本ずつにできる。候補の生成は書き出しと同時に実行しない |
 | Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`。Providerがazureで、Microsoft Foundry の接続があるとASR有効（送信先・認証は Foundry と同じ。別のEndpoint設定はなし。`Asr.Endpoint` は検証用に送信先を固定する上書きで、通常は設定しません）。アプリからの生成ではプロジェクトの `language` が Locale より優先されます |
 | Llm.TenantId | 未指定ならAzure Identityの既定。Entra IDで使うテナント。画面に保存した接続の設定が優先 |
 | Llm.Provider | `azure-openai`。`azure-openai` / `copilot` / `none` |
@@ -46,7 +47,7 @@ dotnet run --project src\VideoCreator.App -c Release
 
 環境変数はそのPowerShellと子プロセスに適用されます。次のターミナルでは設定し直します。ASRも無効にして画面だけ確認する場合は `VideoCreator__Asr__Provider=none` を指定しますが、字幕生成の通常利用ではありません。
 
-並列の効果を比べるには、同じ素材・設定・キャッシュ条件で、3話以上のシリーズを `1` と `2` で生成し、全話のプレビュー作成時間（ジョブの `stage_seconds.preview`、秒）を比べます。PCの負荷によっては短縮しないため、既定は `1` です。最終書き出しのジョブは引き続き順番に実行し、各動画の投稿文の下準備だけを映像処理と重ねます。画像生成と配布用ファイルの確定は映像の自動チェック後です。
+並列の効果を比べるには、同じ素材・設定・キャッシュ条件で、3話以上のシリーズを `1` と `2` で生成し、全話のプレビュー作成時間（ジョブの `stage_seconds.preview`、秒）を比べます。PCの負荷によっては短縮しないため、既定は `1` です。最終書き出しの同時実行数は上表の別設定です。各書き出しでは投稿文の準備を映像処理と重ね、画像生成と配布用ファイルの確定は映像の自動チェック後に行います。
 
 ## 設定の寿命
 
@@ -120,13 +121,13 @@ dotnet run --project src\VideoCreator.App -c Release
 | BrandKit | GET / PUT / DELETE `/brandkit` | 共通登録。PUTはpaths、rights_confirmed、card_sec、upscale |
 | BrandKit | POST `/brandkit/enhance` | 登録済みの高画質化を開始（202） |
 | 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options、任意の derived_from_job_id。202 `{job_id, cost, companion_job_id, job_ids}` |
-| Job | GET `/jobs/{id}` | 状態、候補ID、警告等。シリーズの第1話ができると `first_preview_id` を返す |
+| Job | GET `/jobs/{id}` | 状態、候補ID、警告等。複数本を生成するジョブでは1本目ができると `first_preview_id` を返す |
 | Job | DELETE `/jobs/{id}` | パターン（ジョブ）を候補・編集計画・書き出しごと削除。生成・書き出し中は409 `E-JOB-BUSY` |
 | Job | POST `/jobs/{id}/cancel` | 202 は受付。待機中・一時停止中は即時中止、実行中は停止後に `cancelled`（GET／SSE で確認） |
 | Job | POST `/jobs/{id}/pause`、POST `/jobs/{id}/resume` | 一時停止（待機中は順番から外し、実行中は次の区切りで止めて `paused`。再起動後も保つ）／順番待ちに戻す（終わった工程は使い回す）。202、不可は409 `E-NOT-RUNNING`／`E-NOT-PAUSED` |
-| Job | GET `/jobs/{id}/events` | SSE（EventSource）、stage・progress等。第1話の再生を開始できると `first_preview_id` を通知 |
-| 候補 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、preview_stale、approval、export、final_render_id、final_render_stale |
-| 承認 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／falseで取り消し。シリーズは全話がそろうまで承認・書き出しともに409 `E-JOB-NOT-READY` |
+| Job | GET `/jobs/{id}/events` | SSE（EventSource）、stage・progress等。1本目の再生を開始できると `first_preview_id` を通知 |
+| 候補 | GET `/jobs/{id}/candidates` | candidate、review_available（確認・修正できるか）、preview、preview_url、preview_stale、approval、export、final_render_id、final_render_stale |
+| 承認 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／falseで取り消し。未完成の候補を確認・修正、承認、書き出ししようとすると409 `E-JOB-NOT-READY` |
 | 一括 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` は任意。画面の表示名で書き出し先のパターンフォルダーを名付け、省略・不正な名前ならプリセット名）。全件事前検証後202。不可が1件でもあれば何も始めず、単独の書き出しと同じコード（`E-NOT-APPROVED`・`E-PLAN-STALE`・422 `E-IMAGE-CONFIG`・422 `E-QA-HARDFAIL`・`E-EXPORT-BUSY` のうち最も先に当たったもの）と、候補ごとの `code`・`reason` を返す |
 | 再生成 | POST `/jobs/{id}/regenerate` | instruction、exclude_candidate_ids。前候補を除外して再選定 |
 | 編集 | GET / PATCH `/editplans/{id}` | 計画と計画QA／opsで編集 |

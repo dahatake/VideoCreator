@@ -299,7 +299,9 @@ What each numbered callout does:
 
 Leaving the screen does not stop server work. Running and paused jobs from every project can be checked and controlled under **Running jobs** at the top of the page. On failure/cancel, read reasons and Return to project to fix conditions.
 
-For a series, you can play the first episode here as soon as its preview is ready. Only playback is available until all episodes are ready. Playback continues when the last preview finishes; select **Review & edit** to edit, approve, or export.
+When generating several videos, you can play the first preview here as soon as it is ready and open **Review & edit**. The remaining previews are generated in the background and become selectable as each finishes, without interrupting your edits or changing the current video. You can still edit and approve videos whose previews are ready if generation stops. Resuming preserves those edits. You can queue exports for ready videos; they run in the existing queue order.
+
+![Early preview: ① Review & edit, ② remaining work, ③ player](images/screen-first-preview.svg)
 
 ## 4. Review & edit: candidate list and series
 
@@ -323,7 +325,7 @@ What each numbered callout does:
 | 10 | Review & edit this candidate | Open the per-video review screen (section 5) |
 | 11 | Approve as is | Record that you reviewed the current edit plan |
 | 12 | Export | Mark approved videos to export |
-| 13 | Export approved videos | Select all approved / export selected videos (one at a time) |
+| 13 | Export approved videos | Select all approved videos or queue selected videos for export |
 | 14 | Instruction chips | Insert instructions such as "Shorter" into the field |
 | 15 | Additional instructions | Write any instruction (may not apply without AI) |
 | 16 | Regenerate | "Find other candidates": look for different candidates |
@@ -367,7 +369,7 @@ Use each candidate’s approval box and the **Export approved videos** box below
 | Revoke/approve again | Update judgment |
 | Export checkbox | Select approved/not-exporting candidates; approved not-yet-exported videos are preselected |
 | Select all approved | In the Export approved videos box. Selection aid, not automatic approval |
-| Export selected videos | In the Export approved videos box. All validated first; any invalid starts none; sequential rank/part order |
+| Export selected videos | In the Export approved videos box. All selections are checked first; if any are invalid, none start. Queued by rank/part; up to two can run at once by default and may finish in a different order |
 | Progress/open exported video | Per-candidate state/completed file |
 | Pause / Resume / Cancel | Pause a queued or rendering export (partial files are discarded; stays paused across restarts). Resume renders it again from the start. Cancel publishes nothing |
 
@@ -469,7 +471,7 @@ What each numbered callout does:
 | 6 | Cut list (video/speed) | Check the source, length, speed and framing of each cut |
 | 7 | Automatic checks heading | Collapse or expand the checks panel |
 | 8 | Approve all | Approve completed checks and all captions, cards and news items at once (read them first) |
-| 9 | Auto-repair with Copilot | With an AI connection, AI also fixes findings rules cannot. Without one, only rule-fixable items |
+| 9 | Whether fixes are needed | None are needed in this image. **Auto-repair with Copilot** appears when there are applicable findings; without an AI connection it only applies rule-based fixes |
 | 10 | Passed / not run | Open to see passed checks and items checked at export |
 | 11 | Captions & scene changes heading | Collapse or expand the captions and transitions panel |
 
@@ -527,7 +529,7 @@ Step bar “4 Deliverables”. View-only screen for exported videos and files; *
 
 ### Deliverables list
 
-Open via **View deliverables** in the candidate list (`#/job/{id}/exports`; heading “Deliverables (N videos)”). Reopens here after app restart. **Back to the Review & edit list** returns to the candidate list.
+Open via **View deliverables** in the candidate list or from the export progress screen (`#/job/{id}/exports`; heading “Deliverables (N videos)”). Play or save finished videos without waiting for the others. Later results appear on the same screen without interrupting playback. Reopens here after app restart. **Back to the Review & edit list** returns to the candidate list.
 
 ![Step 4 Deliverables: deliverables list](images/screen-deliverables.svg)
 

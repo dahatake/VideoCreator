@@ -26,7 +26,10 @@ const project = { id: 'p1', name: 'USER 日本語 <name>', directory: 'C:\\Video
 const assets = [{ id: 'a1', path: 'C:\\Media\\USER 日本語.mp4', media: { duration: 300, width: 1920, height: 1080, fps: 30, audio_channels: 2, video_codec: 'h264' }, role: 'main', warnings: [] }];
 const sharedBgm = [];
 const qa = [
-  { check_id: 'H-07', status: 'fail', message: 'テロップの未出現語（内容の忠実性は別途確認）', measured: '1', threshold: '0 ungrounded claims', stage: 'plan', items: [{ target: 't1', kind: 'telop', detail: '「MEDIA 日本語」が発話にありません', start: 0, end: 2 }], advice: { repair: 'ai', fixable: 1, recommendation: '発話に出てこない数字・固有名詞をテロップから外し、発話どおりの表現にします。' } },
+  { check_id: 'H-07', status: 'fail', message: 'テロップの未出現語（内容の忠実性は別途確認）', measured: '3', threshold: '0 ungrounded claims', stage: 'plan', items: [
+    { target: 't1', kind: 'telop', detail: '「MEDIA 日本語」が発話にありません', start: 0, end: 2, repair: 'ai' },
+    { target: 't4', kind: 'telop', detail: '「Innovation」「Hub」が発話にありません', start: 12, end: 14, repair: 'ai' },
+  ], advice: { repair: 'ai', fixable: 2, recommendation: '発話に出てこない数字・固有名詞をテロップから外し、発話どおりの表現にします。' } },
 ];
 const job = { id: 'j1', project_id: 'p1', status: 'ready', message: '1 件の候補ができました', preset_ids: ['P4'], created_at: '2026-11-11T00:00:00Z', options: {}, warnings: ['このパターンは基準の素材（最初に選んだ動画）だけを使います'], llm_model: 'fixture', stage_seconds: {}, cost: { estimated_jpy: 0 } };
 const runningJob = { ...job, id: 'jrun', status: 'analyzing', message: 'ショット・音量・無音を解析しています' };
@@ -56,6 +59,7 @@ const plan = {
     { id: 't1', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 0, end: 3, enabled: true, approved: true, source_word_ids: ['w1'] },
     { id: 't2', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 4, end: 7, enabled: true, approved: true, source_word_ids: ['w1'] },
     { id: 't3', type: 'caption', text: 'MEDIA 日本語 <caption>', start: 8, end: 11, enabled: true, approved: true, source_word_ids: ['w1'] },
+    { id: 't4', type: 'emphasis', text: 'Innovation Hub', start: 12, end: 14, enabled: true, approved: true, source_word_ids: [] },
   ],
 };
 const settings = { local_only: true, llm_provider: 'none', azure_deployment: 'fixture', asr_configured: false, transmission: { llm_disabled: true, asr_endpoint: null } };
@@ -99,6 +103,15 @@ const server = createServer(async (request, response) => {
       await new Promise(resolve => setTimeout(resolve, 150));
       for (const op of body.ops) if (op.op === 'replace_text') plan.telops.find(t => t.id === op.target).text = op.text;
       return json(response, { plan, qa, plan_hash: 'hash-edited', approval: null });
+    }
+    if (url.pathname === '/api/editplans/ep1/proper-nouns' && request.method === 'POST') {
+      project.proper_nouns.push({ display_text: body.display_text, reading: '', variants: [], type: 'other' });
+      plan.proper_nouns = [...(plan.proper_nouns ?? []), body.display_text];
+      qa[0].items = [
+        qa[0].items.find(item => item.target === 't1'),
+        { target: 't4', kind: 'telop', detail: '「Hub」が発話にありません', start: 12, end: 14, repair: 'ai' },
+      ];
+      return json(response, { plan, qa, plan_hash: 'hash-noun', approval: null, preview_stale: true, qa_stale: false, final_render_stale: false });
     }
     if (url.pathname === '/api/projects/p1' && request.method === 'GET' && delayProjectRead) {
       delayProjectRead = false;
@@ -372,6 +385,8 @@ try {
     await screenshot(`${locale}-candidates`);
     await route('#/ep/ep1', 'input.telop');
     assert.equal(await page.locator('input.telop').first().inputValue(), 'MEDIA 日本語 <caption>');
+    assert.equal(await page.locator('.qa-panel [data-register-target="t4"][data-register-proper-noun="Innovation"]').count(), 1);
+    assert.equal(await page.locator('.qa-panel [data-register-target="t1"][data-register-proper-noun]').count(), 0, 'non-name claims do not get proper-noun actions');
     assert.equal(await page.getByRole('searchbox', { name: catalogs[locale]['textSearch.find'] }).getAttribute('id'), 'telopFind');
     assert.equal(await page.getByRole('textbox', { name: catalogs[locale]['textSearch.replaceWith'] }).getAttribute('id'), 'telopReplace');
     assert.equal(await page.locator('#telopReplaceAll').textContent(), catalogs[locale]['textSearch.replaceAll']);
@@ -450,6 +465,13 @@ try {
   assert.equal(await nounEditor.locator('[data-proper-field="variants"]').inputValue(), 'Test、テスト製品');
   await page.setViewportSize({ width: 1540, height: 1100 });
   await route('#/ep/ep1', 'input.telop');
+  const properNounSaved = page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === '/api/editplans/ep1/proper-nouns' && response.ok());
+  await page.locator('.qa-panel [data-register-target="t4"][data-register-proper-noun="Innovation"]').click();
+  await properNounSaved;
+  await page.locator('#qaRepairMsg fluent-message-bar[intent="success"]').waitFor();
+  assert.deepEqual(plan.proper_nouns, ['Innovation'], 'registration applies the name to the current edit plan');
+  assert.equal(qa[0].items.find(item => item.target === 't4').detail, '「Hub」が発話にありません', 'the registered claim is cleared and other claims remain');
   const searchLocale = await page.locator('html').getAttribute('lang');
   await page.locator('#telopFind').fill('MEDIA 日本語');
   await page.locator('#telopFindNext').click();
@@ -466,7 +488,7 @@ try {
   const replaceAllResponse = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/editplans/ep1');
   await page.locator('#telopReplaceAll').click();
   await replaceAllResponse;
-  assert.deepEqual(plan.telops.map(t => t.text), ['REPLACED <caption>', 'MEDIA 統一語 <caption>', 'MEDIA 統一語 <caption>'], 'replace all updates every remaining match');
+  assert.deepEqual(plan.telops.filter(t => t.type === 'caption').map(t => t.text), ['REPLACED <caption>', 'MEDIA 統一語 <caption>', 'MEDIA 統一語 <caption>'], 'replace all updates every remaining caption match');
   assert.equal(await page.locator('#telopSearchStatus').textContent(), catalogs[searchLocale]['textSearch.replaceResult'].replace('{0}', '2').replace('{1}', '0'));
   const patchCount = writes.filter(w => w.method === 'PATCH' && w.path === '/api/editplans/ep1').length;
   await page.locator('#telopFind').fill('not present');

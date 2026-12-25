@@ -50,11 +50,16 @@ public sealed record QueuedExport(string RenderId, EditPlan Plan, int Rank, stri
     public string? FileNameTemplate { get; init; }
 }
 
-/// <summary>Single worker: generation jobs and final exports run one at a time (predictable CPU, deterministic output).
-/// Pausing is a checkpoint, not a freeze: the work stops (releasing the worker, the CPU and its files) and resuming queues it again;
+/// <summary>One queue in request order: a generation job runs alone; final exports render side by side up to <c>exportConcurrency</c> (x264 keeps a fixed
+/// thread count, so the output stays deterministic). Pausing is a checkpoint, not a freeze: the work stops (releasing its slot, the CPU and its files) and resuming queues it again;
 /// a generation continues from its cached stages, an export renders again from the start.</summary>
-public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, JobEvents events, ILogger<JobQueue> log) : BackgroundService
+public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, JobEvents events, ILogger<JobQueue> log, int exportConcurrency = 1) : BackgroundService
 {
+    /// <summary>Largest accepted <c>VideoCreator:ExportConcurrency</c>.</summary>
+    public const int MaxExportConcurrency = 4;
+    readonly int _exportConcurrency = exportConcurrency is >= 1 and <= MaxExportConcurrency ? exportConcurrency
+        : throw new ArgumentOutOfRangeException(nameof(exportConcurrency), $"VideoCreator:ExportConcurrency must be 1 to {MaxExportConcurrency}.");
+
     public const string PausedMessage = "一時停止中";
     public const string ResumeMessage = "再開待ち";
     const string CancelledMessage = "キャンセルしました";
@@ -74,7 +79,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         public volatile string? Stop;
     }
 
-    readonly Channel<Func<CancellationToken, Task>> _work = Channel.CreateUnbounded<Func<CancellationToken, Task>>();
+    /// <summary>A queued unit of work; exports may run side by side (<see cref="ExecuteAsync"/>), generation jobs never do.</summary>
+    readonly record struct Work(Func<CancellationToken, Task> Run, bool Export);
+    readonly Channel<Work> _work = Channel.CreateUnbounded<Work>();
     readonly ConcurrentDictionary<string, JobWork> _running = new();
     readonly ConcurrentDictionary<string, byte> _paused = new();
     readonly ConcurrentDictionary<string, ExportRun> _exportRuns = new();
@@ -104,15 +111,14 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
 
     public void EnqueueJob(Job job)
     {
-        job = job with { FirstPreviewId = null };
         store.Atomic(() =>
         {
             var work = new JobWork();
             store.Put(Kinds.Job, job.Id, job.ProjectId, job);
             _running[job.Id] = work;
             _paused.TryRemove(job.Id, out _);
-            events.Publish(new JobUpdate(job.Id, JobStatus.Queued, job.Progress, job.Message == ResumeMessage ? ResumeMessage : "待機中"));
-            _work.Writer.TryWrite(ct => RunJobAsync(job.Id, work, ct));
+            events.Publish(new JobUpdate(job.Id, JobStatus.Queued, job.Progress, job.Message == ResumeMessage ? ResumeMessage : "待機中", FirstPreviewId: job.FirstPreviewId));
+            _work.Writer.TryWrite(new(ct => RunJobAsync(job.Id, work, ct), Export: false));
             return true;
         });
     }
@@ -177,9 +183,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     // Called inside store.Atomic.
     void MarkCancelled(Job job)
     {
-        store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Cancelled, Message = CancelledMessage, FinishedAt = DateTimeOffset.UtcNow, FirstPreviewId = null });
+        store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Cancelled, Message = CancelledMessage, FinishedAt = DateTimeOffset.UtcNow });
         _paused.TryRemove(job.Id, out _);
-        events.Publish(new JobUpdate(job.Id, JobStatus.Cancelled, job.Progress, CancelledMessage));
+        events.Publish(new JobUpdate(job.Id, JobStatus.Cancelled, job.Progress, CancelledMessage, FirstPreviewId: job.FirstPreviewId));
     }
 
     // Called inside store.Atomic.
@@ -231,7 +237,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         request = request with { Paused = false };
         store.Put(Kinds.ExportQueue, renderId, plan.ProjectId, request);
         Exports[renderId] = new ExportStatus(renderId, plan.EditplanId, "queued", message, QueuedAt: queuedAt, PlanHash: EditPlanFingerprint.Of(plan), PatternName: patternName);
-        _work.Writer.TryWrite(async stopping =>
+        _work.Writer.TryWrite(new(async stopping =>
         {
             // queued → rendering only if nobody cancelled or paused it meanwhile (CancelExport/PauseExport make the opposite transition atomically)
             var run = new ExportRun();
@@ -339,7 +345,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     else log.LogInformation("export {Render} interrupted by shutdown; it resumes on the next start", renderId);
                 }
             }
-        });
+        }, Export: true));
     }
 
     /// <summary>Removes what a run of this export left when the app was killed in the middle of it (nothing could clean up then).</summary>
@@ -447,13 +453,25 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         {
             store.Atomic(() =>
             {
-                if (!_running.TryGetValue(jobId, out var current) || !ReferenceEquals(current, work) || work.CancelRequested || work.PauseRequested) return false;
+                if (!_running.TryGetValue(jobId, out var current) || !ReferenceEquals(current, work)) return false;
+                if (work.CancelRequested || work.PauseRequested)
+                {
+                    // Save a checkpoint reached just as a stop was requested, without posting more running progress.
+                    if ((u.PlannedJob != null || u.FirstPreviewId != lastPreview) && store.Get<Job>(Kinds.Job, jobId) is { } interrupted)
+                        store.Put(Kinds.Job, jobId, interrupted.ProjectId, (u.PlannedJob ?? interrupted) with
+                        {
+                            Status = interrupted.Status, Progress = interrupted.Progress, Message = interrupted.Message,
+                            FirstPreviewId = u.FirstPreviewId ?? interrupted.FirstPreviewId,
+                        });
+                    lastPreview = u.FirstPreviewId;
+                    return false;
+                }
                 var key = $"{u.Stage}|{u.Message}";
-                if (key != lastKey || u.FirstPreviewId != lastPreview || DateTime.UtcNow - lastPut > TimeSpan.FromSeconds(1))
+                if (u.PlannedJob != null || key != lastKey || u.FirstPreviewId != lastPreview || DateTime.UtcNow - lastPut > TimeSpan.FromSeconds(1))
                 {
                     var cur = store.Get<Job>(Kinds.Job, jobId);
                     if (cur == null || Finished(cur.Status) || cur.Status == JobStatus.Paused) return false;
-                    store.Put(Kinds.Job, jobId, cur.ProjectId, cur with { Status = u.Stage, Progress = u.Progress, Message = u.Message, FirstPreviewId = u.FirstPreviewId });
+                    store.Put(Kinds.Job, jobId, cur.ProjectId, (u.PlannedJob ?? cur) with { Status = u.Stage, Progress = u.Progress, Message = u.Message, FirstPreviewId = u.FirstPreviewId });
                     lastKey = key; lastPut = DateTime.UtcNow; lastPreview = u.FirstPreviewId;
                 }
                 events.Publish(u);
@@ -501,9 +519,9 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             {
                 if (store.Get<Job>(Kinds.Job, jobId) is Job cur)
                 {
-                    store.Put(Kinds.Job, cur.Id, cur.ProjectId, cur with { Status = JobStatus.Failed, ErrorCode = code, Message = ex.Message, FinishedAt = DateTimeOffset.UtcNow, FirstPreviewId = null });
+                    store.Put(Kinds.Job, cur.Id, cur.ProjectId, cur with { Status = JobStatus.Failed, ErrorCode = code, Message = ex.Message, FinishedAt = DateTimeOffset.UtcNow });
                     RemoveRunning(jobId, work);
-                    events.Publish(new JobUpdate(cur.Id, JobStatus.Failed, cur.Progress, ex.Message));
+                    events.Publish(new JobUpdate(cur.Id, JobStatus.Failed, cur.Progress, ex.Message, FirstPreviewId: cur.FirstPreviewId));
                 }
                 return true;
             });
@@ -568,10 +586,41 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         var movedExports = PipelineRunner.MoveLegacyExports(store, (id, ex) => log.LogWarning(ex, "could not move export {Render} into its project's Artifacts folder", id));
         if (movedExports > 0) log.LogInformation("moved {Count} exports into their projects' Artifacts folders", movedExports);
         ResumeExports();
-        await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
+        // Requests start in the order they were made. Up to _exportConcurrency exports render side by side: one export keeps only a part of the CPU busy
+        // (x264 runs with a fixed thread count for deterministic output, and the loudness, QA and thumbnail passes are single-threaded).
+        // A generation job still runs alone: it starts once the exports queued before it are finished, and nothing after it starts until it ends.
+        using var slots = new SemaphoreSlim(_exportConcurrency);
+        var exports = new List<Task>();
+        try
         {
-            try { await work(stoppingToken); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "work item failed"); }
+            await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
+            {
+                if (work.Export)
+                {
+                    await slots.WaitAsync(stoppingToken);
+                    exports.RemoveAll(t => t.IsCompleted);
+                    exports.Add(Task.Run(async () =>
+                    {
+                        try { await RunAsync(work, stoppingToken); }
+                        finally { slots.Release(); }
+                    }, CancellationToken.None));
+                }
+                else
+                {
+                    await Task.WhenAll(exports);
+                    exports.Clear();
+                    await RunAsync(work, stoppingToken);
+                }
+            }
         }
+        // shutdown: running exports observe the token and keep their requests for the next start; wait for that before the store goes away
+        finally { await Task.WhenAll(exports); }
+    }
+
+    async Task RunAsync(Work work, CancellationToken stoppingToken)
+    {
+        try { await work.Run(stoppingToken); }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "work item failed"); }
     }
 }

@@ -9,6 +9,10 @@ const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1440, h
 const errors = [], approvals = [], workflow = [];
 let exportBody = null, polls = 0, count = 0, refused = false;
 let sfxEnabled = false;
+let progressive = false, previewsReady = 0, generation = 'previewing';
+const stages = ['done', 'rendering'];
+let publishFirst;
+const firstPreview = new Promise(resolve => { publishFirst = resolve; });
 page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(() => localStorage.setItem('vc.help.tourSeen', '1')); // the first-run tour would send the page home
 const check = (ok, name) => { assert.ok(ok, name); count++; console.log(`PASS ${name}`); };
@@ -23,20 +27,36 @@ const plan = (n) => ({
 });
 const approvalOf = (n) => approved.get(n) ? { at: '2026-11-10T00:00:00Z', by: 'UI fixture', stale: false } : null;
 const exportOf = (n) => {
+  if (progressive) return stages[n - 1] ? { render_id: `r-${n}`, state: stages[n - 1], progress: 0.5 } : null;
   if (!exportBody?.candidate_ids.includes(`c-${n}`)) return null;
   return polls < 2 ? { render_id: `r-${n}`, state: 'rendering', progress: 0.5, step: '映像' } : { render_id: `r-${n}`, state: 'done', progress: 1 };
 };
 const item = (n) => ({
   candidate: { id: `c-${n}`, rank: n, edit_plan_id: `ep-${n}`, headline: `見出し${n}`, hook_text: '', reason: 'UI fixture', notes: [],
-    segments: [{ t0: n * 100, t1: n * 100 + 30 }], scores: { hook: 5, standalone: 5, payoff: 5, emotion: 5, signal: 5, final: 5 } },
-  preview: { duration: 30, qa: [] }, preview_stale: false, approval: approvalOf(n), export: exportOf(n),
+    segments: [{ t0: n * 100, t1: n * 100 + 30 }], scores: { hook: 5, standalone: 5, payoff: 5, emotion: 5, signal: 5, final: 5 },
+    series: progressive ? { label: `第${n}話`, part: n, parts: 3, requested_parts: 3, target_sec: 60, body: { t0: n * 100, t1: n * 100 + 30 } } : null },
+  review_available: !progressive || n <= previewsReady,
+  preview: !progressive || n <= previewsReady ? { duration: 30, qa: [] } : null, preview_stale: false,
+  preview_url: progressive && n <= previewsReady ? `/api/media/preview-${n}` : null,
+  approval: approvalOf(n), export: exportOf(n),
   final_render_id: exportOf(n)?.state === 'done' ? `r-${n}` : null, final_render_stale: false,
 });
 try {
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
-    if (path === '/api/jobs/job-m') return route.fulfill({ json: { id: 'job-m', project_id: 'p-m', status: 'ready', warnings: [] } });
+    const job = { id: 'job-m', project_id: 'p-m', status: progressive ? generation : 'ready', warnings: [],
+      first_preview_id: progressive && previewsReady ? 'preview-1' : null, preset_ids: ['P4'] };
+    if (path === '/api/jobs/job-m') return route.fulfill({ json: job });
+    if (path === '/api/projects/p-m/patterns') return route.fulfill({ json: [{ job, preset_names: ['P4'],
+      candidates: 3, reviewable_candidates: progressive ? previewsReady : 3, exported: progressive ? stages.filter(x => x === 'done').length : 0 }] });
+    if (path === '/api/jobs/job-m/events') {
+      await firstPreview;
+      return route.fulfill({ contentType: 'text/event-stream', body: 'data: {"stage":"previewing","progress":0.75,"first_preview_id":"preview-1"}\n\n' });
+    }
     if (path === '/api/jobs/job-m/candidates') { if (exportBody) polls++; return route.fulfill({ json: ids.map(item) }); }
+    if (progressive && path === '/api/renders/r-2') return route.fulfill({ json: { state: 'rendering', progress: 0.5, project_id: 'p-m', editplan_id: 'ep-2', job_id: 'job-m' } });
+    const artifact = path.match(/^\/api\/renders\/r-(\d)\/artifacts$/);
+    if (progressive && artifact) return route.fulfill({ json: { path: `C:\\fixture-${artifact[1]}.mp4`, available: true, files: [] } });
     let m = path.match(/^\/api\/jobs\/job-m\/candidates\/c-(\d)\/approval$/);
     if (m) {
       const n = Number(m[1]), body = request.postDataJSON();
@@ -72,6 +92,15 @@ try {
     return route.continue();
   });
 
+  if (!process.argv.includes('--progressive-only')) await verifyReviewAndBatch();
+  await verifyProgressive();
+  check(errors.length === 0, `No browser errors: ${errors.join('; ')}`);
+  console.log(`${count}/${count} UI checks passed (mock API fixtures; backend batch export tested separately)`);
+} finally {
+  await browser.close();
+}
+
+async function verifyReviewAndBatch() {
   // step 3 (確認・修正): the list shows per-video progress, the batch export, and a way into step 4
   await page.goto(`${base}/#/job/job-m`);
   await page.waitForSelector('#workProgress');
@@ -217,9 +246,44 @@ try {
   await approvalCard.getByText(/E-TEST-RENDER/).waitFor();
   check(await approvalCard.locator('#export').getAttribute('disabled') === null && approvals.length === 3,
     'Immediate export errors appear next to the re-enabled action without duplicating approval');
+}
 
-  check(errors.length === 0, `No browser errors: ${errors.join('; ')}`);
-  console.log(`${count}/${count} UI checks passed (mock API fixtures; backend batch export tested separately)`);
-} finally {
-  await browser.close();
+async function verifyProgressive() {
+  progressive = true;
+  approved.clear();
+  await page.goto(`${base}/#/job/job-m`);
+  await page.locator('#jobPct').waitFor();
+  check(!await page.locator('#jobReview').isVisible(), 'Step 2 does not offer review before the first preview');
+  previewsReady = 1;
+  publishFirst();
+  await page.locator('#jobReview').waitFor();
+  await page.locator('#steps a[href="#/job/job-m"]').click();
+  await page.locator('#workProgress').getByText(/プレビュー完成 1 \/ 3/).waitFor();
+  const episodes = page.locator('.cols-cands article');
+  check(await episodes.nth(0).locator('video').isVisible() && !await episodes.nth(1).locator('[data-review-link]').isVisible(),
+    'Step 3 opens from the step bar during analysis and only completed previews can be reviewed');
+  await episodes.nth(0).locator('[data-review-link]').click();
+  await page.locator('#telopFind').fill('未保存の入力');
+  const firstPlayer = await page.locator('#pv video').elementHandle();
+  check(await page.locator('#videoSel option[value="ep-2"]').isDisabled(), 'The editor does not offer unfinished episodes');
+  previewsReady = 2;
+  await page.locator('#nextVideo[href="#/ep/ep-2"]').waitFor();
+  check(await page.locator('#telopFind').inputValue() === '未保存の入力' && await firstPlayer.evaluate(el => el.isConnected)
+    && page.url().endsWith('#/ep/ep-1'), 'The next episode unlocks without replacing the current player or draft');
+  await firstPlayer.dispose();
+
+  await page.goto(`${base}/#/render/r-2`);
+  await page.locator('#expBar').waitFor();
+  await page.locator('main fluent-anchor-button[href="#/job/job-m/exports"]').click();
+  const results = page.locator('.export-item .export-result');
+  await results.nth(0).locator('video').waitFor();
+  check(await results.nth(1).locator('video').count() === 0, 'Step 4 shows completed files while another export is still running');
+  const exportedPlayer = await results.nth(0).locator('video').elementHandle();
+  stages[1] = 'done';
+  generation = 'failed';
+  await results.nth(1).locator('video').waitFor();
+  await page.locator('.export-item').nth(2).getByText('未完成のプレビューはエラーで停止しました').waitFor();
+  check(await exportedPlayer.evaluate(el => el.isConnected) && page.url().endsWith('#/job/job-m/exports'),
+    'Later results appear in place and an unfinished episode’s failure does not remove completed files');
+  await exportedPlayer.dispose();
 }
