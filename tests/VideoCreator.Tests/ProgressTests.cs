@@ -667,7 +667,8 @@ public sealed class ProgressTests : IDisposable
             Assert.All(u.Where(x => x.Stage == JobStatus.Transcribing), x => Assert.Null(x.StepProgress));
 
             // every preview reports its own encode progress, monotonic per preview and finishing at 100%
-            var previews = u.Where(x => x.Stage == JobStatus.Previewing).GroupBy(x => x.Step!.Split(':')[0]).ToList();
+            // the stage-entry update that freezes the roster carries no per-preview step
+            var previews = u.Where(x => x.Stage == JobStatus.Previewing && x.Step != null).GroupBy(x => x.Step!.Split(':')[0]).ToList();
             Assert.Equal(done.CandidateIds.Count, previews.Count);
             foreach (var g in previews)
             {

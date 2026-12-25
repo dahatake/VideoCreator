@@ -1,5 +1,9 @@
 # 音声のクリア化：GPU と Windows ARM64 の PRD と実装プラン
 
+<!-- language-nav -->
+[日本語](202612241710-SpeechClearImplementation-GPU-ARM64.md) | [English](../users-guide/en/work/202612241710-SpeechClearImplementation-GPU-ARM64.md) | [한국어](../users-guide/ko/work/202612241710-SpeechClearImplementation-GPU-ARM64.md) | [简体中文](../users-guide/zh-CN/work/202612241710-SpeechClearImplementation-GPU-ARM64.md)
+<!-- /language-nav -->
+
 | 項目 | 内容 |
 |---|---|
 | 版 | 0.2（2026-12-24、Windows x64 CUDA の実測を §10 に追加） |
