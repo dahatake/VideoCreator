@@ -157,6 +157,39 @@ public class SceneDescriptionTests
         Assert.Contains(otherScene, error.Message);
     }
 
+    [Fact]
+    public async Task Repeated_unsupported_acronym_triggers_a_fresh_summary_from_the_scene()
+    {
+        const string speech = "異動後はJavaを書いていません。CopilotやCoworkなども扱うようになりました。";
+        const string rejected = "異動後はJavaを書いていませんが、AI活用の幅が広がりました。";
+        const string rewritten = "異動後は開発以外の製品も扱うようになりました。";
+        var tr = Speech() with { Sentences = [new(0, 0, 10, speech, 1, 0, 0)] };
+        var llm = new DescriptionSelector(Response((0, rejected)), Response((0, rejected)), Response((0, rewritten)))
+        {
+            InspectRequest = (call, user) =>
+            {
+                if (call == 1) return;
+                using var input = JsonDocument.Parse(user.Split("\n次の不適合")[0]);
+                var scene = input.RootElement[0];
+                Assert.Equal(["AI"], scene.GetProperty("unsupported_claims").EnumerateArray().Select(x => x.GetString()));
+                if (call == 2)
+                {
+                    Assert.Equal(rejected, scene.GetProperty("previous_text").GetString());
+                    return;
+                }
+                Assert.Equal("rewrite_from_transcript", scene.GetProperty("repair_mode").GetString());
+                Assert.Equal(JsonValueKind.Null, scene.GetProperty("topic").ValueKind);
+                Assert.Equal(JsonValueKind.Null, scene.GetProperty("previous_text").ValueKind);
+                Assert.Equal(speech, scene.GetProperty("transcript").GetString());
+            },
+        };
+
+        var result = await SceneDescriptionPlanner.DescribeAsync([new(0, "異動")], Clips(), tr, [], llm, [], CancellationToken.None);
+
+        Assert.Equal(rewritten, Assert.Single(result).Title);
+        Assert.Equal(3, llm.Users.Count);
+    }
+
     [Theory]
     [InlineData("議事録はCopilotで作ります。", "あれコパイロットなんで。", "議事録はコパイロットで作ります。")]
     [InlineData("ギットハブを使います。", "GitHubを使ってます。", "GitHubを使います。")]
@@ -374,6 +407,26 @@ public class SceneDescriptionTests
         Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { Text = "会場が広すぎたので" }, Clips(), Speech()));
         Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { SummarySource = new(3, 5) }, Clips(), Speech()));
         Assert.NotEmpty(TelopGrounding.Problems(summaries[0] with { SourceWordIds = ["w1"] }, Clips(), Speech()));
+    }
+
+    [Theory]
+    [InlineData(38, "会場が広く、会場間を歩いて移動するのには当初予想したよりも長くかかりました。")]
+    [InlineData(45, "会場が予想以上に広く、会場間を歩いて移動するのには事前に見込んでいたより長くかかりました。")]
+    public async Task Over_standard_width_headline_survives_generation_and_plan_qa(int width, string summary)
+    {
+        var headline = new Telop { Id = "h", Type = TelopType.Headline, Start = 0, End = 10, Text = "移動" };
+        var llm = new DescriptionSelector(Response((0, summary)));
+        var notes = new List<string>();
+
+        var result = await SceneDescriptionPlanner.DescribeHeadlinesAsync([headline], [new(0, 10)], Clips(), Speech(), [], llm, notes, CancellationToken.None);
+
+        var saved = Assert.Single(result);
+        Assert.Equal(width, JapaneseText.DisplayWidth(saved.Text));
+        Assert.Equal(summary, saved.Text);
+        Assert.Equal(3, llm.Users.Count);
+        Assert.Contains(notes, note => note.Contains("文字を小さくして全文を表示します"));
+        Assert.Empty(TelopGrounding.Problems(saved, Clips(), Speech()));
+        Assert.NotEmpty(TelopGrounding.Problems(saved with { Text = new string('広', 43) + "です。" }, Clips(), Speech()));
     }
 
     [Fact]

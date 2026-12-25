@@ -55,7 +55,7 @@ public static partial class TelopGrounding
                 return ["概要文の根拠区間が表示区間と一致しません"];
             var summarySource = SceneDescriptionPlanner.SourceText(range.T0, range.T1, clips, tr);
             if (string.IsNullOrWhiteSpace(summarySource)) return ["概要文の根拠区間に発話がありません"];
-            var problem = SceneDescriptionPlanner.Problem(t.Text, summarySource, tr.Language,
+            var problem = SceneDescriptionPlanner.Problem(t.Text, summarySource, tr.Language, SceneDescriptionPlanner.HardMaxDescriptionWidth,
                 varietyReaction: variety && IsNegatedReaction(t.Text));
             return problem == null ? [] : [problem];
         }
