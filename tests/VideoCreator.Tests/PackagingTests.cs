@@ -1142,6 +1142,70 @@ public class PackagingTests : IAsyncLifetime
         Assert.Throws<FFmpegException>(() => new Renderer(Ff).ResolveInputs(plan, assets));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Image_pause_card_renders_white_outlined_text_clear_of_the_entire_picture(bool portrait, bool preview)
+    {
+        var canvas = portrait ? new Canvas() : Canvas.Landscape();
+        var source = await MakeAsync("body.mp4", "color=c=gray:s=320x180:r=30", 330, 0.5, 2);
+        var image = Path.Combine(_dir, "character.png");
+        int iw = portrait ? 320 : 640, ih = 360;
+        // A green face across the old text position, and a yellow stripe at the bottom edge to catch cropping.
+        await Ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i",
+            $"color=c=blue:s={iw}x{ih},drawbox=x=iw/4:y=180:w=iw/2:h=90:c=lime:t=fill,drawbox=x=0:y=348:w=iw:h=12:c=yellow:t=fill",
+            "-frames:v", "1", image], Ct);
+        var p = Fixtures.Presets["P3"];
+        var asset = new SourceAsset { Id = "a1", ProjectId = "p", Path = source, Sha256 = "x",
+            Media = new() { Duration = 2, Width = 320, Height = 180, Fps = 30, AudioChannels = 1 } };
+        var plan = new EditPlan
+        {
+            EditplanId = "image-pause", ProjectId = "p", Preset = p.Ref, Canvas = canvas,
+            Timeline = [C("before", 0, 1), C("after", 1, 1)],
+            Audio = new() { Master = asset.Id, SfxEnabled = false },
+            Series = preview ? new() { Part = 1, Parts = 2, Label = "前編", Body = new(0, 2) } : null,
+            Inserts = [new() { Id = "tsukkomi1", Kind = "card", At = 1, Duration = 2.5, Look = "pause",
+                Text = portrait ? "肩書きの圧が強いにもほどがあると思う。" : "肩書きの圧が強い。",
+                Path = image, Width = iw, Height = ih, RightsConfirmed = true }],
+        };
+        var result = await new Renderer(Ff).RenderAsync(plan, p, new Dictionary<string, SourceAsset> { [asset.Id] = asset },
+            Path.Combine(_dir, "image-pause.mp4"), preview, Ct);
+        using var frame = new MemoryStream();
+        var read = await Ff.RunFfmpegAsync(["-v", "error", "-ss", "1.5", "-i", result.Path, "-frames:v", "1",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], Ct, stdout: frame);
+        Assert.True(read.ExitCode == 0, read.StdErr);
+        int w = canvas.Width / (preview ? 2 : 1), h = canvas.Height / (preview ? 2 : 1);
+        Assert.Equal(w * h * 3, frame.Length);
+        var rgb = frame.GetBuffer();
+        int textFirst = h, textLast = -1, artFirst = h, artLast = -1, green = 0, yellow = 0, ink = 0, white = 0;
+        for (int y = 0, k = 0; y < h; y++)
+            for (int x = 0; x < w; x++, k += 3)
+            {
+                int r = rgb[k], g = rgb[k + 1], b = rgb[k + 2];
+                bool dark = r < 80 && g < 80 && b < 80, bright = r > 248 && g > 248 && b > 248;
+                if (dark || bright)
+                {
+                    textFirst = Math.Min(textFirst, y); textLast = y;
+                    if (dark) ink++;
+                    else white++;
+                }
+                if (Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 100)
+                {
+                    artFirst = Math.Min(artFirst, y); artLast = y;
+                    if (r < 80 && g > 180 && b < 80) green++;
+                    if (r > 180 && g > 180 && b < 80) yellow++;
+                }
+            }
+        Assert.True(ink > 500 && white > 150, $"missing dark glyphs or white outline: {ink}, {white} pixels");
+        Assert.True(green > 1000 && yellow > 500, "the face and edge stripe must survive the picture fit");
+        Assert.True(portrait ? textLast < artFirst : textFirst > artLast,
+            $"text rows {textFirst}–{textLast} overlap image rows {artFirst}–{artLast}");
+        var safe = await new QaEngine(Ff).SafeZoneAsync(new QaContext(plan, p, Tr, [asset.Id], []), Path.Combine(_dir, "qa"), Ct);
+        Assert.True(safe.Status == QaStatus.Pass, safe.Measured);
+    }
+
     [Fact] // real FFmpeg: register a kit like C:\Work\HubRadio\OpeningClosing (720p, 96 kHz, both shapes), render opening + card + closing, verify by measurement
     public async Task Final_render_with_opening_card_and_closing_is_measured_correct()
     {

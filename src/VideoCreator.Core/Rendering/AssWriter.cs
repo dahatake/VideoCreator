@@ -56,7 +56,7 @@ public static partial class AssWriter
         int mv = p.Telop.Caption.MarginV;
         if (canvasWidth <= canvasHeight) return new(mv, HeadlineMarginV, CounterMarginV, TsukkomiMarginV, SfxY, portraitSafe, MarginL, p.Telop.Caption.MarginR);
         double k = canvasHeight / 1080.0;
-        int safe = (int)Math.Round(canvasHeight * 0.05), side = (int)Math.Round(canvasWidth * 0.05);   // 90 % title-safe (SMPTE ST 2046-1)
+        int safe = LandscapeSafeMargin(canvasHeight), side = LandscapeSafeMargin(canvasWidth);
         int caption = safe + (int)Math.Round((mv - portraitSafe.Bottom) * k);
         int headline = safe + (int)Math.Round((HeadlineMarginV - portraitSafe.Top) * k);
         return new(caption, headline, headline + (int)Math.Round((CounterMarginV - HeadlineMarginV) * k),
@@ -64,6 +64,7 @@ public static partial class AssWriter
     }
 
     public static Geometry Geo(Preset p, Canvas c) => Geo(p, c.Width, c.Height);
+    static int LandscapeSafeMargin(int extent) => (int)Math.Round(extent * 0.05);   // 90 % title-safe (SMPTE ST 2046-1)
     /// <summary>Glyph advance / font size for M PLUS 1p ExtraBold. Measured 0.70 (spikes/03: 15 chars @72px = 771px); 0.75 keeps a margin.</summary>
     public const double GlyphRatio = 0.75;
 
@@ -518,6 +519,22 @@ public static partial class AssWriter
     /// <summary>&amp;HAABBGGRR #1E1E1E on Renderer.PausePaper.</summary>
     public const string PauseInk = "&H001E1E1E";
 
+    internal static bool HasPauseCaptionBand(Insert card) => card.IsPause && card.Path != null && card.Text.Length > 0;
+
+    // Keep the image entirely out of the text band, even when a mascot's face cannot be detected. Align the shared edge for half-size previews.
+    internal static (int Top, int Bottom) PauseCaptionBand(Canvas canvas)
+    {
+        int height = (int)Math.Round(Math.Min(canvas.Width, canvas.Height) * 0.18);
+        if (canvas.IsLandscape)
+        {
+            int bottom = canvas.Height - LandscapeSafeMargin(canvas.Height);
+            return ((bottom - height) & ~3, bottom);
+        }
+        // Phones reserve more room at the bottom for platform UI, so put the text above the image.
+        int top = Math.Min(Qa.QaEngine.SafeZone.Top, canvas.Height / 3);
+        return (top, (top + height + 3) & ~3);
+    }
+
     static void EventsHeader(StringBuilder sb)
     {
         sb.AppendLine();
@@ -553,11 +570,19 @@ public static partial class AssWriter
     {
         if (card.IsPause)
         {
-            // the measured cards: centred, static (they appear with the cut), no tilt, no pop; over an image, lower as with the pop card
             int px = p.Telop.Caption.FontPx;
-            int pfit = FitFontSize(card.Text, px, 0, plan.Canvas.Width, g.MarginR, language: plan.Language, marginL: g.MarginL);
-            int px0 = (g.MarginL + plan.Canvas.Width - g.MarginR) / 2, py = (int)(plan.Canvas.Height * (card.Path != null ? 0.62 : 0.5));
-            return $@"Dialogue: {layer},{Time(s)},{Time(e)},CardPause,,0,0,0,,{{\an5\pos({px0},{py}){(pfit < px ? $@"\fs{pfit}" : "")}}}{Escape(card.Text)}";
+            int x0 = (g.MarginL + plan.Canvas.Width - g.MarginR) / 2, y0 = plan.Canvas.Height / 2;
+            int outline = 0, maxPx = px;
+            if (HasPauseCaptionBand(card))
+            {
+                var (top, bottom) = PauseCaptionBand(plan.Canvas);
+                y0 = (top + bottom) / 2;
+                maxPx = Math.Min(px, Math.Max(1, (bottom - top) * 2 / 3));
+                outline = Math.Max(2, maxPx / 16);
+            }
+            int pfit = FitFontSize(card.Text, maxPx, outline, plan.Canvas.Width, g.MarginR, language: plan.Language, marginL: g.MarginL);
+            string border = outline > 0 ? $@"\3c&HFFFFFF&\bord{Math.Max(2, pfit / 16)}" : "";
+            return $@"Dialogue: {layer},{Time(s)},{Time(e)},CardPause,,0,0,0,,{{\an5\pos({x0},{y0}){(pfit < px ? $@"\fs{pfit}" : "")}{border}}}{Escape(card.Text)}";
         }
         var fit = CardFontSize(card, plan.Canvas, g, plan.Language);
         int x = card.Bgm != null ? plan.Canvas.Width / 2 : (g.MarginL + plan.Canvas.Width - g.MarginR) / 2;

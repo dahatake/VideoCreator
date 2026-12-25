@@ -290,6 +290,24 @@ try {
       await page.locator('#tsukkomiStyle').scrollIntoViewIfNeeded();
       await pack.locator('summary').first().scrollIntoViewIfNeeded();
       await page.locator('[data-panel="settings"]').screenshot({ path: path.join(output, 'ja-reactions-settings.png'), animations: 'disabled' });
+
+      const pattern = page.locator('#patternList [data-job="j1"].pattern');
+      const remove = pattern.locator('.rm');
+      const confirmation = pattern.locator('.rm-confirm');
+      for (const width of [1540, 360]) {
+        await page.setViewportSize({ width, height: 1100 });
+        await remove.click();
+        const bounds = await confirmation.evaluate(panel => ({
+          panel: panel.getBoundingClientRect().toJSON(),
+          confirm: panel.querySelector('.rm-ok').getBoundingClientRect().toJSON(),
+          cancel: panel.querySelector('.rm-cancel').getBoundingClientRect().toJSON(),
+        }));
+        assert.ok(Math.abs(bounds.cancel.right - bounds.panel.right) <= 1, `delete actions are right-aligned at ${width}px`);
+        assert.ok(bounds.confirm.left >= bounds.panel.left - 1 && bounds.cancel.right <= width, `delete actions fit at ${width}px`);
+        await confirmation.locator('.rm-cancel').click();
+        assert.equal(await confirmation.isHidden(), true, 'cancelling closes the confirmation');
+      }
+      await page.setViewportSize({ width: 1540, height: 1100 });
     }
     await screenshot(`${locale}-project`);
     assert.ok((await page.locator('.asset').textContent()).includes('USER 日本語.mp4'), 'uploaded filename preserved');

@@ -193,6 +193,7 @@ a.step:hover, a.step:focus-visible { background: var(--colorNeutralBackground1Ho
 .pattern-bar .pat.off { opacity: .55; }
 .pattern { display: grid; grid-template-columns: 1fr auto; gap: var(--s8) var(--s16); align-items: center; padding: var(--s12) 0; border-top: 1px solid var(--colorNeutralStroke2); }
 .pattern:first-child { border-top: 0; }
+.pattern > .rm-confirm > .row { justify-content: flex-end; }
 
 main { padding: var(--s24); width: 100%; margin: 0 auto; outline: none; }
 .grid { display: grid; gap: var(--s16); }

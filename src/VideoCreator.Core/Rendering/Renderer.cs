@@ -479,6 +479,19 @@ public sealed partial class Renderer(FFmpeg ff)
                           $"[if{j}]scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[iff{j}];[ibb{j}][iff{j}]overlay=(W-w)/2:(H-h)/2,setsar=1{fix}[iv{j}];");
             return;
         }
+        if (AssWriter.HasPauseCaptionBand(ins))
+        {
+            var (textTop, textBottom) = AssWriter.PauseCaptionBand(plan.Canvas);
+            int scale = half ? 2 : 1;
+            int pictureY = plan.Canvas.IsLandscape ? 0 : textBottom / scale;
+            int pictureH = plan.Canvas.IsLandscape ? textTop / scale : H - pictureY;
+            int k = inp.Index["ins:" + ins.Id];
+            g.Append($"color=c=0x{PausePaper}:s={W}x{H}:r={fps}:d={D}[pb{j}];" +
+                     $"[{k}:v]trim=duration={D},setpts=PTS-STARTPTS,fps={fps},format=rgba," +
+                     $"scale={W}:{pictureH}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1[pi{j}];" +
+                     $"[pb{j}][pi{j}]overlay=(W-w)/2:{pictureY}+({pictureH}-h)/2:eof_action=repeat,setsar=1{fix}[iv{j}];");
+            return;
+        }
         // freeze source: the clip just before the card (or the first frame of the next one when the card opens the video)
         int prev = seq.Take(s).Where(x => x.Insert == null).Select(x => x.Clip).DefaultIfEmpty(-1).Last();
         int ci = prev >= 0 ? prev : seq.Skip(s).Where(x => x.Insert == null).Select(x => x.Clip).DefaultIfEmpty(-1).First();
