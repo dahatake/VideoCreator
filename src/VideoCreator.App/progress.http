@@ -1,6 +1,11 @@
 @baseUrl = http://127.0.0.1:8765
 @editplanId = replace-with-editplan-id
 @renderId = replace-with-render-id
+@jobId = replace-with-job-id
+
+### A series can have first_preview_id (/api/media/{id}) before its status is ready.
+GET {{baseUrl}}/api/jobs/{{jobId}}
+X-VideoCreator: 1
 
 ### Re-preview progress (measured from ffmpeg -progress). Returns {"running":false,"progress":0} when no preview is rendering.
 GET {{baseUrl}}/api/editplans/{{editplanId}}/preview/progress

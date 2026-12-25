@@ -845,7 +845,6 @@ Store each QAResult with its `plan_hash` and stage.
 | H-09 |H|Rights|Every asset confirmation|DB|plan|
 | H-10 |H|Masking if configured|No target in text/cards,all transcript occurrences beeped|Plan/transcript|plan|
 | H-11 |H|Grounding|②④⑥names/numbers linked in-range word IDs,TEL12a–c|Normalized plan/transcript|plan|
-| S-01 |S|Subtitle speed|①≤6CPS,unresolved TEL02 remainder|ASS|plan|
 | S-02 |S|Line length|≤14full-width,half=.5;subtitle cap also preset/render width|ASS|plan|
 | S-03 |S|Hook|Speech/peak/motion≤2s|ASR/signals|plan|
 | S-04 |S|Minimum shot|Preset minimum|Plan|plan|

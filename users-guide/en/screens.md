@@ -299,6 +299,8 @@ What each numbered callout does:
 
 Leaving the screen does not stop server work. Running and paused jobs from every project can be checked and controlled under **Running jobs** at the top of the page. On failure/cancel, read reasons and Return to project to fix conditions.
 
+For a series, you can play the first episode here as soon as its preview is ready. Only playback is available until all episodes are ready. Playback continues when the last preview finishes; select **Review & edit** to edit, approve, or export.
+
 ## 4. Review & edit: candidate list and series
 
 Step bar “3 Review & edit” list (`#/job/{id}`; heading “Review & edit (N candidates)”, or “Series (N)”). The former Candidates step is merged here: compare candidates, review and approve each video, and export approved videos from this screen.

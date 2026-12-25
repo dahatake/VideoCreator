@@ -104,6 +104,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
 
     public void EnqueueJob(Job job)
     {
+        job = job with { FirstPreviewId = null };
         store.Atomic(() =>
         {
             var work = new JobWork();
@@ -176,7 +177,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     // Called inside store.Atomic.
     void MarkCancelled(Job job)
     {
-        store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Cancelled, Message = CancelledMessage, FinishedAt = DateTimeOffset.UtcNow });
+        store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Cancelled, Message = CancelledMessage, FinishedAt = DateTimeOffset.UtcNow, FirstPreviewId = null });
         _paused.TryRemove(job.Id, out _);
         events.Publish(new JobUpdate(job.Id, JobStatus.Cancelled, job.Progress, CancelledMessage));
     }
@@ -186,7 +187,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
     {
         store.Put(Kinds.Job, job.Id, job.ProjectId, job with { Status = JobStatus.Paused, Message = PausedMessage });
         _paused[job.Id] = 0;
-        events.Publish(new JobUpdate(job.Id, JobStatus.Paused, job.Progress, PausedMessage));
+        events.Publish(new JobUpdate(job.Id, JobStatus.Paused, job.Progress, PausedMessage, FirstPreviewId: job.FirstPreviewId));
     }
 
     // Called inside store.Atomic so a terminal transition cannot race cancellation or a replacement work item.
@@ -251,16 +252,40 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                 var baseName = request.FileNameTemplate == null ? PipelineRunner.ExportBaseName(project, plan, rank) : null;
                 var report = new Media.SyncProgress<(double Progress, string Step)>(p =>
                     Exports[renderId] = Exports[renderId] with { Progress = Math.Round(Math.Max(Exports[renderId].Progress ?? 0, 0.95 * p.Progress), 4), Step = p.Step });
-                // the video and every other file are made in the export's staging folder and published together by CommitExport
-                render = await runner.RenderAsync(plan, preview: false, ct, baseName, renderId, report, patternName);
                 var cand = plan.Provenance.CandidateId is string cid ? store.Get<Candidate>(Kinds.Candidate, cid) : null;
-                string? fileTitle = null;
-                if (cand != null)
+                using var prepStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                Task<(string Markdown, string? Title, Planning.PostKit Post)>? posting = null;
+                async Task<(string, string?, Planning.PostKit)> PreparePostingAsync(Candidate candidate)
                 {
-                    Exports[renderId] = Exports[renderId] with { Progress = 0.95, Step = "投稿用のタイトル・説明文の案を作っています" };
-                    var (md, title) = await runner.MetadataAsync(cand, plan, ct, includeFileTitle: true);
+                    var (markdown, title) = await runner.MetadataAsync(candidate, plan, prepStop.Token, includeFileTitle: true);
+                    prepStop.Token.ThrowIfCancellationRequested();
+                    var post = await runner.PostKitAsync(candidate, plan, prepStop.Token);
+                    return (markdown, title, post);
+                }
+                try
+                {
+                    // Text needs only the approved plan. Images and files still wait for the checked video.
+                    render = await runner.RenderAsync(plan, preview: false, ct, baseName, renderId, report, patternName,
+                        exportPreflightPassed: cand == null ? null : () => posting = PreparePostingAsync(cand));
+                }
+                finally
+                {
+                    // Do not leave a posting task running after the render fails or is stopped.
+                    if (render == null && posting != null)
+                    {
+                        await prepStop.CancelAsync();
+                        try { await posting; }
+                        catch (OperationCanceledException) when (prepStop.IsCancellationRequested) { }
+                        catch (Exception ex) { log.LogWarning(ex, "posting text preparation for export {Render} also failed", renderId); }
+                    }
+                }
+                string? fileTitle = null;
+                if (posting != null)
+                {
+                    if (!posting.IsCompleted)
+                        Exports[renderId] = Exports[renderId] with { Progress = 0.95, Step = "投稿用のタイトル・説明文の案を作っています" };
+                    var (md, title, post) = await posting;
                     fileTitle = title;
-                    var post = await runner.PostKitAsync(cand, plan, ct);
                     Exports[renderId] = Exports[renderId] with { Progress = 0.97, Step = "投稿用の成果物を作っています（設定時は Viva Engage 画像も生成します）" };
                     render = await runner.EngageImageAsync(render, plan, post, ct);
                     var mdFile = Path.ChangeExtension(render.Path, ".metadata.md");
@@ -272,6 +297,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
                     log.LogWarning("export {Render} has no usable content title", renderId);
                 var formattedStem = request.FileNameTemplate is { } format ? ExportFileName.Stem(format, project, plan, fileTitle) : null;
                 render = render with { Subtitle = fileTitle };
+                ct.ThrowIfCancellationRequested();
                 // the record and the removal of the queue entry are one transaction: a crash never leaves a finished export queued (it would render again)
                 render = runner.CommitExport(render, plan, formattedStem ?? baseName ?? renderId, patternName, renderId,
                     fileTitle: formattedStem == null && request.IncludeTitle ? fileTitle : null, rank: rank, useTemplate: formattedStem != null);
@@ -415,7 +441,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
         if (job == null) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, work.Cancellation.Token);
         var ct = linked.Token;
-        DateTime lastPut = default; string? lastKey = null;
+        DateTime lastPut = default; string? lastKey = null; string? lastPreview = null;
         // synchronous + in order (Progress<T> would post to the thread pool and could show an older value last)
         var progress = new Media.SyncProgress<JobUpdate>(u =>
         {
@@ -423,12 +449,12 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             {
                 if (!_running.TryGetValue(jobId, out var current) || !ReferenceEquals(current, work) || work.CancelRequested || work.PauseRequested) return false;
                 var key = $"{u.Stage}|{u.Message}";
-                if (key != lastKey || DateTime.UtcNow - lastPut > TimeSpan.FromSeconds(1))
+                if (key != lastKey || u.FirstPreviewId != lastPreview || DateTime.UtcNow - lastPut > TimeSpan.FromSeconds(1))
                 {
                     var cur = store.Get<Job>(Kinds.Job, jobId);
                     if (cur == null || Finished(cur.Status) || cur.Status == JobStatus.Paused) return false;
-                    store.Put(Kinds.Job, jobId, cur.ProjectId, cur with { Status = u.Stage, Progress = u.Progress, Message = u.Message });
-                    lastKey = key; lastPut = DateTime.UtcNow;
+                    store.Put(Kinds.Job, jobId, cur.ProjectId, cur with { Status = u.Stage, Progress = u.Progress, Message = u.Message, FirstPreviewId = u.FirstPreviewId });
+                    lastKey = key; lastPut = DateTime.UtcNow; lastPreview = u.FirstPreviewId;
                 }
                 events.Publish(u);
                 return true;
@@ -441,10 +467,10 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             done = done with { FinishedAt = DateTimeOffset.UtcNow };
             store.Atomic(() =>
             {
-                if (work.CancelRequested) throw new OperationCanceledException(work.Cancellation.Token);
+                if (work.CancelRequested || work.PauseRequested) throw new OperationCanceledException(work.Cancellation.Token);
                 store.Put(Kinds.Job, job.Id, job.ProjectId, done);
                 RemoveRunning(jobId, work);
-                events.Publish(new JobUpdate(job.Id, JobStatus.Ready, 1, done.Message));
+                events.Publish(new JobUpdate(job.Id, JobStatus.Ready, 1, done.Message, FirstPreviewId: done.FirstPreviewId));
                 return true;
             });
         }
@@ -475,7 +501,7 @@ public sealed class JobQueue(Store store, Func<PipelineRunner> runnerFactory, Jo
             {
                 if (store.Get<Job>(Kinds.Job, jobId) is Job cur)
                 {
-                    store.Put(Kinds.Job, cur.Id, cur.ProjectId, cur with { Status = JobStatus.Failed, ErrorCode = code, Message = ex.Message, FinishedAt = DateTimeOffset.UtcNow });
+                    store.Put(Kinds.Job, cur.Id, cur.ProjectId, cur with { Status = JobStatus.Failed, ErrorCode = code, Message = ex.Message, FinishedAt = DateTimeOffset.UtcNow, FirstPreviewId = null });
                     RemoveRunning(jobId, work);
                     events.Publish(new JobUpdate(cur.Id, JobStatus.Failed, cur.Progress, ex.Message));
                 }

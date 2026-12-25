@@ -217,6 +217,12 @@ public static class Api
         };
     }
 
+    static bool SeriesNotReady(Job? job) =>
+        job is { Options.IsSeries: true, Status: not (JobStatus.Ready or JobStatus.Done) };
+
+    static IResult SeriesNotReadyError() =>
+        Error(409, "E-JOB-NOT-READY", "全話のプレビューが完成してから承認・書き出しができます");
+
     static IResult Error(int status, string code, string message, object? detail = null) =>
         Results.Json(new { error = new { code, message, detail } }, Json.Options, statusCode: status);
 
@@ -1118,7 +1124,9 @@ public static class Api
         // ---- jobs (FR-SEL, SSE) ----
         api.MapPost("/projects/{id}/jobs", (Runtime rt, JobQueue q, string id, StartJob req) => StartGeneration(rt, q, id, req.PresetIds, req.Instruction, [], req.Options,
             req.DerivedFromJobId != null && rt.Store.Get<Job>(Kinds.Job, req.DerivedFromJobId)?.ProjectId == id ? req.DerivedFromJobId : null));
-        api.MapGet("/jobs/{jobId}", (Runtime rt, string jobId) => rt.Store.Get<Job>(Kinds.Job, jobId) is Job j ? Results.Json(j, Json.Options) : Error(404, "E-NOT-FOUND", "ジョブがありません"));
+        api.MapGet("/jobs/{jobId}", (Runtime rt, string jobId) => rt.Store.Get<Job>(Kinds.Job, jobId) is Job j ? Results.Json(j, Json.Options) : Error(404, "E-NOT-FOUND", "ジョブがありません"))
+            .WithSummary("Get the generation job, including its first playable series preview when available")
+            .Produces<Job>().Produces(StatusCodes.Status404NotFound);
         api.MapPost("/jobs/{jobId}/cancel", (JobQueue q, string jobId) => q.Cancel(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"))
             .WithSummary("Cancel a queued, running or paused generation job");
         api.MapPost("/jobs/{jobId}/pause", (JobQueue q, string jobId) => q.Pause(jobId) ? Results.Accepted() : Error(409, "E-NOT-RUNNING", "実行中ではありません"))
@@ -1150,7 +1158,7 @@ public static class Api
             ctx.Response.Headers.CacheControl = "no-cache";
             if (rt.Store.Get<Job>(Kinds.Job, jobId) is Job j && j.Status is JobStatus.Ready or JobStatus.Failed or JobStatus.Cancelled or JobStatus.Done)
             {
-                await ctx.Response.WriteAsync($"data: {Json.Serialize(new JobUpdate(j.Id, j.Status, j.Progress, j.Message))}\n\n", ct);
+                await ctx.Response.WriteAsync($"data: {Json.Serialize(new JobUpdate(j.Id, j.Status, j.Progress, j.Message, FirstPreviewId: j.FirstPreviewId))}\n\n", ct);
                 return;
             }
             var (sid, reader) = ev.Subscribe(jobId);
@@ -1160,7 +1168,7 @@ public static class Api
                 // in between is not missed) and keep listening for the resume
                 if (rt.Store.Get<Job>(Kinds.Job, jobId) is { Status: JobStatus.Paused } p)
                 {
-                    await ctx.Response.WriteAsync($"data: {Json.Serialize(new JobUpdate(p.Id, p.Status, p.Progress, p.Message))}\n\n", ct);
+                    await ctx.Response.WriteAsync($"data: {Json.Serialize(new JobUpdate(p.Id, p.Status, p.Progress, p.Message, FirstPreviewId: p.FirstPreviewId))}\n\n", ct);
                     await ctx.Response.Body.FlushAsync(ct);
                 }
                 await foreach (var u in reader.ReadAllAsync(ct))
@@ -1203,6 +1211,7 @@ public static class Api
         {
             var c = rt.Store.Get<Candidate>(Kinds.Candidate, id);
             if (c == null || !rt.Store.Ids(Kinds.Candidate, jobId).Contains(id)) return Error(404, "E-NOT-FOUND", "候補がありません");
+            if (SeriesNotReady(rt.Store.Get<Job>(Kinds.Job, jobId))) return SeriesNotReadyError();
             var plan = c.EditPlanId is string ep ? rt.Store.Get<EditPlan>(Kinds.EditPlan, ep) : null;
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
             if (q.ActiveExport(plan.EditplanId) != null) return StaleError();
@@ -1218,7 +1227,9 @@ public static class Api
         })).WithSummary("Approve (bound to the current edit plan) or withdraw the approval of a candidate");
         api.MapPost("/jobs/{jobId}/exports", (Runtime rt, JobQueue q, HttpContext ctx, string jobId, BatchExportRequest req) => rt.Store.Atomic<IResult>(() =>
         {
-            if (rt.Store.Get<Job>(Kinds.Job, jobId) == null) return Error(404, "E-NOT-FOUND", "ジョブがありません");
+            var job = rt.Store.Get<Job>(Kinds.Job, jobId);
+            if (job == null) return Error(404, "E-NOT-FOUND", "ジョブがありません");
+            if (SeriesNotReady(job)) return SeriesNotReadyError();
             var ids = (req.CandidateIds ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
             if (ids.Count == 0) return Error(422, "E-VALIDATION", "書き出す候補を1つ以上選んでください");
             var all = rt.Store.List<Candidate>(Kinds.Candidate, jobId).ToDictionary(c => c.Id);
@@ -1586,6 +1597,7 @@ public static class Api
         {
             var plan = rt.Store.Get<EditPlan>(Kinds.EditPlan, id);
             if (plan == null) return Error(404, "E-NOT-FOUND", "編集計画がありません");
+            if (plan.Provenance.JobId is { } jobId && SeriesNotReady(rt.Store.Get<Job>(Kinds.Job, jobId))) return SeriesNotReadyError();
             var candidate = plan.Provenance.CandidateId is { } cId ? rt.Store.Get<Candidate>(Kinds.Candidate, cId) : null;
             if (candidate?.Approval == null) return Error(409, "E-NOT-APPROVED", "内容を確認し、候補を承認してから書き出してください");
             if (candidate.Approval.PlanHash != EditPlanFingerprint.Of(plan)) return StaleError();

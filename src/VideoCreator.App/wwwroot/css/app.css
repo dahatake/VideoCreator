@@ -236,7 +236,16 @@ body.fit .col-body { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1
 body.fit .fit-top.all-collapsed { height: auto; min-height: 0; }
 body.fit .fit-top.all-collapsed .cols-steps { flex: none; }
 @media (max-width: 900px) { .cols-2 { grid-template-columns: 1fr; } }
-.cols-review { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+.cols-review {
+  --audio-col: minmax(0, 1fr);
+  --qa-col: minmax(0, 1fr);
+  --telop-col: minmax(0, 1fr);
+  grid-template-columns: var(--audio-col) var(--qa-col) var(--telop-col);
+  align-items: start;
+}
+.cols-review:has(> .audio-panel:not([open])) { --audio-col: max-content; }
+.cols-review:has(> .qa-panel:not([open])) { --qa-col: max-content; }
+.cols-review:has(> .telop-panel:not([open])) { --telop-col: max-content; }
 .review-panel { min-width: 0; overflow-wrap: anywhere; }
 .review-panel:not([open]) { padding-block: var(--s8); }
 .review-panel[open] > summary { margin-bottom: var(--s12); }

@@ -25,6 +25,7 @@ Use the `VideoCreator` section of [appsettings.json](../../src/VideoCreator.App/
 | FfmpegBin / FontsDir / PresetsDir | If unset, searches ancestor repository tools etc. |
 | FaceModel / UpscaleModel | If unset, tools UltraFace / Real-ESRGAN |
 | LocalOnly | `false`; `true` forces LLM off, not ASR |
+| SeriesPreviewConcurrency | `1` (sequential). To compare, start the app with `VideoCreator__SeriesPreviewConcurrency=2`. Episode 1 still runs on its own; up to two later episodes run at once |
 | Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`; ASR is enabled when the provider is azure and a Microsoft Foundry connection exists (same destination and sign-in as Foundry; there is no separate endpoint setting. `Asr.Endpoint` is a verification-only override that pins the destination and is not set normally). For app generation, project `language` overrides Locale. |
 | Llm.TenantId | Azure Identity default if unset; tenant for Entra ID. The UI-saved connection takes precedence |
 | Llm.Provider | `azure-openai`: `azure-openai` / `copilot` / `none` |
@@ -46,6 +47,8 @@ dotnet run --project src\VideoCreator.App -c Release
 ```
 
 Variables apply to that PowerShell process and its children; reset in a new terminal. `VideoCreator__Asr__Provider=none` disables ASR for screen inspection, not normal subtitle generation.
+
+To compare modes, generate a series of at least three episodes with the same source, settings and cache conditions at `1` and `2`, then compare total preview time (`stage_seconds.preview` on the job, in seconds). Speedup depends on the PC's load, so the default remains `1`. Final exports still run in order. Only posting text preparation overlaps video processing; image generation and publication wait for the video to pass automatic checks.
 
 ## Setting lifetimes
 
@@ -114,13 +117,13 @@ Variables apply to that PowerShell process and its children; reset in a new term
 | BrandKit | GET / PUT / DELETE `/brandkit` | Shared registration; PUT paths, rights_confirmed, card_sec, upscale |
 | BrandKit | POST `/brandkit/enhance` | Start enhancement of registered clips (202) |
 | Generation | POST `/projects/{id}/jobs` | preset_ids, instruction, options, optional derived_from_job_id; 202 `{job_id, cost, companion_job_id, job_ids}` |
-| Job | GET `/jobs/{id}` | State, candidate IDs, warnings |
+| Job | GET `/jobs/{id}` | State, candidate IDs, warnings; `first_preview_id` once the first series episode is ready |
 | Job | DELETE `/jobs/{id}` | Delete a pattern (job) with its candidates, edit plans and exports; 409 `E-JOB-BUSY` while generating or exporting |
 | Job | POST `/jobs/{id}/cancel` | 202 means accepted. Queued and paused jobs cancel immediately; running jobs become `cancelled` after stopping (check GET/SSE). |
 | Job | POST `/jobs/{id}/pause`, POST `/jobs/{id}/resume` | Pause (a queued job leaves the line; a running one stops at its next safe point and becomes `paused`; kept across restarts) / put back in line (finished steps are reused). 202; otherwise 409 `E-NOT-RUNNING` / `E-NOT-PAUSED` |
-| Job | GET `/jobs/{id}/events` | SSE/EventSource stage/progress |
+| Job | GET `/jobs/{id}/events` | SSE/EventSource stage/progress; `first_preview_id` when episode 1 becomes playable |
 | Candidates | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, preview_stale, approval, export, final_render_id, final_render_stale |
-| Approval | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`; false revokes |
+| Approval | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`; false revokes. For a series, approval and export both return 409 `E-JOB-NOT-READY` until all episodes are ready |
 | Batch | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}` (`pattern_names` is optional: names the destination pattern folder with the on-screen display name; omitted or invalid names fall back to the preset name); 202 after all validated. Any invalid candidate starts nothing; returns first applicable single-export code (`E-NOT-APPROVED`, `E-PLAN-STALE`, 422 `E-IMAGE-CONFIG`, 422 `E-QA-HARDFAIL`, `E-EXPORT-BUSY`) plus per-candidate `code` / `reason` |
 | Regeneration | POST `/jobs/{id}/regenerate` | instruction, exclude_candidate_ids; reselect excluding prior candidates |
 | Edit | GET / PATCH `/editplans/{id}` | Plan/plan QA; edit with ops |

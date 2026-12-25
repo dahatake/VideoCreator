@@ -1102,6 +1102,8 @@ public sealed record Job
     public JobOptions Options { get; init; } = new();
     public List<string> ExcludeCandidateIds { get; init; } = [];
     public List<string> CandidateIds { get; init; } = [];
+    /// <summary>Completed first series preview for playback before the series is ready to edit or export.</summary>
+    public string? FirstPreviewId { get; init; }
     /// <summary>The job this one was made from ("別の候補を出す" / "この設定で作り直す"); informational, survives the parent's deletion.</summary>
     public string? DerivedFromJobId { get; init; }
     /// <summary>The other job started by the same request: a short (Preset.Short) made together with another template, and vice versa.</summary>

@@ -15,6 +15,7 @@ using VideoCreator.Models;
 using VideoCreator.Pipeline;
 using VideoCreator.Planning;
 using VideoCreator.Rendering;
+using VideoCreator.Selection;
 using VideoCreator.Storage;
 
 namespace VideoCreator.Tests;
@@ -579,6 +580,62 @@ public sealed class ProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task Series_preview_scheduler_finishes_first_episode_before_using_two_slots()
+    {
+        var started = System.Threading.Channels.Channel.CreateUnbounded<int>();
+        var release = Enumerable.Range(0, 5).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var run = PipelineRunner.RenderPreviewsAsync(release.Length, 2, async (i, token) =>
+        {
+            started.Writer.TryWrite(i);
+            await release[i].Task.WaitAsync(token);
+        }, timeout.Token);
+
+        Assert.Equal(0, await started.Reader.ReadAsync(timeout.Token));
+        Assert.False(started.Reader.TryRead(out _));
+        release[0].SetResult();
+        var second = await started.Reader.ReadAsync(timeout.Token);
+        var third = await started.Reader.ReadAsync(timeout.Token);
+        Assert.Equal(new[] { 1, 2 }, new[] { second, third }.Order());
+        Assert.False(started.Reader.TryRead(out _));
+        release[third].SetResult();
+        var fourth = await started.Reader.ReadAsync(timeout.Token);
+        Assert.InRange(fourth, 3, 4);
+        Assert.False(started.Reader.TryRead(out _));
+        release[fourth].SetResult();
+        Assert.Equal(7 - fourth, await started.Reader.ReadAsync(timeout.Token));
+        release[7 - fourth].SetResult();
+        release[second].SetResult();
+        await run;
+    }
+
+    [Fact]
+    public async Task Series_preview_scheduler_cancels_and_awaits_the_other_slot_on_failure()
+    {
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        bool drained = false;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PipelineRunner.RenderPreviewsAsync(3, 2, async (i, token) =>
+            {
+                if (i == 0) return;
+                if (i == 1)
+                {
+                    await bothStarted.Task.WaitAsync(token);
+                    throw new InvalidOperationException("preview failed");
+                }
+                bothStarted.SetResult();
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+                finally { drained = true; }
+            }, timeout.Token));
+        Assert.Equal("preview failed", error.Message);
+        Assert.True(drained);
+        Assert.False(timeout.IsCancellationRequested);
+    }
+
+    [Fact]
     public async Task Generation_job_reports_overall_and_measured_sub_task_progress()
     {
         var (store, project, _) = await SetupAsync();
@@ -630,7 +687,7 @@ public sealed class ProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task Export_status_exposes_measured_progress_until_done()
+    public async Task Export_renders_with_posting_text_pending_but_publishes_only_after_both_finish()
     {
         var (store, project, asset) = await SetupAsync();
         using var _s = store;
@@ -640,29 +697,64 @@ public sealed class ProgressTests : IDisposable
         {
             EditplanId = "ep_pg", ProjectId = project.Id, Preset = p.Ref, Timeline = res.Clips,
             Audio = new AudioSpec { Master = asset.Id },
+            Provenance = new() { CandidateId = "c_pg" },
         };
+        store.Put(Kinds.Candidate, "c_pg", null, new Candidate { Id = "c_pg", Headline = "見どころ", Segments = [new(74, 103)] });
         store.Put(Kinds.EditPlan, plan.EditplanId, project.Id, plan);
-        var q = new JobQueue(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data }), new JobEvents(), NullLogger<JobQueue>.Instance);
+        var cache = Path.Combine(Data, "cache", asset.Sha256[..16]);
+        Directory.CreateDirectory(cache);
+        await File.WriteAllTextAsync(Path.Combine(cache, "transcript_fixture.json"), Json.Serialize(tr), Ct);
+        var llm = new PendingPostingModel();
+        var q = new JobQueue(store, () => new PipelineRunner(new PipelineServices { Ff = Ff, Store = store, Presets = Fixtures.Presets, DataDir = Data, Llm = llm }), new JobEvents(), NullLogger<JobQueue>.Instance);
         await q.StartAsync(Ct);
         var seen = new List<(double Progress, string? Step)>();
+        const string id = "r_pg00000001";
         try
         {
-            q.EnqueueExport("r_pg00000001", plan, 1);
+            q.EnqueueExport(id, plan, 1);
+            await llm.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             var until = DateTime.UtcNow.AddMinutes(3);
-            while (q.Exports["r_pg00000001"].State is "queued" or "rendering" && DateTime.UtcNow < until)
+            while (q.Exports[id] is { State: "queued" or "rendering" } st && DateTime.UtcNow < until)
             {
-                if (q.Exports["r_pg00000001"] is { State: "rendering", Progress: double v } st) seen.Add((v, st.Step));
+                if (st.Progress is double v) seen.Add((v, st.Step));
+                if (st.Step == "投稿用のタイトル・説明文の案を作っています")
+                {
+                    Assert.Null(store.Get<Render>(Kinds.Render, id));
+                    Assert.True(Directory.Exists(PipelineRunner.StagingDirectory(project, id)));
+                    Assert.False(Directory.Exists(PipelineRunner.ExportDirectory(project, p)));
+                    llm.Release.TrySetResult();
+                }
                 await Task.Delay(50, Ct);
             }
         }
         finally { await q.StopAsync(CancellationToken.None); }
-        var fin = q.Exports["r_pg00000001"];
+        var fin = q.Exports[id];
         Assert.True(fin.State == "done", $"{fin.State}: {fin.ErrorCode} {fin.Message}");
         Assert.Equal(1.0, fin.Progress);
         Assert.Equal(seen.Select(x => x.Progress).Order(), seen.Select(x => x.Progress));
         Assert.Contains(seen, x => x.Progress is > 0.05 and < 0.85);
         Assert.Contains(seen, x => x.Step?.Contains("2 パス") == true);
         Assert.True(seen.Select(x => x.Progress).Distinct().Count() >= 3, string.Join(", ", seen.Select(x => x.Progress).Distinct()));
+        Assert.All(store.Get<Render>(Kinds.Render, id)!.Outputs.Values, path => Assert.True(File.Exists(path)));
+    }
+
+    sealed class PendingPostingModel : IHighlightSelector
+    {
+        public string Name => "fixture";
+        public string Model => "fixture";
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<LlmResult> SelectAsync(string system, string user, CancellationToken ct) => throw new NotSupportedException();
+        public async Task<string> CompleteJsonAsync(string system, string user, string schemaName, string wireSchema, CancellationToken ct)
+        {
+            if (schemaName == "post_metadata")
+            {
+                Started.TrySetResult();
+                await Release.Task.WaitAsync(ct);
+                return """{"titles":[],"description":"","hashtags":[]}""";
+            }
+            return "{}";
+        }
     }
 
     [Fact]

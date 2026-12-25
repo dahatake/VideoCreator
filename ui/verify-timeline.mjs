@@ -53,7 +53,6 @@ const plan = {
 };
 // what QaEngine reports: item times on the rendered file (InsertMap.ToFinal)
 const qa = [
-  { check_id: 'S-01', status: 'warn', message: '字幕速度', measured: '8cps', threshold: '6cps', items: [{ target: 't2', kind: 'telop', detail: 't2 8cps', start: 5, end: 6 }] },
   { check_id: 'H-08', status: 'fail', message: '未承認テロップ', measured: '2', threshold: '0',
     items: [{ target: 'e1', kind: 'telop', detail: '未承認', start: 26, end: 27 }, { target: 'card1', kind: 'insert', detail: '未承認' }] },
   { check_id: 'H-01', status: 'pass', message: '尺', measured: '35', threshold: 'range' },
@@ -251,7 +250,6 @@ try {
   check(clips.length === 1 && near(clips[0].start, 15) && near(clips[0].end, 25), 'Cut c2 (body 10–20) plays after the card, at 15–25 s');
   check(find(g, 'clip:c3', 'tl-v2').length === 1, 'The inset clip is on V2');
   check(near(find(g, 'insert:card2')[0].start, 25) && find(g, 'insert:card2')[0].cls.includes('notch'), 'A disabled card is a notch at its position, taking no time');
-  const qaT2 = g.items.find(i => i.key === 'qa:S-01:0'), t2 = find(g, 'telop:t2')[0];
   check(near(qaT2.start, t2.start, 0.01), 'The server-reported finding time lines up with its telop block');
   check(find(g, 'telop:t1')[0].top !== t2.top, 'Overlapping captions are stacked in separate rows');
   check(find(g, 'telop:t5')[0].cls.includes(' off'), 'A hidden caption is drawn dimmed');
@@ -289,7 +287,6 @@ try {
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => document.querySelector('#inspector .insp-text')?.value === '重なる字幕');
   check(await page.locator('.tl-item[data-key="telop:t2"]').evaluate(el => el === document.activeElement), 'Arrow keys move along the track and the inspector follows');
-  check((await page.locator('#inspector .insp-findings').textContent()).includes('S-01'), 'Inspector lists the findings for the selected telop');
   const scrollBefore = await page.evaluate(() => scrollY);
   await page.locator('.tl-item[data-key="qa:H-08:0"]').click();
   await page.waitForFunction(() => document.querySelector('.tl-item[data-key="telop:e1"]')?.classList.contains('selected'));
@@ -416,7 +413,6 @@ try {
   plan.today_agenda = Array.from({ length: 10 }, (_, n) => ({ title: `Chapter ${n}`, start: n * 60 }));
   plan.audio.sfx = Array.from({ length: 112 }, (_, n) => ({ kind: 'pop', t: 1 + n * 0.03, gain_db: 0 }));
   plan.audio.bgm_cues = [];
-  qa.splice(0, qa.length, { check_id: 'S-01', status: 'warn', message: 'Dense warnings', items:
     Array.from({ length: 160 }, (_, n) => ({ kind: 'telop', target: `dense${n}`, start: 1 + n * 0.02, end: 1.01 + n * 0.02 })) });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.reload();

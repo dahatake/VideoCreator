@@ -105,6 +105,36 @@ public sealed class ApprovalExportTests : IAsyncLifetime
     static string? Code(JsonElement body) => body.GetProperty("error").GetProperty("code").GetString();
 
     [Fact]
+    public async Task A_series_with_one_playable_preview_cannot_be_approved_or_exported_yet()
+    {
+        var job = Rt.Store.Get<Job>(Kinds.Job, JobId)!;
+        var plan = Rt.Store.Get<EditPlan>(Kinds.EditPlan, "ep1")!;
+        const string preview = "r_first";
+        var asset = Rt.Store.Get<SourceAsset>(Kinds.Asset, "a1")!;
+        Rt.Store.Put(Kinds.Render, preview, plan.EditplanId, new Render { Id = preview, EditplanId = plan.EditplanId, Kind = "preview", Path = asset.Path });
+        var partial = job with { Status = JobStatus.Paused, Options = job.Options with { Parts = 3 }, FirstPreviewId = preview };
+        Rt.Store.Put(Kinds.Job, JobId, job.ProjectId, partial);
+        var saved = await _http.GetFromJsonAsync<JsonElement>($"/api/jobs/{JobId}", Ct);
+        Assert.Equal(preview, saved.GetProperty("first_preview_id").GetString());
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/media/{preview}");
+        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 127);
+        using var media = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        Assert.Equal(HttpStatusCode.PartialContent, media.StatusCode);
+        foreach (var response in new[] { await ApproveAsync("c1", true), await ExportAsync("c1"), await _http.PostAsync("/api/editplans/ep1/render", null, Ct) })
+        {
+            using (response)
+            {
+                Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                Assert.Equal("E-JOB-NOT-READY", Code(await response.Content.ReadFromJsonAsync<JsonElement>(Ct)));
+            }
+        }
+        Assert.Empty(Q.Exports);
+        Rt.Store.Put(Kinds.Job, JobId, job.ProjectId, partial with { Status = JobStatus.Ready });
+        using var approved = await ApproveAsync("c1", true);
+        approved.EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task Enabled_engage_image_is_generated_from_the_saved_post_by_the_export_queue()
     {
         var image = Path.Combine(_root, "model.png");

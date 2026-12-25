@@ -25,6 +25,7 @@
 | FfmpegBin / FontsDir / PresetsDir | 未指定时向仓库上级寻找 tools 等 |
 | FaceModel / UpscaleModel | 未指定时使用 tools 中的 UltraFace / Real-ESRGAN 模型 |
 | LocalOnly | `false`。`true` 强制不使用 LLM，但不停止 ASR |
+| SeriesPreviewConcurrency | `1`（顺序生成）。若要对比，设置 `VideoCreator__SeriesPreviewConcurrency=2` 后启动应用。第 1 集单独生成，后续最多同时生成两集 |
 | Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`。Provider 为 azure 且存在 Microsoft Foundry 连接时启用 ASR（目标和身份验证与 Foundry 相同，没有单独的 Endpoint 设置。`Asr.Endpoint` 是用于验证的固定目标覆盖项，通常不设置）。应用生成时项目 `language` 优先于 Locale |
 | Llm.TenantId | 未指定则使用 Azure Identity 默认值。Entra ID 租户；界面保存的连接优先 |
 | Llm.Provider | `azure-openai`。可选 `azure-openai` / `copilot` / `none` |
@@ -46,6 +47,8 @@ dotnet run --project src\VideoCreator.App -c Release
 ```
 
 环境变量作用于当前 PowerShell 及子进程，新终端需重新配置。若仅检查界面且也禁用 ASR，可指定 `VideoCreator__Asr__Provider=none`，但这不是正常生成字幕的使用方式。
+
+对比两种模式时，在相同素材、设置和缓存条件下，分别以 `1` 和 `2` 生成至少三集的系列，并比较预览生成总耗时（作业的 `stage_seconds.preview`，单位为秒）。是否提速取决于电脑负载，因此默认仍为 `1`。最终导出作业仍按顺序执行，仅发布文案准备与视频处理并行。生成图片和发布文件需等视频通过自动检查。
 
 ## 配置的生命周期
 
@@ -114,13 +117,13 @@ dotnet run --project src\VideoCreator.App -c Release
 | BrandKit | GET / PUT / DELETE `/brandkit` | 共享注册。PUT 带 paths、rights_confirmed、card_sec、upscale |
 | BrandKit | POST `/brandkit/enhance` | 开始提升已注册视频的画质（202） |
 | 生成 | POST `/projects/{id}/jobs` | preset_ids、instruction、options、可选 derived_from_job_id。202 `{job_id, cost, companion_job_id, job_ids}` |
-| Job | GET `/jobs/{id}` | 状态、候选 ID、警告等 |
+| Job | GET `/jobs/{id}` | 状态、候选 ID、警告等。系列第 1 集就绪后返回 `first_preview_id` |
 | Job | DELETE `/jobs/{id}` | 删除模式（作业）及其候选、编辑计划和导出。生成或导出期间返回 409 `E-JOB-BUSY` |
 | Job | POST `/jobs/{id}/cancel` | 202 表示已受理。等待中和已暂停的任务立即取消，运行中的任务停止后变为 `cancelled`（通过 GET／SSE 确认）。 |
 | Job | POST `/jobs/{id}/pause`、POST `/jobs/{id}/resume` | 暂停（等待中的任务移出队列，运行中的任务在下一个安全点停止并变为 `paused`；重启后仍保持）／重新排队（复用已完成的步骤）。202，不可时返回 409 `E-NOT-RUNNING`／`E-NOT-PAUSED` |
-| Job | GET `/jobs/{id}/events` | SSE（EventSource），stage、progress 等 |
+| Job | GET `/jobs/{id}/events` | SSE（EventSource），stage、progress 等。第 1 集可播放时发送 `first_preview_id` |
 | 候选 | GET `/jobs/{id}/candidates` | candidate、preview、preview_url、preview_stale、approval、export、final_render_id、final_render_stale |
-| 批准 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／false 撤销 |
+| 批准 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`／false 撤销。全系列就绪前批准和导出均返回 409 `E-JOB-NOT-READY` |
 | 批量 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`（`pattern_names` 可选。用界面显示名称命名导出目标的模式文件夹；省略或名称无效时使用预设名称）。全部预验证后返回 202。任一项不可导出则不启动任何操作，返回与单独导出相同的代码（`E-NOT-APPROVED`、`E-PLAN-STALE`、422 `E-IMAGE-CONFIG`、422 `E-QA-HARDFAIL`、`E-EXPORT-BUSY` 中最先遇到的），以及每个候选的 `code`、`reason` |
 | 重新生成 | POST `/jobs/{id}/regenerate` | instruction、exclude_candidate_ids，排除前次候选后重新筛选 |
 | 编辑 | GET / PATCH `/editplans/{id}` | 计划及计划 QA／通过 ops 编辑 |

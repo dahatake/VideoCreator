@@ -2,6 +2,7 @@
 // Every dynamic string is escaped with esc() before reaching innerHTML (LLM/user text is untrusted).
 import { trUi, getLanguage, setLanguage, formatDate, formatNumber, applyShell, VIDEO_LANGUAGES } from './i18n.js';
 import { serverText, localizePreset, localizeQa, jobMessage, errorMessage, libraryTrackName, shownPatternNames } from './server-i18n.js';
+import { parallelPreviewStep } from './server-resources.js';
 import { layoutSvg, layoutPanel, assetChip, assetLetter } from './layout-preview.js';
 import { initTips, helpSettingsHtml, wireHelpSettings, startTour, shouldAutoStartTour } from './help.js';
 import { wireSpeakerIntroduction } from './speaker-introduction.js';
@@ -2361,7 +2362,7 @@ async function job(jobId, showAnalysis = false) {
   const gone = routeGuard();
   const j = await api(`/api/jobs/${jobId}`);
   if (gone()) return;
-  const complete = jobReady(j);
+  let complete = jobReady(j);
   if (complete && !showAnalysis) return candidates(j);
   await saveWorkflowState(j.project_id, { step: 'job', job_id: j.id });
   if (gone()) return;
@@ -2372,7 +2373,7 @@ async function job(jobId, showAnalysis = false) {
   const analysisMode = j.options?.skip_analysis ? trUi('analysis.noneShort') : j.options?.reuse_analysis === false ? trUi('m408') : trUi('m409');
   const skeleton = (failed) => {
     main.innerHTML = `
-      <h1>${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : complete ? `${trUi('m006')} — ${trUi('m378')}` : trUi('m411')}</h1>
+      <h1 id="jobTitle">${failed ? (failed.code === 'CANCELLED' ? trUi('m380') : trUi('m379')) : complete ? `${trUi('m006')} — ${trUi('m378')}` : trUi('m411')}</h1>
       <div class="grid cols-2 job-layout">
         <section class="card">
           ${failed ? errorBar(failed) : `
@@ -2384,10 +2385,14 @@ async function job(jobId, showAnalysis = false) {
           ${failed ? '' : `<p id="jobMsg" aria-live="polite"></p>
             <div id="stepBox" class="progress-row" hidden><span id="stepLabel" class="caption"></span><fluent-progress-bar id="stepBar" max="100" aria-label="${trUi('m406')}"></fluent-progress-bar><span id="stepPct" class="caption pct"></span></div>`}
           <ol id="stages" class="job-stages" role="list">${stages.map(({ key, label }) => `<li class="stage" data-stage="${key}"><span class="dot" aria-hidden="true"></span><span>${label}</span><span class="caption stage-status"></span></li>`).join('')}</ol>
-          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>`
-            : complete ? `<fluent-anchor-button href="#/job/${esc(j.id)}" appearance="primary">${trUi('m008')}</fluent-anchor-button>`
-            : `<fluent-button id="pause">${trUi('act.pause')}</fluent-button><fluent-button id="resume" appearance="primary" hidden>${trUi('act.resume')}</fluent-button><fluent-button id="cancel">${trUi('m278')}</fluent-button>`}${companionLink(j)}</div>
+          <div class="row" style="margin-top:12px">${failed ? `<fluent-anchor-button href="#/p/${esc(j.project_id)}/settings">${trUi('m410')}</fluent-anchor-button>` : `
+            <fluent-anchor-button id="jobReview" href="#/job/${esc(j.id)}" appearance="primary" ${complete ? '' : 'hidden'}>${trUi('m008')}</fluent-anchor-button>
+            ${complete ? '' : `<fluent-button id="pause">${trUi('act.pause')}</fluent-button><fluent-button id="resume" appearance="primary" hidden>${trUi('act.resume')}</fluent-button><fluent-button id="cancel">${trUi('m278')}</fluent-button>`}`}${companionLink(j)}</div>
           ${failed || complete ? '' : '<div id="cancelMsg" role="status" aria-live="polite"></div>'}
+          ${failed || complete ? '' : `<section id="firstSeriesPreview" hidden>
+            <h2>${trUi('job.firstPreview')}</h2><p id="firstSeriesHint" class="caption">${trUi('job.firstPreviewWait')}</p>
+            <div id="firstSeriesPlayer"></div>
+          </section>`}
         </section>
         <section class="card"><h2>${trUi('m413')}</h2>
           <ul class="caption" style="line-height:20px">
@@ -2426,6 +2431,14 @@ async function job(jobId, showAnalysis = false) {
         } finally { if (btn.isConnected) btn.disabled = false; }
       });
     }
+    if (!showAnalysis) $('#jobReview')?.addEventListener('click', event => { event.preventDefault(); router(); });
+  };
+  const showFirstPreview = (id) => {
+    const panel = $('#firstSeriesPreview'), player = $('#firstSeriesPlayer');
+    if (!panel || (player.dataset.renderId ?? '') === (id ?? '')) return;
+    player.dataset.renderId = id ?? '';
+    player.innerHTML = id ? phone(`/api/media/${encodeURIComponent(id)}`) : '';
+    panel.hidden = !id;
   };
   // A paused job shows where it stopped: the stage its progress had reached, marked as paused.
   let paused = false;
@@ -2468,12 +2481,12 @@ async function job(jobId, showAnalysis = false) {
       if (stepPct !== null) { bar.setAttribute('value', String(stepPct)); $('#stepPct').textContent = `${stepPct}%`; }
       else { bar.removeAttribute('value'); $('#stepPct').textContent = ''; }
     }
-    // ETA only for a measured sub-task, from its own elapsed time.
+    // An average of overlapping renders does not predict when the last one will finish.
     const key = `${u.stage}|${(u.step ?? '').split(':')[0]}`;
     if (key !== stepKey) { stepKey = key; stepT0 = Date.now(); }
     const stepElapsed = (Date.now() - stepT0) / 1000;
     const eta = $('#eta');
-    if (eta) eta.textContent = !stopped && typeof step === 'number' && step >= 0.05 && step < 1 && stepElapsed > 3 ? trUi('m421', [fmt(stepElapsed * (1 - step) / step)]) : '';
+    if (eta) eta.textContent = !stopped && u.step !== parallelPreviewStep && typeof step === 'number' && step >= 0.05 && step < 1 && stepElapsed > 3 ? trUi('m421', [fmt(stepElapsed * (1 - step) / step)]) : '';
     // Face analysis can revisit "analyzing" after selection without undoing completed work.
     const furthest = stages.findLastIndex(({ start }) => (u.progress ?? 0) * 100 >= start);
     const completedBefore = complete ? stages.length : idx >= 0 && idx < furthest ? furthest + 1 : idx;
@@ -2488,9 +2501,10 @@ async function job(jobId, showAnalysis = false) {
       el.lastElementChild.textContent = done ? trUi('m378') : current ? stopped || trUi('m423') : '';
     });
   };
-  let last = { stage: j.status, progress: j.progress, message: j.message };
+  let last = { stage: j.status, progress: j.progress, message: j.message, first_preview_id: j.first_preview_id };
   skeleton(null);
   if (complete) { update({ ...last, progress: 1 }); return; }
+  if (j.status === 'previewing' || j.status === 'paused') showFirstPreview(j.first_preview_id);
   if (j.status === 'paused') setPaused(true, last); else update(last);
   const timer = setInterval(updateElapsed, 1000);
   const es = new EventSource(`/api/jobs/${jobId}/events`);
@@ -2499,6 +2513,16 @@ async function job(jobId, showAnalysis = false) {
     const u = JSON.parse(ev.data);
     if (u.stage === 'ready' || u.stage === 'done') {
       es.close(); clearInterval(timer);
+      // Do not unmount the video while someone is watching the first episode.
+      if ($('#firstSeriesPlayer video')) {
+        complete = true;
+        $('#jobTitle').textContent = `${trUi('m006')} — ${trUi('m378')}`;
+        $('#firstSeriesHint').textContent = trUi('job.firstPreviewDone');
+        $('#jobReview').hidden = false;
+        for (const selector of ['#pause', '#resume', '#cancel', '#cancelMsg']) $(selector).hidden = true;
+        update(u);
+        return;
+      }
       if (showAnalysis) { location.hash = `#/job/${jobId}`; return; }
       const ready = await api(`/api/jobs/${jobId}`);
       if (!gone()) candidates(ready);
@@ -2514,9 +2538,10 @@ async function job(jobId, showAnalysis = false) {
       setSteps(1, 1, stepLinks);
       return;
     }
-    if (u.stage === 'paused') { setPaused(true, u); return; }
+    if (u.stage === 'paused') { if (u.first_preview_id) showFirstPreview(u.first_preview_id); setPaused(true, u); return; }
     if (paused) setPaused(false);
     last = u;
+    if (u.stage === 'queued' || u.stage === 'previewing') showFirstPreview(u.first_preview_id);
     update(u);
   };
   cleanup = () => { es.close(); clearInterval(timer); };
@@ -3036,7 +3061,7 @@ async function review(epId) {
       <div class="row" style="justify-content:space-between"><b>${r.scope ? `${esc(r.scope)}: ` : ''}${r.fixed_count ? trUi('m567', [r.fixed_count]) : trUi('m568')}${r.skipped.length ? trUi('m569', [r.skipped.length]) : ''}</b>
         ${r.repair_id ? `<fluent-button size="small" id="qaUndo">${trUi('m570')}</fluent-button>` : ''}</div>
       ${r.changes.length ? `<ul class="qa-changes">${r.changes.map(c => `<li>${seekBtn(c, c.check_id)}<span><b>${esc(c.check_id)}</b> <span class="repair-tag ${esc(c.method)}">${c.method === 'ai' ? 'AI' : trUi('m571')}</span>${c.needs_approval ? ` <span class="repair-tag manual">${trUi('m572')}</span>` : ''}
-        <span class="qa-diff"><del>${esc(c.method === 'rule' && ['S-01', 'H-11'].includes(c.check_id) ? serverText(c.before) : c.before ?? '')}</del> → <ins>${esc(c.method === 'rule' && ['S-01', 'H-11'].includes(c.check_id) ? serverText(c.after) : c.after ?? '')}</ins></span></span></li>`).join('')}</ul>` : ''}
+        <span class="qa-diff"><del>${esc(c.method === 'rule' && c.check_id === 'H-11' ? serverText(c.before) : c.before ?? '')}</del> → <ins>${esc(c.method === 'rule' && c.check_id === 'H-11' ? serverText(c.after) : c.after ?? '')}</ins></span></span></li>`).join('')}</ul>` : ''}
       ${r.changes.some(c => c.needs_approval) ? `<p class="caption">${trUi('m573')}</p>` : ''}
       ${(() => { const ops = approvalOps(r.changes.filter(c => c.needs_approval)); return ops.length ? `<div class="row"><fluent-button size="small" id="qaApproveRepair" ${approvingQa ? 'disabled' : ''}>${trUi('qaFix.approveAi', [ops.length])}</fluent-button></div><p class="caption">${trUi('qaFix.approveAiHelp')}</p>` : ''; })()}
       ${reasons.length ? `<p class="caption"><b>${trUi('m575')}</b></p><ul class="qa-reasons">${reasons.slice(0, 4).map(([why, n]) => `<li><b>${trUi('m574', [n])}</b> ${esc(why)}</li>`).join('')}</ul>

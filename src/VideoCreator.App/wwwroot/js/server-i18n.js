@@ -91,7 +91,7 @@ export function errorMessage(error) {
     'E-VALIDATION': 'server.validation', 'E-RIGHTS-REQUIRED': 'm016', 'E-ING-UNSUPPORTED': 'm017',
     'E-ASR-PROVIDER': 'm018', 'E-SOL-INFEASIBLE': 'm019', 'E-QA-HARDFAIL': 'm020',
     'E-PRESET-UNAVAILABLE': 'm021', 'E-RND-FFMPEG': 'm022', 'E-PROJECT-BUSY': 'server.busy',
-    'E-FILE-IN-USE': 'm024', 'E-PLAN-STALE': 'm719', 'E-DISK-SPACE': 'server.diskSpace', CANCELLED: 'm380',
+    'E-FILE-IN-USE': 'm024', 'E-PLAN-STALE': 'm719', 'E-DISK-SPACE': 'server.diskSpace', 'E-JOB-NOT-READY': 'job.seriesNotReady', CANCELLED: 'm380',
     'E-BGM-IN-USE': 'bgm.errInUse', 'E-BGM-EXISTS': 'bgm.errExists', 'E-TELOP-SUMMARY': 'summary.error',
   };
   return serverText(error.message, keys[error.code] ? trUi(keys[error.code]) : trUi('server.error')) || trUi('server.error');

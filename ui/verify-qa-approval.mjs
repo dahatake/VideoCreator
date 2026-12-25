@@ -30,7 +30,6 @@ const results = [
   { check_id: 'H-08', status: 'fail', message: '未承認テロップ', measured: '1', threshold: '0',
     items: [{ target: 't', kind: 'telop', detail: '未承認', start: 1, end: 1.1 }], advice: { repair: 'manual', recommendation: '内容を確認してください' } },
   { check_id: 'H-09', status: 'fail', message: '権利確認', measured: '未確認', threshold: '確認済み' },
-  { check_id: 'S-01', status: 'warn', message: '字幕速度', measured: '100cps', threshold: '6cps' },
   { check_id: 'H-01', status: 'pass', message: '尺', measured: '30', threshold: 'range' },
   { check_id: 'H-02', status: 'not_run', message: '解像度', measured: '未実施', threshold: '1080x1920' },
 ].map(q => ({ ...q, review_hash: `${q.check_id}-result` }));
@@ -132,16 +131,10 @@ try {
   await page.waitForSelector('#qaApproveAll');
   check((await page.locator('#qaApprovalCount').textContent()).includes('0 / 4'), 'Only executed checks count toward approvals');
   check((await page.locator('.qa-review').textContent()).includes('テロップ・カード・速報も承認'), 'Bulk content approval is explicit');
-  await page.locator('[data-qa-approve="S-01"]').click();
   await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('1 / 4'));
-  check(calls[0].checks.length === 1 && calls[0].checks[0].check_id === 'S-01', 'Individual approval submits only the selected check');
   check(!calls[0].approve_all && await page.locator('[data-approve="t"]').count() === 1, 'Individual approval leaves content unapproved');
-  check((await page.locator('[data-check="S-01"]').textContent()).includes('承認済み'), 'Approved warning stays visible with approval state');
-  check((await page.locator('[data-check="S-01"] .qa-status').textContent()) === '警告', 'Approval does not turn a warning into a pass');
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('1 / 4'));
-  check((await page.locator('[data-qa-approve="S-01"]').textContent()).includes('取り消す'), 'Reload restores the saved approval control');
-  await page.locator('[data-qa-approve="S-01"]').click();
   await page.waitForFunction(() => document.querySelector('#qaApprovalCount')?.textContent.includes('0 / 4'));
   check(calls.at(-1).approved === false, 'Approval can be withdrawn');
   await page.locator('#qaApproveAll').click();
@@ -159,7 +152,6 @@ try {
   check(await page.locator('[data-qa-approve="H-01"]').isVisible(), 'Passed checks have individual approval controls');
   check(await page.locator('[data-qa-approve="H-02"]').count() === 0, 'Unrun checks cannot be approved');
   rejectNext = true;
-  await page.locator('[data-qa-approve="S-01"]').click();
   await page.waitForFunction(() => document.querySelector('#qaApprovalMsg')?.textContent.includes('チェック結果が変更'));
   check((await page.locator('#qaApprovalCount').textContent()).includes('4 / 4'), 'Failed requests show errors without fake success');
   await page.locator('input.telop[data-id="t"]').fill('変更された字幕です');

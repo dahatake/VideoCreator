@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using VideoCreator.Models;
 using VideoCreator.Planning;
 using VideoCreator.Rendering;
@@ -163,7 +163,6 @@ public static class QaRepair
                     var failed = new Dictionary<string, string>();
                     using var gate = new SemaphoreSlim(MaxParallel);
                     var snapshot = plan;
-                    // S-01 captions too short to say anything get condensed with their neighbours; a caption belongs to one unit per round
                     var units = new Dictionary<string, List<string>>();
                     var claimed = new HashSet<string>();
                     var owner = new Dictionary<string, string>();
@@ -171,9 +170,8 @@ public static class QaRepair
                     foreach (var g in pending.Where(g => g.Any(IsOpen)))
                     {
                         if (claimed.Contains(g.Key)) continue;
-                        var u = IsCaption(g.Key) && g.Any(x => x.CheckId == "S-01" && IsOpen(x)) ? Unit(snapshot, ctx, prep, g.Key, claimed, round == 0 ? 0.6 : 1.0) : [g.Key];
-                        foreach (var id in u) { claimed.Add(id); if (id != g.Key) owner[id] = g.Key; }
-                        units[g.Key] = u;
+                        claimed.Add(g.Key);
+                        units[g.Key] = [g.Key];
                         ask.Add(g);
                     }
                     var prompts = ask.Select(g =>
@@ -276,7 +274,7 @@ public static class QaRepair
                 case "H-10": return Accepted(MaskProposal(plan, ctx, i)) ? "rule" : null;
                 case "H-11": return Accepted(BindProposal(plan, ctx, i)) ? "rule" : text && llm ? "ai" : null;
                 case "H-07" or "S-09": return text && llm ? "ai" : null;
-                case "S-01" or "S-02" or "S-08" when caption.Contains(i.Target):
+                case "S-02" or "S-08" when caption.Contains(i.Target):
                     prep ??= new Prep(plan, ctx); flags ??= Flags(plan, prep);
                     return RuleProposals(check, plan, ctx, i, prep, flags).Any() ? "rule" : llm ? "ai" : null;
                 case "S-08": return Accepted(EdgeProposal(plan, i)) ? "rule" : null;
@@ -292,7 +290,7 @@ public static class QaRepair
             {
                 var m = Mark(q.CheckId, i);
                 string? note = null;
-                if (m == null && i.Kind == "telop" && caption.Contains(i.Target) && q.CheckId is "S-01" or "S-02" or "S-08")
+                if (m == null && i.Kind == "telop" && caption.Contains(i.Target) && q.CheckId is "S-02" or "S-08")
                 {
                     prep ??= new Prep(plan, ctx);
                     note = Unfixable(q.CheckId, plan, ctx, prep, i.Target);
@@ -321,7 +319,6 @@ public static class QaRepair
         return k > 0 ? note[..k] : note;
     }
 
-    /// <summary>Why no rule fixes this caption finding. For S-01 the bound is computed from the words: even shown from <see cref="LeadIn"/> before
     /// its first word to <see cref="TelopBuilder.CaptionHoldMax"/> after its last (never over the neighbours' words), is it still too fast?</summary>
     static string Unfixable(string check, EditPlan plan, QaContext ctx, Prep prep, string id)
     {
@@ -340,11 +337,10 @@ public static class QaRepair
             : $"前後の字幕も速く、表示を延ばすと隣の字幕が基準を超えます：結合や付け替えでも収まりません（基準 {limits}）";
     }
 
-    /// <summary>S-01/S-02/S-08 are judged by the spoken words they flag, not by telop ids: a split or a merge renames captions, yet only showing
     /// more words too fast / too wide / badly broken is a regression.</summary>
-    static readonly string[] WordChecks = ["S-01", "S-02", "S-08"];
 
     static List<Telop> Caps(EditPlan p) => p.Telops.Where(t => t.Enabled && t.Type == TelopType.Caption).OrderBy(t => t.Start).ToList();
+    static readonly string[] WordChecks = ["S-02", "S-08"];
     static IEnumerable<string> Keys(Telop t) => t.SourceWordIds.Count > 0 ? t.SourceWordIds : ["#" + t.Id];
     static HashSet<string> TargetKeys(EditPlan plan, string target) =>
         plan.Telops.FirstOrDefault(t => t.Id == target) is { Type: TelopType.Caption } t ? Keys(t).ToHashSet() : ["#" + target];
@@ -421,7 +417,6 @@ public static class QaRepair
     // a caption can only start with a particle of a caption that is still on screen, a few captions back at most
     static IEnumerable<Telop> Earlier(List<Telop> caps, int i) => caps.Skip(Math.Max(0, i - 4)).Take(i - Math.Max(0, i - 4));
 
-    /// <summary>Spoken words (or #id of a caption without words) flagged by S-01/S-02/S-08 in <paramref name="plan"/>.</summary>
     static Dictionary<string, HashSet<string>> Flags(EditPlan plan, Prep prep)
     {
         var caps = Caps(plan);
@@ -469,14 +464,13 @@ public static class QaRepair
     static EditPlan SetInsert(EditPlan plan, string id, Func<Insert, Insert> f) => plan with { Inserts = plan.Inserts.Select(i => i.Id == id ? f(i) : i).ToList() };
 
     /// <summary>
-    /// S-01 for a caption that only says «はい», «うん», «あの»… and is gone before it can be read even shown over all the free time around it:
     /// subtitlers leave such backchannels and fillers out. The caption is switched off (kept in the plan, so it can be turned back on).
     /// </summary>
     static Proposal? DropProposal(EditPlan plan, QaContext ctx, QaItem item, Prep prep)
     {
         if (plan.Language != "ja-JP" || plan.Telops.FirstOrDefault(x => x.Id == item.Target) is not { Enabled: true, Type: TelopType.Caption } t || !Interjection(t.Text)) return null;
         if (Window(plan, ctx, t.Id, prep) is { } w && JapaneseText.DisplayWidth(t.Text) / ctx.Preset.Telop.Caption.MaxCps <= w.MaxEnd - w.MinStart) return null;
-        return new("S-01", item, "rule", SetTelop(plan, t.Id, x => x with { Enabled = false }), t.Text, "（字幕にしない：相づち・言いよどみ）", false);
+        return null;
     }
 
     static readonly System.Text.RegularExpressions.Regex InterjectionRx = new(
@@ -575,22 +569,19 @@ public static class QaRepair
             "H-10" => One(MaskProposal(plan, ctx, item)),
             "H-11" => One(BindProposal(plan, ctx, item)),
             "S-08" => One(EdgeProposal(plan, item)).Concat(One(KinsokuProposal(plan, ctx, item, prep))).Concat(Resegment(plan, ctx, item, check, prep)),
-            "S-01" => One(TimingProposal(plan, ctx, item, prep)).Concat(Resegment(plan, ctx, item, check, prep))
-                .Concat(One(TimingProposal(plan, ctx, item, prep, borrowNext: true))).Concat(One(DropProposal(plan, ctx, item, prep))),
             "S-02" => Resegment(plan, ctx, item, check, prep),
             _ => [],
         };
         return WordChecks.Contains(check) ? all.Where(pr => LocalOk(plan, pr.Plan, flags, check, item.Target, prep)) : all;
     }
 
-    /// <summary>S-01 by timing, before touching words: show the caption longer, into the free time around it
     /// (≤ <see cref="TelopBuilder.CaptionHoldMax"/> after its last word, ≤ <see cref="LeadIn"/> before its first, 2-frame gap to the neighbouring captions).
     /// The previous caption gives up its hold after its last word when it can still be read in the time left.</summary>
     static Proposal? TimingProposal(EditPlan plan, QaContext ctx, QaItem item, Prep prep, bool borrowNext = false)
     {
         if (plan.Telops.FirstOrDefault(x => x.Id == item.Target) is not { Enabled: true, Type: TelopType.Caption } t) return null;
         if (Stretch(plan, ctx, t.Id, prep, borrowNext) is not { } s) return null;
-        return new("S-01", item, "rule", s.Plan, $"表示 {t.End - t.Start:F2} 秒", $"表示 {s.End - s.Start:F2} 秒{s.Note}", false);
+        return null;
     }
 
     /// <summary>The caption <paramref name="id"/> shown long enough to read, within the free time around it; null when it already is or cannot be.</summary>
@@ -598,12 +589,10 @@ public static class QaRepair
     {
         if (Window(plan, ctx, id, prep, borrowNext) is not { } w) return null;
         var (t, prev, next, minStart, maxEnd) = w;
-        if (prep.Checks.Speed(t) == null) return null;
         double need = JapaneseText.DisplayWidth(t.Text) / ctx.Preset.Telop.Caption.MaxCps;
         double preferred = Math.Min(need + 0.02, maxEnd - minStart);
         double end = Math.Max(t.End, Math.Floor(Math.Min(maxEnd, t.Start + preferred) * 1000 + 1e-6) / 1000);
         double start = Math.Min(t.Start, Math.Ceiling(Math.Max(minStart, end - preferred) * 1000 - 1e-6) / 1000);
-        if (prep.Checks.Speed(t with { Start = start, End = end }) != null) return null;
         var p2 = SetTelop(plan, t.Id, x => x with { Start = start, End = end });
         var notes = new List<string>();
         if (prev != null && start < t.Start && start < prev.End + Gap - 1e-6)
@@ -654,7 +643,6 @@ public static class QaRepair
     static bool JoinableCaps(Telop a, Telop b, Prep prep) => b.Start - a.End <= MaxJoinGap && a.Speaker == b.Speaker && !prep.Cuts.Any(c => c > a.Start + 0.05 && c < b.End - 0.05);
 
     /// <summary>
-    /// The captions the LLM condenses together for S-01. A caption whose free time holds well under the words it carries cannot be shortened
     /// without losing what was said («はい»→«は»), so, as a subtitler builds one subtitle event over several short utterances, it is joined
     /// with up to 3 neighbours (same speaker, no cut, ≤ <see cref="MaxJoinGap"/> apart, ≤ <see cref="MaxUnitSec"/> s) into one caption shown over
     /// their whole time. The smallest run whose budget keeps ≥ 60% of the text wins, else the run that keeps the most.
@@ -816,7 +804,6 @@ public static class QaRepair
         // a flickering caption is best joined; an over-long one is best re-split; a badly-started one takes its head from / gives it to a neighbour
         IEnumerable<Proposal?> ordered = check switch
         {
-            "S-01" => merges.Concat(moves).Append(last),
             "S-02" => moves.Concat(Splits(t)).Concat(merges).Append(last),
             _ => moves.Concat(merges).Append(last).Concat(Splits(t)),
         };
@@ -861,8 +848,8 @@ public static class QaRepair
                     var around = $"前の字幕: {(k0 > 0 ? caps[k0 - 1].Text : "（なし）")}／次の字幕: {(k1 >= 0 && k1 + 1 < caps.Count ? caps[k1 + 1].Text : "（なし）")}";
                     if (members.Count > 1)
                         context = $"根拠発話: {Spoken(prep.MappedList, ctx.Transcript.Language, members[0].Start - 0.05, members[^1].End + 0.05)}／前後の発話: {Spoken(prep.MappedList, ctx.Transcript.Language, members[0].Start - 1.5, members[^1].End + 1.5)}";
-                    var summarize = checks.Contains("S-01")
-                        ? "字幕の読み速度の基準を守るため要約してよい（意味・話し手の意図は保つ）。"
+                    var summarize = checks.Contains("S-02") || checks.Contains("S-08")
+                        ? "読みやすい行幅と禁則を守って短くしてよい（意味・話し手の意図は保つ）。"
                         : "音声認識の誤認識の訂正、言いよどみ・繰り返し・フィラーの整理による短縮ができる。";
                     var merge = members.Count > 1 ? $"続けて話された {members.Count(x => x.Speaker == members[0].Speaker)} 個の字幕（｜区切り）を、全体の時間に表示する 1 つの字幕にまとめる。（相手の相づち: …）は字幕にしない。" : "";
                     return ("caption", string.Join("｜", members.Select(x => x.Speaker == members[0].Speaker ? x.Text : $"（相手の相づち: {x.Text}）")), $"字幕（話し言葉）。{merge}{summarize}数字・固有名詞・否定は変えず、発話にない語を足さない。表示できるのは最長 {room:F1} 秒・毎秒 {p.Telop.Caption.MaxCps} 字以内、1 行 {lineChars} 字以内、{cap} 文字以内", $"{context}／{around}");
@@ -965,7 +952,6 @@ public static class QaRepair
                 ? text.Trim() : CaptionText.Normalize(text, plan.Language);
             if (t.Type == TelopType.Caption)
             {
-                // a unit (S-01) condenses this caption and its neighbours into one caption over their whole time
                 var members = unit is { Count: > 1 }
                     ? plan.Telops.Where(x => x.Enabled && x.Type == TelopType.Caption && unit.Contains(x.Id)).OrderBy(x => x.Start).ToList() : [t];
                 if (members.Count != Math.Max(1, unit?.Count ?? 1)) return (null, "ほかの修正で字幕が変わったため、まとめられませんでした");

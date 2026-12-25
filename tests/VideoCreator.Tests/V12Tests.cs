@@ -82,7 +82,7 @@ public class V12Tests : IAsyncLifetime
         Assert.Equal(TelopBuilder.MapWords(withAi.Timeline, Tr).Where(w => !JapaneseText.IsPunct(w.Word.Text)).Select(w => w.Word.Id),
             caps.SelectMany(t => t.SourceWordIds).Where(id => !JapaneseText.IsPunct(words[id].Text)));
         Assert.All(caps, t => Assert.Contains(t.Text, AssWriter.Srt(withAi, p)));
-        Assert.Contains(VideoCreator.Qa.QaEngine.PlanChecks(new(withAi, p, Tr, ["a1"], [])), q => q.CheckId == "S-01" && q.Status == QaStatus.Warn);
+        Assert.DoesNotContain(VideoCreator.Qa.QaEngine.PlanChecks(new(withAi, p, Tr, ["a1"], [])), q => q.CheckId == "S-01");
     }
 
     [Fact]

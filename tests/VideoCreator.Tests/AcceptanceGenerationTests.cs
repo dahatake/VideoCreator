@@ -61,21 +61,42 @@ public sealed class AcceptanceGenerationTests : IDisposable
         var ff = Fixtures.Ff ?? throw new InvalidOperationException("run scripts/get-tools.ps1");
         Directory.CreateDirectory(_root);
         var src = Path.Combine(_root, "trimmed-source.mp4");
-        await ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=150",
-            "-f", "lavfi", "-i", "sine=f=330:d=150", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", src], Ct);
+        const int duration = 210;
+        const double trimStart = 10.25, trimEnd = 199.75;
+        await ff.RunFfmpegCheckedAsync(["-v", "error", "-y", "-f", "lavfi", "-i", $"color=c=red:s=320x180:r=30:d={duration}",
+            "-f", "lavfi", "-i", $"sine=f=330:d={duration}", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", src], Ct);
         var data = Path.Combine(_root, "data");
         using var store = new Store(Path.Combine(data, "db.sqlite"));
         var project = new Project { Id = "p_trim_modes", Name = "Trimmed output", Directory = Path.Combine(_root, "project") };
         var asset = new SourceAsset { Id = "main", ProjectId = project.Id, Path = src, Sha256 = new string('b', 64),
-            Role = AssetRole.Main, Media = Fixtures.Landscape(150) with { Width = 320, Height = 180 } };
+            Role = AssetRole.Main, Media = Fixtures.Landscape(duration) with { Width = 320, Height = 180 } };
         store.Put(Kinds.Project, project.Id, null, project);
         store.Put(Kinds.Asset, asset.Id, project.Id, asset);
         store.Put(Kinds.Rights, "rights", project.Id, new RightsConfirmation { Id = "rights", ProjectId = project.Id, AssetId = asset.Id });
         // Headline telops must be grounded AI summaries (E-TELOP-SUMMARY without AI), so the series needs a summary-capable model.
-        var runner = new PipelineRunner(new() { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data, Asr = new FixedTranscriber(150), Llm = new SummarySelector() });
-        var options = new JobOptions { Bgm = "none", Sfx = false, BodyTrim = new(asset.Id, 10.25, 139.75), Parts = 2, ShortCount = 1 };
+        PipelineRunner Runner(int concurrency) => new(new() { Ff = ff, Store = store, Presets = Fixtures.Presets, DataDir = data,
+            Asr = new FixedTranscriber(duration), Llm = new SummarySelector(), SeriesPreviewConcurrency = concurrency });
+        var runner = Runner(1);
+        var options = new JobOptions { Bgm = "none", Sfx = false, BodyTrim = new(asset.Id, trimStart, trimEnd), Parts = 3, ShortCount = 1 };
         var progress = new VideoCreator.Media.SyncProgress<JobUpdate>(_ => { });
-        var series = await runner.GenerateAsync(new Job { Id = "series", ProjectId = project.Id, PresetIds = ["P4"], Options = options }, progress, Ct);
+        var seriesJob = new Job { Id = "series", ProjectId = project.Id, PresetIds = ["P4"], Options = options };
+        var serial = await runner.GenerateAsync(seriesJob, progress, Ct);
+        string? earlyId = null;
+        var updates = new List<JobUpdate>();
+        var parallel = await Runner(2).GenerateAsync(seriesJob with { Id = "series-two" },
+            new VideoCreator.Media.SyncProgress<JobUpdate>(u =>
+            {
+                updates.Add(u);
+                if (earlyId != null || u.FirstPreviewId == null) return;
+                earlyId = u.FirstPreviewId;
+                Assert.Equal(JobStatus.Previewing, u.Stage);
+                var ready = Assert.Single(store.List<Candidate>(Kinds.Candidate, u.JobId), c => c.PreviewRenderId != null);
+                Assert.Equal(1, ready.Series!.Part);
+                Assert.Equal(earlyId, ready.PreviewRenderId);
+                var render = store.Get<Render>(Kinds.Render, earlyId)!;
+                Assert.True(File.Exists(render.Path));
+                Assert.NotEmpty(render.Qa);
+            }), Ct);
         var shorts = await runner.GenerateAsync(new Job { Id = "short", ProjectId = project.Id, PresetIds = ["P12"], Options = options }, progress, Ct);
 
         EditPlan LoadPlan(string id)
@@ -86,17 +107,35 @@ public sealed class AcceptanceGenerationTests : IDisposable
             Assert.Null(plan.BodyRange);
             Assert.All(plan.Timeline, c =>
             {
-                Assert.InRange(c.MasterIn, 10.25, 139.75);
-                Assert.InRange(c.MasterOut, 10.25, 139.75 + 1e-8);
+                Assert.InRange(c.MasterIn, trimStart, trimEnd);
+                Assert.InRange(c.MasterOut, trimStart, trimEnd + 1e-8);
             });
             return plan;
         }
 
-        Assert.Equal(2, series.CandidateIds.Count);
-        var seriesPlans = series.CandidateIds.Select(LoadPlan).ToList();
-        Assert.Equal([1, 2], seriesPlans.Select(p => p.Series!.Part));
-        Assert.Equal(10.25, seriesPlans[0].Series!.Body.T0);
-        Assert.Equal(139.75, seriesPlans[1].Series!.Body.T1);
+        Assert.NotNull(earlyId);
+        Assert.Equal(earlyId, parallel.FirstPreviewId);
+        Assert.Equal(updates.Select(u => u.Progress).Order(), updates.Select(u => u.Progress));
+        Assert.Contains(updates, u => u.Step == "全話のプレビュー" && u.StepProgress == 1);
+        var seriesPlans = parallel.CandidateIds.Select(LoadPlan).ToList();
+        Assert.Equal([1, 2, 3], seriesPlans.Select(p => p.Series!.Part));
+        Assert.Equal(trimStart, seriesPlans[0].Series!.Body.T0);
+        Assert.Equal(trimEnd, seriesPlans[^1].Series!.Body.T1);
+        async Task<string> DecodedHash(string candidateId)
+        {
+            var c = store.Get<Candidate>(Kinds.Candidate, candidateId)!;
+            var file = store.Get<Render>(Kinds.Render, c.PreviewRenderId!)!.Path;
+            return (await ff.RunFfmpegCheckedAsync(["-v", "error", "-i", file, "-map", "0:v:0", "-map", "0:a:0",
+                "-c:v", "rawvideo", "-threads:v", "1", "-c:a", "pcm_s16le", "-f", "streamhash", "-"], Ct)).StdOut;
+        }
+        Assert.Equal(serial.CandidateIds.Count, parallel.CandidateIds.Count);
+        foreach (var (left, right) in serial.CandidateIds.Zip(parallel.CandidateIds))
+        {
+            var expected = await DecodedHash(left);
+            Assert.Equal(2, expected.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Count(line => char.IsAsciiDigit(line[0])));
+            Assert.Equal(expected, await DecodedHash(right));
+        }
+        TestContext.Current.TestOutputHelper?.WriteLine($"Synthetic series preview seconds: serial={serial.StageSeconds["preview"]:F2}, two slots={parallel.StageSeconds["preview"]:F2}");
         var shortPlan = LoadPlan(Assert.Single(shorts.CandidateIds));
         Assert.Null(shortPlan.Series);
         Assert.False(shortPlan.Canvas.IsLandscape);

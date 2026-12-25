@@ -19,6 +19,7 @@ public sealed class Runtime : IDisposable
     readonly ILogger _log;
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, TokenCredential> _creds = new();
     readonly HttpClient _http;
+    readonly SemaphoreSlim? _renderSlots;
     TokenCredential Credential(string? tenantId) => _creds.GetOrAdd(tenantId ?? "", t => CredentialFactory(t.Length == 0 ? null : t));
     public Func<string?, TokenCredential> CredentialFor => Credential;
     /// <summary>Entra ID credential per tenant (tests replace it before the first use).</summary>
@@ -65,6 +66,9 @@ public sealed class Runtime : IDisposable
 
     public Runtime(AppOptions o, ILogger<Runtime> log, HttpClient? speechHttp = null)
     {
+        if (o.SeriesPreviewConcurrency is not (1 or 2))
+            throw new ArgumentOutOfRangeException(nameof(o), "VideoCreator:SeriesPreviewConcurrency must be 1 or 2.");
+        if (o.SeriesPreviewConcurrency == 2) _renderSlots = new(2);
         _o = o; _log = log;
         // Some Azure gateways close TLS 1.3 handshakes instead of negotiating TLS 1.2. Keep certificate validation enabled.
         _http = speechHttp ?? new HttpClient(new HttpClientHandler
@@ -233,12 +237,17 @@ public sealed class Runtime : IDisposable
     public PipelineRunner CreateRunner() => new(new PipelineServices
     {
         Ff = Ff, Store = Store, Presets = Presets, DataDir = _o.ResolvedDataDir, Asr = Asr, AsrForLanguage = AsrForLanguage, Llm = Llm, Embedder = Embedder, Dictionary = _o.Dictionary, SelectionCharBudget = _o.Llm.SingleCallCharBudget,
+        SeriesPreviewConcurrency = _o.SeriesPreviewConcurrency, RenderSlots = _renderSlots,
         RecapLlm = RecapLlm, Decision = Decision,
         Log = s => _log.LogInformation("{Msg}", s), Audio = Audio, Faces = Faces, UpscaleModel = UpscaleModel, AudioRepairer = AudioRepairer, BalanceChannels = _o.AudioRepair.BalanceChannels, ImageGenerator = ImageGenerator,
         ResolveImageDeployment = legacy => !string.IsNullOrWhiteSpace(Foundry?.ImageDeployment) ? Foundry.ImageDeployment.Trim() : legacy,
     });
 
     /// <summary>Called by the DI container after the host stops: closes the pooled SQLite connections so videocreator.db is released.</summary>
-    public void Dispose() => Store.Dispose();
+    public void Dispose()
+    {
+        Store.Dispose();
+        _renderSlots?.Dispose();
+    }
 }
 

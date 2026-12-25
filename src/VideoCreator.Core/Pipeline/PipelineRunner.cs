@@ -17,7 +17,7 @@ using VideoCreator.Storage;
 
 namespace VideoCreator.Pipeline;
 
-public sealed record JobUpdate(string JobId, JobStatus Stage, double Progress, string Message, double? StepProgress = null, string? Step = null);
+public sealed record JobUpdate(string JobId, JobStatus Stage, double Progress, string Message, double? StepProgress = null, string? Step = null, string? FirstPreviewId = null);
 
 /// <summary>Retail list prices (JPY, Japan East) from prices.azure.com, retrieved 2026-11-07.</summary>
 public sealed record Pricing(double AsrJpyPerHour = 56.96, double LlmInJpyPer1M = 791.15, double LlmOutJpyPer1M = 4746.90)
@@ -28,6 +28,9 @@ public sealed record Pricing(double AsrJpyPerHour = 56.96, double LlmInJpyPer1M 
 
 public sealed class PipelineServices
 {
+    public int SeriesPreviewConcurrency { get; init; } = 1;
+    /// <summary>App-wide budget shared by generation, on-demand previews and final renders.</summary>
+    public SemaphoreSlim? RenderSlots { get; init; }
     public required FFmpeg Ff { get; init; }
     public required Store Store { get; init; }
     public required IReadOnlyDictionary<string, Preset> Presets { get; init; }
@@ -73,10 +76,10 @@ public sealed class PipelineRunner(PipelineServices s)
     string BaseCacheDir(SourceAsset a) => Path.Combine(s.DataDir, "cache", a.Sha256[..16]);
 
     // JobOptions.ReuseAnalysis = false: every cached analysis is made again once in this run; the files rebuilt so far are reused within the run
-    HashSet<string>? _redo;
+    System.Collections.Concurrent.ConcurrentDictionary<string, byte>? _redo;
     int _asrCalls;
-    bool Cached(string file) => File.Exists(file) && (_redo == null || _redo.Contains(file));
-    bool Redo(string file) => _redo != null && _redo.Add(file);
+    bool Cached(string file) => File.Exists(file) && (_redo == null || _redo.ContainsKey(file));
+    bool Redo(string file) => _redo?.TryAdd(file, 0) == true;
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> CacheLocks = new(StringComparer.OrdinalIgnoreCase);
     string ProxyFile(SourceAsset a) => Path.Combine(CacheDir(a), "proxy.mp4");
     async Task<(string proxy, string audio)> ProxyAsync(SourceAsset a, CancellationToken ct, IProgress<double>? progress = null)
@@ -495,7 +498,7 @@ public sealed class PipelineRunner(PipelineServices s)
         var tr = await asr.TranscribeAsync(audio, a.Media.Duration, phrases, 4, ct);
         tr = await StereoSpeakersAsync(a, tr with { Language = language }, ct);
         await WriteCacheAsync(file, Json.Serialize(tr), ct);
-        _redo?.Add(file);
+        _redo?.TryAdd(file, 0);
         return tr;
     }
 
@@ -536,7 +539,7 @@ public sealed class PipelineRunner(PipelineServices s)
         if (Cached(file)) return Json.Deserialize<SignalSet>(await File.ReadAllTextAsync(file, ct));
         var sig = await s.Signals.ExtractAsync(proxy, audio, 0.5, ct, progress, a.Media.Duration);
         await WriteCacheAsync(file, Json.Serialize(sig), ct);
-        _redo?.Add(file);
+        _redo?.TryAdd(file, 0);
         return sig;
     }
 
@@ -593,7 +596,7 @@ public sealed class PipelineRunner(PipelineServices s)
     /// <summary>Generate candidates + previews for a job (FR-SEL, FR-SOL, FR-TEL, FR-RND-02).</summary>
     public async Task<Job> GenerateAsync(Job job, IProgress<JobUpdate> progress, CancellationToken ct)
     {
-        _redo = job.Options.ReuseAnalysis ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _redo = job.Options.ReuseAnalysis ? null : new(StringComparer.OrdinalIgnoreCase);
         _asrCalls = 0;
         try { return await GenerateCoreAsync(job, progress, ct); }
         finally { _redo = null; }
@@ -603,11 +606,12 @@ public sealed class PipelineRunner(PipelineServices s)
     {
         var sw = Stopwatch.StartNew(); var stageTimes = new Dictionary<string, double>();
         double overall = 0; var loggedTenth = -1;
+        string? firstPreviewId = null;
         // overall never moves backwards; step = measured 0..1 of the current sub-task (null = not measurable → indeterminate bar)
         void Stage(JobStatus st, double pct, string msg, double? step = null, string? stepLabel = null)
         {
             overall = Math.Max(overall, pct);
-            progress.Report(new JobUpdate(job.Id, st, Math.Round(overall, 4), msg, step is double v ? Math.Round(v, 4) : null, stepLabel));
+            progress.Report(new JobUpdate(job.Id, st, Math.Round(overall, 4), msg, step is double v ? Math.Round(v, 4) : null, stepLabel, firstPreviewId));
             var tenth = step is double t ? (int)(t * 10) : -1;
             if (step == null || tenth != loggedTenth) s.Log($"[{job.Id}] {st} {overall:P0} {msg}{(step is double d ? $" — {stepLabel} {d:P0}" : "")}");
             loggedTenth = tenth;
@@ -1040,18 +1044,35 @@ public sealed class PipelineRunner(PipelineServices s)
             warnings.Add($"条件を満たす重複しない区間が{candidates.Count}件だけのため、候補は{candidates.Count}本です（希望{presented}本）。重複する区間や条件外の区間は追加しません");
         Mark("plan");
 
-        for (int i = 0; i < candidates.Count; i++)
+        var fractions = new double[candidates.Count];
+        var previewProgress = new Lock();
+        bool series = seriesParts.Count > 0;
+        int concurrency = series && candidates.Count > 2 ? s.SeriesPreviewConcurrency : 1;
+        async Task RenderCandidate(int i, CancellationToken token)
         {
-            var label = seriesParts.Count > 0 ? $"{candidates[i].Series?.Label} {i + 1}/{candidates.Count}" : $"{i + 1}/{candidates.Count}";
-            var msg = seriesParts.Count > 0 ? $"プレビューを作成しています（{label}・長いので数分かかります）" : $"プレビューを作成しています（{label}）";
-            double from = 0.65 + 0.3 * i / candidates.Count, to = 0.65 + 0.3 * (i + 1) / candidates.Count;
-            Stage(JobStatus.Previewing, from, msg, 0, $"プレビュー {label}");
-            var plan = s.Store.Get<EditPlan>(Kinds.EditPlan, candidates[i].EditPlanId!)!;
-            var render = await RenderAsync(plan, preview: true, ct, progress: new SyncProgress<(double Progress, string Step)>(p =>
-                Stage(JobStatus.Previewing, from + (to - from) * p.Progress, msg, p.Progress, $"プレビュー {label}: {p.Step}")));
-            candidates[i] = candidates[i] with { PreviewRenderId = render.Id };
-            s.Store.Put(Kinds.Candidate, candidates[i].Id, job.Id, candidates[i]);
+            var candidate = candidates[i];
+            var label = series ? $"{candidate.Series?.Label} {i + 1}/{candidates.Count}" : $"{i + 1}/{candidates.Count}";
+            var msg = series ? $"プレビューを作成しています（{label}・長いので数分かかります）" : $"プレビューを作成しています（{label}）";
+            void Report(double fraction, string? step = null, string? ready = null)
+            {
+                lock (previewProgress)
+                {
+                    if (ready != null) firstPreviewId = ready;
+                    fractions[i] = Math.Max(fractions[i], fraction);
+                    double combined = fractions.Average();
+                    if (concurrency == 2 && i > 0)
+                        Stage(JobStatus.Previewing, 0.65 + 0.3 * combined, "プレビューを並列で作成しています", combined, "全話のプレビュー");
+                    else
+                        Stage(JobStatus.Previewing, 0.65 + 0.3 * combined, msg, fractions[i], step == null ? $"プレビュー {label}" : $"プレビュー {label}: {step}");
+                }
+            }
+            Report(0);
+            var plan = s.Store.Get<EditPlan>(Kinds.EditPlan, candidate.EditPlanId!)!;
+            var render = await RenderAsync(plan, preview: true, token, progress: new SyncProgress<(double Progress, string Step)>(p => Report(p.Progress, p.Step)));
+            s.Store.Put(Kinds.Candidate, candidate.Id, job.Id, candidate with { PreviewRenderId = render.Id });
+            if (series && i == 0) Report(1, ready: render.Id);
         }
+        await RenderPreviewsAsync(candidates.Count, concurrency, RenderCandidate, ct);
         Mark("preview");
 
         var cost = new CostEstimate(_asrCalls > 0 ? Math.Round(tr.Duration / 60, 1) : 0, outcome.InputTokens, outcome.OutputTokens,
@@ -1062,9 +1083,27 @@ public sealed class PipelineRunner(PipelineServices s)
         return job with
         {
             Status = JobStatus.Ready, Progress = 1, Message = seriesParts.Count > 0 ? $"{candidates.Count} 本のシリーズ（{string.Join("・", candidates.Select(c => c.Series?.Label))}）ができました" : $"{candidates.Count} 件の候補ができました",
-            CandidateIds = candidates.Select(c => c.Id).ToList(),
+            CandidateIds = candidates.Select(c => c.Id).ToList(), FirstPreviewId = firstPreviewId,
             LlmModel = outcome.Model, PromptVersion = seriesParts.Count > 0 ? SeriesPromptVersion : SelectionPrompt.Version, StageSeconds = stageTimes, Cost = cost, Warnings = warnings,
         };
+    }
+
+    internal static async Task RenderPreviewsAsync(int count, int concurrency, Func<int, CancellationToken, Task> render, CancellationToken ct)
+    {
+        if (concurrency == 1 || count < 3)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                await render(i, ct);
+            }
+            return;
+        }
+        ct.ThrowIfCancellationRequested();
+        await render(0, ct);
+        await Parallel.ForEachAsync(Enumerable.Range(1, count - 1),
+            new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct },
+            async (i, token) => await render(i, token));
     }
 
     public const string SeriesPromptVersion = "series-1.2.0";
@@ -1285,7 +1324,7 @@ public sealed class PipelineRunner(PipelineServices s)
         if (Cached(file)) return Json.Deserialize<List<Interval>>(await File.ReadAllTextAsync(file, ct));
         var res = a.Media.AudioChannels > 0 && File.Exists(audio) ? await LaughDetector.DetectAsync(s.Ff, audio, NonSpeech.Bursts(sig, tr), ct) : [];
         await WriteCacheAsync(file, Json.Serialize(res), ct);
-        _redo?.Add(file);
+        _redo?.TryAdd(file, 0);
         return res;
     }
 
@@ -1415,28 +1454,46 @@ public sealed class PipelineRunner(PipelineServices s)
     /// When <paramref name="renderId"/> is given the caller owns that id and persists the Render itself (after adding its own outputs),
     /// so a final export is stored exactly once under the id the UI already polls.
     /// </summary>
-    public async Task<Render> RenderAsync(EditPlan plan, bool preview, CancellationToken ct, string? exportBaseName = null, string? renderId = null, IProgress<(double Progress, string Step)>? progress = null, string? patternName = null)
+    public async Task<Render> RenderAsync(EditPlan plan, bool preview, CancellationToken ct, string? exportBaseName = null, string? renderId = null, IProgress<(double Progress, string Step)>? progress = null, string? patternName = null, Action? exportPreflightPassed = null)
+    {
+        var slots = s.RenderSlots;
+        if (slots != null) await slots.WaitAsync(ct);
+        try { return await RenderCoreAsync(plan, preview, ct, exportBaseName, renderId, progress, patternName, exportPreflightPassed); }
+        finally { slots?.Release(); }
+    }
+
+    async Task<Render> RenderCoreAsync(EditPlan plan, bool preview, CancellationToken ct, string? exportBaseName, string? renderId, IProgress<(double Progress, string Step)>? progress, string? patternName, Action? exportPreflightPassed)
     {
         var project = s.Store.Get<Project>(Kinds.Project, plan.ProjectId)!;
         var assets = s.Store.Assets(plan.ProjectId).ToDictionary(a => a.Id);
         EnsureSourceViews(plan, assets);
-        // the participant-free copy of a meeting recording is a cache file: made again when it was removed (or the project came from another PC)
-        foreach (var a in assets.Values.Where(a => a.MeetingView != null && !File.Exists(a.Path)).ToList())
+        if (assets.Values.Any(a => (a.MeetingView != null || a.AudioRepair != null) && !File.Exists(a.Path)))
         {
-            progress?.Report((0, "会議録画から参加者の映像を除いています"));
-            var v = await MeetingViewAsync(a, [], ct);
-            if (v.ViewFolder != a.ViewFolder) throw new PipelineException("E-PLAN-STALE", "会議録画の画面共有の位置が前回と変わったため、この編集計画は使えません。もう一度生成してください");
-            s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
-            assets[v.Id] = v;
-        }
-        // the working copy with the repaired sound is a cache file too: made again (the repair itself is cached) when it was removed
-        foreach (var a in assets.Values.Where(a => a.AudioRepair != null && !File.Exists(a.Path)).ToList())
-        {
-            progress?.Report((0, "音声を修復し直しています"));
-            var v = await AudioRepairAsync(a.Registered(), [], ct, clarity: a.AudioRepair!.Clarity != null);
-            if (v.ViewFolder != a.ViewFolder) throw new PipelineException("E-PLAN-STALE", "音声の修復の版が変わったため、この編集計画は使えません。もう一度生成してください");
-            s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
-            assets[v.Id] = v;
+            var gate = CacheLocks.GetOrAdd(Path.Combine(project.Directory, ".videocreator", "restore-render-assets"), _ => new(1));
+            await gate.WaitAsync(ct);
+            try
+            {
+                assets = s.Store.Assets(plan.ProjectId).ToDictionary(a => a.Id);
+                EnsureSourceViews(plan, assets);
+                // The meeting and repaired working copies can be recreated if their cache files were deleted.
+                foreach (var a in assets.Values.Where(a => a.MeetingView != null && !File.Exists(a.Path)).ToList())
+                {
+                    progress?.Report((0, "会議録画から参加者の映像を除いています"));
+                    var v = await MeetingViewAsync(a, [], ct);
+                    if (v.ViewFolder != a.ViewFolder) throw new PipelineException("E-PLAN-STALE", "会議録画の画面共有の位置が前回と変わったため、この編集計画は使えません。もう一度生成してください");
+                    s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
+                    assets[v.Id] = v;
+                }
+                foreach (var a in assets.Values.Where(a => a.AudioRepair != null && !File.Exists(a.Path)).ToList())
+                {
+                    progress?.Report((0, "音声を修復し直しています"));
+                    var v = await AudioRepairAsync(a.Registered(), [], ct, clarity: a.AudioRepair!.Clarity != null);
+                    if (v.ViewFolder != a.ViewFolder) throw new PipelineException("E-PLAN-STALE", "音声の修復の版が変わったため、この編集計画は使えません。もう一度生成してください");
+                    s.Store.Put(Kinds.Asset, v.Id, v.ProjectId, v);
+                    assets[v.Id] = v;
+                }
+            }
+            finally { gate.Release(); }
         }
         var preset = s.Presets[plan.Preset.Id];
         var ctx = QaContextFor(plan);
@@ -1444,6 +1501,7 @@ public sealed class PipelineRunner(PipelineServices s)
         renderId ??= $"r_{Guid.NewGuid():N}"[..14];
         // the generated SFX are only made on demand; a plan with SFX but no BGM (e.g. P12) would otherwise render silently without them
         if (plan.Audio.SfxEnabled && plan.Audio.Sfx.Count > 0 && s.Audio != null) await s.Audio.EnsureAsync(ct);
+        ct.ThrowIfCancellationRequested();
         if (!preview)
         {
             EnsureCurrentPlan(plan);
@@ -1452,7 +1510,12 @@ public sealed class PipelineRunner(PipelineServices s)
         }
         // a final export is made in a staging folder inside the project and published under its final name only once it passed QA and is recorded
         var file = preview ? Path.Combine(project.Directory, "previews", $"{renderId}.mp4") : Path.Combine(StagingDirectory(project, renderId), StagedStem + ".mp4");
-        if (!preview) EnsureInside(project.Directory, file);
+        if (!preview)
+        {
+            EnsureInside(project.Directory, file);
+            ct.ThrowIfCancellationRequested();
+            exportPreflightPassed?.Invoke();
+        }
         var encodeStep = preview ? "映像と音声を合成しています" : "映像を書き出し、音量を 2 パスで合わせています";
         var toRender = plan; var notes = new List<string>();
         // plans made before proper nouns were stored on them still keep the project's registered nouns whole on screen (render copy only: the plan hash is unchanged)
@@ -1535,10 +1598,10 @@ public sealed class PipelineRunner(PipelineServices s)
             }
             else if (persist) s.Store.Put(Kinds.Render, render.Id, plan.EditplanId, render);
         }
-        catch when (!preview)
+        catch
         {
-            // failed, rejected or interrupted (shutdown): nothing unchecked reaches the export folder; a resumed export renders again
-            DiscardStaging(project, renderId);
+            if (preview && persist) DiscardExportFiles(file);
+            else if (!preview) DiscardStaging(project, renderId);
             throw;
         }
         progress?.Report((1, "完了しました"));

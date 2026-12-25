@@ -5,7 +5,7 @@ using VideoCreator.Rendering;
 
 namespace VideoCreator.Qa;
 
-/// <summary>The per-caption findings of S-01 (speed), S-02 (line width) and S-08 (kinsoku), shared by QaEngine.PlanChecks and QaRepair
+/// <summary>The per-caption findings of S-02 (line width) and S-08 (kinsoku), shared by QaEngine.PlanChecks and QaRepair
 /// so a repair candidate can be judged on the captions it touches without re-running every check.</summary>
 public sealed class CaptionChecks
 {
@@ -24,10 +24,6 @@ public sealed class CaptionChecks
     public int LineChars => AssWriter.CaptionLineChars(p, canvasWidth);
 
     public static double Cps(Telop t) => JapaneseText.DisplayWidth(t.Text) / Math.Max(0.05, t.End - t.Start);
-
-    /// <summary>S-01: shown faster than the preset's characters per second.</summary>
-    public string? Speed(Telop t) => Cps(t) > p.Telop.Caption.MaxCps + 0.01
-        ? $"毎秒 {Cps(t):F1} 字（{t.End - t.Start:F1} 秒に {JapaneseText.DisplayWidth(t.Text)} 字）" : null;
 
     /// <summary>S-02 for a caption: a wrapped line wider than the safe zone allows.</summary>
     public string? Width(Telop t) => AssWriter.CaptionLines(t.Text, p, canvasWidth, tr.Language, keep).Any(l => JapaneseText.DisplayWidth(l) > LineChars)
@@ -62,10 +58,9 @@ public sealed class CaptionChecks
         return caps.Any(o => o.End >= t.Start - 0.05 && o.Start < t.Start && o.Speaker == t.Speaker) ? $"先頭が「{w0}」" : null;
     }
 
-    /// <summary>The finding of <paramref name="check"/> (S-01/S-02/S-08) on caption <paramref name="t"/>, or null.</summary>
+    /// <summary>The finding of <paramref name="check"/> (S-02/S-08) on caption <paramref name="t"/>, or null.</summary>
     public string? Of(string check, Telop t, IEnumerable<Telop> caps) => check switch
     {
-        "S-01" => Speed(t),
         "S-02" => Width(t),
         "S-08" => Kinsoku(t, caps),
         _ => null,

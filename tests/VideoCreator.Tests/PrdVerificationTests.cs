@@ -39,8 +39,7 @@ public sealed class PrdVerificationTests
         Assert.Equal(expectedEnd, caption.End, 3);
         Assert.Equal(0.5, TelopBuilder.CaptionHoldMax);
         var plan = new EditPlan { EditplanId = "ep", ProjectId = "p", Timeline = clips, Preset = preset.Ref, Telops = telops, Audio = new AudioSpec { Master = "a1" } };
-        var check = Assert.Single(QaEngine.PlanChecks(new QaContext(plan, preset, tr, ["a1"], [])), q => q.CheckId == "S-01");
-        Assert.Equal(QaStatus.Warn, check.Status);
+        Assert.DoesNotContain(QaEngine.PlanChecks(new QaContext(plan, preset, tr, ["a1"], [])), q => q.CheckId == "S-01");
     }
 
     [Fact]

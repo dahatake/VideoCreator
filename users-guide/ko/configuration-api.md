@@ -25,6 +25,7 @@ UI 표시 언어는 브라우저의 언어 선택으로 저장합니다. 동영�
 | FfmpegBin / FontsDir / PresetsDir | 미지정 시 저장소 상위의 tools 등 탐색 |
 | FaceModel / UpscaleModel | 미지정 시 tools의 UltraFace / Real-ESRGAN 모델 |
 | LocalOnly | `false`. `true`이면 LLM 미사용 고정. ASR은 중지하지 않음 |
+| SeriesPreviewConcurrency | `1`(순차). 비교 실험은 `VideoCreator__SeriesPreviewConcurrency=2`로 앱을 시작합니다. 1화는 단독으로, 이후 회차는 최대 2편씩 동시에 만듭니다 |
 | Asr.Provider / Locale / Model | `azure` / `ja-JP` / `MAI-Transcribe-2.5`. Provider가 azure이고 Microsoft Foundry 연결이 있으면 ASR 활성(전송 대상·인증은 Foundry와 동일, 별도 Endpoint 설정 없음. `Asr.Endpoint`는 검증용으로 대상을 고정하는 덮어쓰기이며 보통 설정하지 않음). 실제 전사 언어에는 프로젝트의 `language`(동영상 언어)를 우선 사용 |
 | Llm.TenantId | 미지정 시 Azure Identity 기본값. Entra ID 테넌트이며 화면에 저장한 연결이 우선 |
 | Llm.Provider | `azure-openai`. `azure-openai` / `copilot` / `none` |
@@ -46,6 +47,8 @@ dotnet run --project src\VideoCreator.App -c Release
 ```
 
 환경 변수는 해당 PowerShell과 자식 프로세스에 적용됩니다. 다음 터미널에서는 다시 설정합니다. ASR도 비활성화하고 화면만 확인하려면 `VideoCreator__Asr__Provider=none`을 지정하지만, 일반적인 자막 생성 사용 방식은 아닙니다.
+
+두 모드를 비교하려면 동일한 소재·설정·캐시 조건에서 3화 이상 시리즈를 `1`과 `2`로 만들어 전체 미리 보기 생성 시간(작업의 `stage_seconds.preview`, 초)을 비교하세요. PC 부하에 따라 빨라지지 않을 수 있으므로 기본값은 `1`입니다. 최종 내보내기 작업은 계속 순서대로 처리하며, 게시 문구 준비만 영상 처리와 겹쳐 실행합니다. 이미지 생성과 배포 파일 확정은 영상 자동 검사를 통과한 후에 진행합니다.
 
 ## 설정의 수명
 
@@ -114,13 +117,13 @@ dotnet run --project src\VideoCreator.App -c Release
 | BrandKit | GET / PUT / DELETE `/brandkit` | 공통 등록. PUT은 paths, rights_confirmed, card_sec, upscale |
 | BrandKit | POST `/brandkit/enhance` | 등록된 영상의 화질 개선 시작(202) |
 | 생성 | POST `/projects/{id}/jobs` | preset_ids, instruction, options, 선택적 derived_from_job_id. 202 `{job_id, cost, companion_job_id, job_ids}` |
-| Job | GET `/jobs/{id}` | 상태, 후보 ID, 경고 등 |
+| Job | GET `/jobs/{id}` | 상태, 후보 ID, 경고 등. 시리즈 1화가 준비되면 `first_preview_id` 반환 |
 | Job | DELETE `/jobs/{id}` | 패턴(작업)을 후보·편집 계획·내보내기와 함께 삭제. 생성·내보내기 중에는 409 `E-JOB-BUSY` |
 | Job | POST `/jobs/{id}/cancel` | 202는 요청 접수를 뜻합니다. 대기·일시 중지 작업은 즉시 취소되고 실행 작업은 정지 후 `cancelled`가 됩니다(GET/SSE로 확인). |
 | Job | POST `/jobs/{id}/pause`, POST `/jobs/{id}/resume` | 일시 중지(대기 작업은 순서에서 빠지고, 실행 작업은 다음 안전한 지점에서 멈춰 `paused`. 다시 시작해도 유지)/다시 대기열에 넣기(끝난 단계는 재사용). 202, 불가하면 409 `E-NOT-RUNNING`/`E-NOT-PAUSED` |
-| Job | GET `/jobs/{id}/events` | SSE(EventSource), stage·progress 등 |
+| Job | GET `/jobs/{id}/events` | SSE(EventSource), stage·progress 등. 1화를 재생할 수 있을 때 `first_preview_id` 알림 |
 | 후보 | GET `/jobs/{id}/candidates` | candidate, preview, preview_url, preview_stale, approval, export, final_render_id, final_render_stale |
-| 승인 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`/false로 취소 |
+| 승인 | PUT `/jobs/{id}/candidates/{candidateId}/approval` | `{"approved":true}`/false로 취소. 시리즈는 모든 회차가 준비될 때까지 승인과 내보내기 모두 409 `E-JOB-NOT-READY` 반환 |
 | 일괄 | POST `/jobs/{id}/exports` | `{"candidate_ids":["..."],"pattern_names":{"P4":"Highlight clip (long → 30 s)"}}`(`pattern_names`는 선택. 화면 표시 이름으로 내보내기 대상 패턴 폴더 이름을 정하며, 생략하거나 이름이 잘못되면 프리셋 이름). 전체 사전 검증 후 202. 불가 항목이 하나라도 있으면 아무것도 시작하지 않고 개별 내보내기와 같은 코드(`E-NOT-APPROVED`·`E-PLAN-STALE`·422 `E-IMAGE-CONFIG`·422 `E-QA-HARDFAIL`·`E-EXPORT-BUSY` 중 가장 먼저 해당한 것)와 후보별 `code`·`reason` 반환 |
 | 재생성 | POST `/jobs/{id}/regenerate` | instruction, exclude_candidate_ids. 이전 후보 제외 후 다시 선정 |
 | 편집 | GET / PATCH `/editplans/{id}` | 계획과 계획 QA/ops로 편집 |

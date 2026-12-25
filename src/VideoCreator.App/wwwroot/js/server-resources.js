@@ -1,3 +1,5 @@
+export const parallelPreviewStep = '全話のプレビュー';
+
 // Preset display metadata is keyed by the API's stable preset IDs, never by media text.
 // Each row: name, genre, opening, pace, text, sound, optional localized example title(s).
 export const presetDisplays = {
@@ -86,7 +88,6 @@ export const qaNames = {
   'H-09': ['権利確認', 'Usage rights', '权利确认', '사용 권리 확인'],
   'H-10': ['伏せ字', 'Word masking', '屏蔽词', '단어 가리기'],
   'H-11': ['テロップと発話の対応', 'Overlay / source speech alignment', '字幕与发言对应关系', '자막·발언 대응'],
-  'S-01': ['字幕速度', 'Caption speed', '字幕速度', '자막 속도'],
   'S-02': ['1行の文字数', 'Characters per line', '每行字数', '줄당 글자 수'],
   'S-03': ['冒頭フック', 'Opening hook', '开头吸引力', '도입 흡인력'],
   'S-04': ['最短ショット', 'Minimum shot length', '最短镜头', '최소 장면 길이'],
@@ -113,7 +114,6 @@ export const qaRecommendations = {
   'H-09': ['素材・挿入ファイルの権利を確認してください。', 'Confirm usage rights for source media and inserted files.', '确认素材及插入文件的使用权。', '원본 미디어·삽입 파일의 사용 권리를 확인하세요.'],
   'H-10': ['残った伏せ語を ● に置き換えます。音声は設定して作り直してください。', 'Mask remaining words with ●. If spoken words remain, update masking settings and regenerate.', '将残留屏蔽词替换为 ●。若音频仍有残留，请重新设置屏蔽并生成。', '남은 단어를 ●로 가립니다. 음성에 남으면 가림 설정 후 다시 만드세요.'],
   'H-11': ['根拠単語を結び直します。AI の修正案は内容を確認して承認してください。', 'Relink consecutive source words. AI wording changes remain unapproved; review and approve before export.', '重新关联连续的依据单词。AI 改写内容仍未批准，请在导出前检查并批准。', '연속된 근거 단어를 다시 연결합니다. AI 문구 수정은 미승인이므로 내보내기 전 확인·승인하세요.'],
-  'S-01': ['時間・結合・区切りで直し、収まらない字幕は AI が音声認識の誤りや言いよどみを整理して短くします（要承認）。', 'Extend display up to 0.5 s after speech / 0.25 s before, merge or redistribute captions. If that is not enough, AI may correct recognition errors and tighten hesitations or repetition; approval required.', '可将显示延至发言后 0.5 秒、提前 0.25 秒，或合并、重新分配字幕。仍无法容纳时，AI 会修正识别错误并整理口吃、重复后缩短，需批准。', '발언 뒤 0.5초·앞 0.25초까지 늘리거나 결합·재배치합니다. 그래도 맞지 않으면 AI가 인식 오류를 고치고 머뭇거림·반복을 정리해 줄이며 승인이 필요합니다.'],
   'S-02': ['区切りを調整します。収まらない字幕と強調は AI が意味を変えずに短くします（要承認）。', 'Split captions at word boundaries or move words to adjacent captions. AI may shorten captions that still do not fit, and emphasis text, without changing the meaning; approval required.', '按单词边界拆分或移到相邻字幕。仍无法容纳的字幕和强调文字可由 AI 在不改变原意的前提下缩短，需批准。', '단어 경계로 나누거나 옆 자막으로 옮깁니다. 그래도 맞지 않는 자막과 강조는 AI가 뜻을 바꾸지 않고 줄이며 승인이 필요합니다.'],
   'S-03': ['見どころを先出しするかオープニングを無効にしてください。', 'Put a teaser before the opening, or disable the opening.', '在片头前先展示看点，或禁用片头。', '오프닝 앞에 하이라이트를 넣거나 오프닝을 끄세요.'],
   'S-04': ['短いショットを前後とつなげるか作り直してください。', 'Join short shots using segment adjustment, or regenerate.', '调整区间以连接过短镜头，或重新生成。', '구간 조정으로 짧은 장면을 연결하거나 다시 만드세요.'],
@@ -211,6 +211,8 @@ export const serverMessages = [
   ['編集計画を作成しています', 'Creating edit plan', '正在创建编辑计划', '편집 계획 생성 중'],
   ['自動チェックの修正をしています', 'Automatically repairing issues found by checks', '正在自动修复自动检查问题', '자동 검사 지적 자동 수정 중'],
   ['映像と音声を合成しています', 'Composing video and audio', '正在合成视频和音频', '영상·음성 합성 중'],
+  ['プレビューを並列で作成しています', 'Creating previews in parallel', '正在并行生成预览', '미리 보기 병렬 생성 중'],
+  [parallelPreviewStep, 'Previews for all episodes', '全系列预览', '전체 회차 미리 보기'],
   ['映像を書き出し、音量を 2 パスで合わせています', 'Encoding video and normalizing audio in two passes', '正在导出视频并进行两遍音量调整', '영상 내보내기·2패스 음량 정규화 중'],
   ['自動チェック（QA）をしています', 'Running automatic checks (QA)', '正在执行自动检查（QA）', '자동 검사(QA) 실행 중'],
   ['字幕ファイルとサムネイル候補を作っています', 'Creating subtitle files and thumbnail candidates', '正在创建字幕文件及缩略图候选', '자막 파일·썸네일 후보 생성 중'],

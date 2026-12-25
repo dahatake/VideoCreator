@@ -27,7 +27,6 @@ const assets = [{ id: 'a1', path: 'C:\\Media\\USER 日本語.mp4', media: { dura
 const sharedBgm = [];
 const qa = [
   { check_id: 'H-07', status: 'fail', message: 'テロップの未出現語（内容の忠実性は別途確認）', measured: '1', threshold: '0 ungrounded claims', stage: 'plan', items: [{ target: 't1', kind: 'telop', detail: '「MEDIA 日本語」が発話にありません', start: 0, end: 2 }], advice: { repair: 'ai', fixable: 1, recommendation: '発話に出てこない数字・固有名詞をテロップから外し、発話どおりの表現にします。' } },
-  { check_id: 'S-01', status: 'pass', message: '字幕速度', measured: 'ok', threshold: '≤6 文字/秒', stage: 'plan', items: [] },
 ];
 const job = { id: 'j1', project_id: 'p1', status: 'ready', message: '1 件の候補ができました', preset_ids: ['P4'], created_at: '2026-11-11T00:00:00Z', options: {}, warnings: ['このパターンは基準の素材（最初に選んだ動画）だけを使います'], llm_model: 'fixture', stage_seconds: {}, cost: { estimated_jpy: 0 } };
 const runningJob = { ...job, id: 'jrun', status: 'analyzing', message: 'ショット・音量・無音を解析しています' };
