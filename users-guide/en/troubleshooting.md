@@ -115,7 +115,8 @@ Nothing else is needed from you. **Just press Generate**: repair, then captions 
 For recordings where noise (air conditioning, fans, people talking nearby) or room echo makes the voice hard to hear, turn on “Speech clarity” in “2. Edit settings” and generate (a per-project setting, off by default). At the start of generation an AI model removes the sounds other than the voice, and then captions and loudness are measured again.
 
 - Processing runs on this PC; no audio is sent out. The first time only, the audio repair components (about 3 GB) are downloaded.
-- Time: on a CPU, about 1–2× the recording length per channel (twice that for stereo). A GPU makes it shorter. The clarified audio is kept and reused the next time the same file is generated.
+- Check the device and time estimate before starting. Different left and right audio takes two channels' worth of processing, and restoring the high band takes additional time. Clarified audio is kept and reused next time the same file is generated.
+- If native CPU setup fails on Windows ARM64, the app uses x64 emulation. To retry native setup, close the app, delete only `audio-repair/fallback-env-arm64-cpu.json` in its data folder, and restart. If CUDA is unavailable, set `VideoCreator:AudioRepair:Device=cpu`.
 - Recordings missing their high band, such as phone calls, get that band restored by AI. It is used only where it matches the original voice, and the result says so when it was used.
 - Sounds other than the voice are not erased completely; the original is kept, much quieter. Applause, laughter and music become quieter too, and highlight picking that relies on laughter becomes weaker, so turn it off for videos where the audience's reactions should stay.
 - The original video file is not changed. Turning it off again uses the original audio from the next generation on.

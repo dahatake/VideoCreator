@@ -29,7 +29,7 @@ public sealed class AudioHealthTests : IDisposable
     [InlineData(true, Architecture.X64, 12080, 12, 0, "env-x64-cu128", "cu128", "win_amd64", "cuda")]
     [InlineData(true, Architecture.X64, 12040, 8, 6, "env-x64-cu124", "cu124", "win_amd64", "cuda")]
     [InlineData(true, Architecture.X64, 11080, 7, 5, "env-x64-cu118", "cu118", "win_amd64", "cuda")]
-    [InlineData(true, Architecture.Arm64, 0, 0, 0, "env-x64-cpu", "cpu", "win_amd64", "cpu")]
+    [InlineData(true, Architecture.Arm64, 0, 0, 0, "env-arm64-cpu", "cpu", "win_arm64", "cpu")]
     [InlineData(true, Architecture.X64, 11000, 8, 6, "env-x64-cpu", "cpu", "win_amd64", "cpu")]
     [InlineData(false, Architecture.Arm64, 0, 0, 0, "env", null, null, "cpu")]
     public void Setup_selects_a_compatible_device_python_and_torch(
@@ -50,7 +50,11 @@ public sealed class AudioHealthTests : IDisposable
         var gpu = new CudaInfo(13050, [new CudaDevice(12, 1, "GPU-test")], "");
         var cpu = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "CPU", gpu);
         Assert.Equal("cpu", cpu.Device);
-        Assert.Equal("env-x64-cpu", cpu.EnvName);
+        Assert.Equal("env-arm64-cpu", cpu.EnvName);
+        Assert.Null(cpu.AudioVersion);
+        Assert.Equal("env-x64-cpu", cpu.Fallback?.EnvName);
+        Assert.Equal("env-x64-cpu", PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "cpu", gpu, "off").EnvName);
+        Assert.Equal("env-arm64-cu134", PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "cuda", gpu, "off").EnvName);
         var missing = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "cuda", new CudaInfo(0, [], "driver missing"));
         Assert.Contains("driver missing", missing.Error);
         var invalid = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.X64, "gpu", gpu);
@@ -112,7 +116,7 @@ public sealed class AudioHealthTests : IDisposable
     {
         var gpu = new CudaInfo(13050, [new CudaDevice(12, 1, "GPU-test")], "");
         var runtime = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, null, gpu);
-        const string ready = """VC {"torch":"2.14.0+cu134","torchaudio":"2.11.0+cu134","cuda":true,"device":"cuda","models":"ready","timing":"ready"}""";
+        const string ready = """VC {"torch":"2.14.0+cu134","torchaudio":"2.11.0+cu134","cuda":true,"device":"cuda","models":"ready","timing":"ready","dsp":"ready"}""";
         PythonAudioRepairer.ValidatePreparedWorker(ready, runtime);
         Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"cuda\":true", "\"cuda\":false"), runtime));
         Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"device\":\"cuda\"", "\"device\":\"cpu\""), runtime));
@@ -120,6 +124,33 @@ public sealed class AudioHealthTests : IDisposable
         Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("2.11.0+cu134", "2.11.0+cpu"), runtime));
         Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"timing\":\"ready\"", "\"timing\":\"failed\""), runtime));
         Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker("not JSON", runtime));
+    }
+
+    [Fact]
+    public void Native_cpu_requires_a_working_dsp_but_not_torchaudio()
+    {
+        var runtime = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "cpu", null);
+        const string ready = """VC {"torch":"2.15.0+cpu","cuda":false,"device":"cpu","models":"ready","timing":"ready","dsp":"ready"}""";
+        PythonAudioRepairer.ValidatePreparedWorker(ready, runtime);
+        Assert.Throws<PipelineException>(() => PythonAudioRepairer.ValidatePreparedWorker(ready.Replace("\"dsp\":\"ready\"", "\"dsp\":\"failed\""), runtime));
+    }
+
+    [Fact]
+    public async Task Native_cpu_setup_failure_retries_once_and_reuses_the_saved_compatible_runtime()
+    {
+        Directory.CreateDirectory(_root);
+        var native = PythonAudioRepairer.SelectSetupRuntime(true, Architecture.Arm64, "cpu", null);
+        var attempts = new List<string>();
+        var warnings = new List<string>();
+        var selected = await PythonAudioRepairer.PrepareWithFallbackAsync(native, _root, runtime =>
+        {
+            attempts.Add(runtime.EnvName);
+            return runtime == native ? Task.FromException(new HttpRequestException("wheel unavailable")) : Task.CompletedTask;
+        }, warnings.Add, Ct);
+        Assert.Equal(["env-arm64-cpu", "env-x64-cpu"], attempts);
+        Assert.Contains("wheel unavailable", Assert.Single(warnings));
+        Assert.Equal(selected, PythonAudioRepairer.UseSavedFallback(native, _root, warnings.Add));
+        Assert.Equal(native with { TorchVersion = "new" }, PythonAudioRepairer.UseSavedFallback(native with { TorchVersion = "new" }, _root, null));
     }
 
     [Fact]

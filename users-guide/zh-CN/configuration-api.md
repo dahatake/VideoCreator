@@ -34,7 +34,7 @@
 | Llm.CopilotCliPath / CopilotModel | 未指定时检测 CLI／使用默认模型 |
 | Llm.SingleCallCharBudget | `12000`。标准分块判断的字符量，不是令牌上限本身 |
 | Dictionary | `[]`。用于 ASR 短语列表和未出现词检查的专有名词 |
-| AudioRepair | 音频自动修复（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）和左右音量匹配（`BalanceChannels`）。详见[技术参考](technical-reference.md)的“音频预检查与自动修复” |
+| AudioRepair | 音频自动修复（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`）和左右音量匹配（`BalanceChannels`）。在 Windows ARM64 上，`Arm64Native=auto`（默认）优先使用原生 CPU，`off` 则对 CPU 使用 x64 模拟。详见[技术参考](technical-reference.md)的“音频预检查与自动修复” |
 
 示例：使用其他端口启动，不使用 AI 筛选（Speech 需另行配置）。
 

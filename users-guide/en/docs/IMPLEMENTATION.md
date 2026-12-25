@@ -1144,3 +1144,22 @@ Request: switch scenes where the speaker says something like "OK, next…"; when
 - **Real API and screen**: on an app started with a separate data folder, adding, the 422 for a position too close, moving, staying before the same speech after a range deletion, and removing were checked. With Playwright (Edge), adding from a candidate, adding at the playhead, moving, the messages for an invalid time and a server refusal, removing, and the message for a plan without a transcript were checked.
 
 Limits: candidates are found from a list of topic-change phrases, so topic changes made without such a phrase need an AI suggestion or a manual add. The card shows the default fixed phrase; change it with a telop text edit.
+
+## 30. Speech clarity on Windows ARM64
+
+Use native CUDA 13.4 when a compatible NVIDIA GPU is available and prefer native `env-arm64-cpu` for CPU processing. The CPU environment does not require torchaudio and uses PyTorch 2.15.0 to load Sidon's TorchScript model (the ARM64 CPU wheel for 2.16.0 lacks `torch.jit.load`). On native CPU setup failure, record the reason and switch to x64 emulation. Keep existing environments and audio caches.
+
+The shared DSP uses PyTorch. Only the feedback in Sidon's high-pass filter uses the existing NumPy dependency to preserve the FP32 rounding order.
+
+Synthetic audio was evaluated on Windows 11 ARM64 / RTX Spark N1X (CC 12.1, driver 621.47) using the [benchmark procedure](../../../audio-repair/bench/README.md).
+
+| Warm, FP32 | Overall RTF | Denoising RTF | Peak reserved VRAM |
+|---|---:|---:|---:|
+| CUDA, 60 minutes mono, no Sidon | 0.0256 (92.27 s) | 0.0209 | 1,674 MiB |
+| CUDA, 60 seconds telephone band, with Sidon | 0.1422 | 0.0198 | 4,820 MiB |
+
+- CUDA met E-1–E-3 against the previous x64 CPU output on five 60-second conditions (fan plus hum, babble, reverb, telephone, clean). Minimum reference waveform SI-SDR was 103.98 dB (threshold 40 dB). Repeat hashes matched on all five conditions and the 60-minute audio. The updated x64 CPU output also matched the previous output bit-for-bit on all five.
+- Native ARM64 CPU also met E-1–E-3 on all five conditions (minimum 115.51 dB), with identical repeat hashes. Warm RTF was 0.62–0.65 without Sidon and 1.64 on the telephone condition with Sidon. First-time app setup passed; `env-arm64-cpu` occupied 579 MiB without the model cache.
+- On the same machine, at four threads on the 60-second fan-plus-hum condition, mean warm RTF across two repeats was 0.383 → 0.345 with x64 emulation and 0.451 with native ARM64. Native ARM64 took 1.31× the updated emulated time in this condition.
+- Constrained CUDA memory verified both continuation after batch 19 → 9 and an entire-file CPU restart after Sidon ran out of memory. The restarted telephone output also met E-1–E-3.
+- Comparative performance on Snapdragon X Elite and physical 4 GiB GPU hardware remains unverified. These results are not a speed or memory guarantee on other hardware.

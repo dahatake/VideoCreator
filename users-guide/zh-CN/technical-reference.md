@@ -150,7 +150,8 @@ dotnet test --project tests\VideoCreator.Tests
 | 准备 | `PythonAudioRepairer` | 首次使用时，由 uv 准备专用的 Python 3.12 和 PyTorch。Windows 会检查 CUDA 驱动和 GPU 兼容性：x64 选择兼容的 CUDA 12.8 / 12.4 / 11.8 版本，ARM64 在支持时选择原生 CUDA 13.4 版本；不支持 ARM64 原生版本时，通过模拟运行兼容的 x64 GPU 版本。没有可用的兼容 CUDA GPU 时使用 CPU 版本。环境按设备和版本隔离，并验证发布文件的 SHA-256 和模型运行设备清晰化所用的 `clearvoice` 以 `--no-deps` 安装，以保持固定的依赖项；在清晰化之前准备的环境，会在下次准备时只补充缺少的部分。 |
 
 - 设置位于 `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`、`BalanceChannels`）。`Enabled=false` 时只显示警告；`BalanceChannels=false` 时不匹配左右音量（默认 `true`，与 `Enabled` 独立生效）；`Device=cpu` 指定 CPU，`Device=cuda` 在 CUDA 不可用时会报错。指定 `PythonExe` 时使用该 Python 环境。清晰化通过各项目的编辑设置 `speech_clarity`（默认关闭）选择；`Enabled=false` 时无法清晰化，并会给出警告。
-- 在 Windows x64 的 NVIDIA CUDA 上，语音清晰化在 GPU 上计算特征、STFT 和逆 STFT，并按可用显存对窗口分批，精度为 FP32。显存不足时会缩小批量；仍无法处理时，整个文件（包括 Sidon）将在 CPU 上重新处理。报告和日志记录设备、峰值显存、各阶段耗时及回退原因。生成前的估算不包含首次下载时间。
+- Windows ARM64 的 CPU 默认使用 `env-arm64-cpu`（PyTorch 2.15.0，无需 torchaudio）。如果准备失败，应用会显示原因并回退到 `env-x64-cpu` 模拟运行。`VideoCreator:AudioRepair:Arm64Native=off` 可为 CPU 强制使用 x64 模拟。ARM64 环境通过带 SHA-256 的锁文件固定依赖项。
+- 在 Windows x64 和 ARM64 的 NVIDIA CUDA 上，语音清晰化在 GPU 上计算特征、STFT 和逆 STFT，并按可用显存对窗口分批，精度为 FP32。显存不足时会缩小批量；仍无法处理时，整个文件（包括 Sidon）将在 CPU 上重新处理。报告和日志记录设备、架构、峰值显存、各阶段耗时及回退原因。生成前的估算不包含首次下载时间。
 - 如需提前准备源码版，请关闭应用并运行 `run.cmd --setup --with-audio-repair --no-start` 或 `powershell -File scripts\get-audio-repair.ps1`。否则会在需要修复时自动准备。
 - 判定在内存中进行，不写入文件。对一段 13 GB、37 分钟的真实录音约需 8 秒。
 - 追加训练不会改变 Sidon 的特征提取器（w2v-BERT 2.0），因为发布版的权重是固定的；训练的是其输出与声码器之间的残差网络。

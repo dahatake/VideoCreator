@@ -103,6 +103,11 @@ class ChannelTests(unittest.TestCase):
 
 
 class CudaClarityTests(unittest.TestCase):
+    def test_windows_arm64_uses_the_batched_cuda_path(self):
+        with patch.object(clarity.sys, "platform", "win32"), patch.object(clarity.sysconfig, "get_platform", return_value="win-arm64"):
+            self.assertTrue(clarity.cuda_acceleration_supported())
+            self.assertEqual(clarity.worker_arch(), "arm64")
+
     def test_batch_oom_retries_from_the_same_window(self):
         import torch
         den = clarity.Denoiser.__new__(clarity.Denoiser)
@@ -126,6 +131,7 @@ class CudaClarityTests(unittest.TestCase):
     def test_sidon_oom_restarts_both_channels_on_cpu(self):
         import torch
         seen, stable = [], []
+        oom = torch.cuda.OutOfMemoryError("Sidon")
 
         class FakeDenoiser:
             def __init__(self, device, **kwargs):
@@ -142,7 +148,7 @@ class CudaClarityTests(unittest.TestCase):
                 sidon = sidon_factory()
                 stable.append(sidon.stable)
                 if sidon.dev == "cuda":
-                    raise torch.cuda.OutOfMemoryError("Sidon")
+                    raise oom
             return x + (10 if den.dev == "cuda" else 20), {}
 
         with TemporaryDirectory() as work, patch.multiple(torch.cuda, is_available=lambda: True, synchronize=lambda: None,
@@ -153,7 +159,10 @@ class CudaClarityTests(unittest.TestCase):
                 patch("vcrepair.sidon.Sidon", FakeSidon):
             path = Path(work) / "in.f32"
             np.array([[1, 2], [3, 4]], np.float32).tofile(path)
-            result = clarity.run({"work_dir": work, "input": str(path), "channels": 2}, notify=lambda *_: None, publish=False)
+            try:
+                result = clarity.run({"work_dir": work, "input": str(path), "channels": 2}, notify=lambda *_: None, publish=False)
+            finally:
+                oom.__traceback__ = None
             y = np.fromfile(result["output"], dtype=np.float32)
         self.assertEqual(seen, [("cuda", 1), ("cuda", 2), ("cpu", 1), ("cpu", 2)])
         self.assertEqual(stable, [True, False])

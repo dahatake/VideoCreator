@@ -21,7 +21,7 @@ def main():
     p.add_argument("--precision", choices=["fp32"], default="fp32")
     p.add_argument("--cases", nargs="+", default=["fan_hum", "babble", "reverb", "phone", "clean"])
     p.add_argument("--repeat", type=int, default=2)
-    p.add_argument("--legacy", action="store_true", help="Run the original per-window CPU DSP even on CUDA")
+    p.add_argument("--legacy", action="store_true", help="Run per-window DSP on CPU even with CUDA inference")
     p.add_argument("--memory-fraction", type=float)
     p.add_argument("--no-sidon", action="store_true")
     args = p.parse_args()

@@ -11,9 +11,9 @@
 | 项目 | 内容 |
 |---|---|
 | 文档 ID | VC-PRD-001 |
-| 版本 | 1.2.9（导出文件在确定前不公开、同名也不覆盖，事先检查可用空间，读取投稿文案改为只读） |
+| 版本 | 1.3.2（Windows ARM64 上的语音清晰化） |
 | 创建日期 | 2026-11-07 |
-| 最后更新 | 2026-12-15 |
+| 最后更新 | 2026-12-25 |
 | 状态 | Draft，待评审 |
 | 依据 | [VideoCreator 调研报告](VideoCreator-AnalyticsReport.md)，下称报告，节号表示为 `R§x.y` |
 | 读者 | 产品负责人、开发者、QA、设计师 |
@@ -36,6 +36,7 @@
 | 1.2.9 | 2026-12-15 | 反映审计意见：①FR-EXP-02：已有同名文件（含附带的 `.srt`、缩略图等）时追加 `_2`、`_3` …，不覆盖；渲染中的文件放在 `.videocreator/staging`，保存导出记录后再移到输出位置；已记录但尚未移动的导出在下次启动时移动；②§10：`GET /api/renders/{id}/post` 为只读，尚未生成时返回 404 `E-POST-NOT-MADE`，生成与重新生成使用 `POST`；③E-DISK-SPACE、NFR-PERF-06：在开始生成和受理导出（单条、批量）时检查可用空间，并加入导出所需容量的估算 | ①〜③为代码变更。文件名格式、批准与 QA 判定、界面操作不变。均通过自动测试（`ApprovalExportTests`、`ExportArtifactTests`） |
 | 1.3.0 | 2026-12-20 | 可以在项目的“检查・修改”中编辑已有视频。①新增 FR-REV-16（不分析直接编辑）、FR-REV-17（删除指定区间）、FR-REV-18（字幕颜色）、FR-REV-19（AI 编辑建议及理由）②NG-1 中明确只有删除正片区间这一操作例外（剪切拼接・重排・多轨・关键帧仍不在范围内）③在 §10 的 `PATCH /api/editplans/{id}` 中增加 `cut_range`・`restore_cut`・`set_telop_color`，并增加 `POST /api/editplans/{id}/suggestions` 和生成的 `options.skip_analysis` ④新增 AT-22・AT-23 | ①〜④反映已实现的内容。AT-22・AT-23 通过自动测试（`ExistingVideoEditTests`） |
 | 1.3.1 | 2026-12-21 | 可以在“检查・修改”中手动修改在话题转换处（“那么，接下来”等）插入的场景切换。①新增 FR-REV-20（编辑场景切换的位置），并在 FR-REV-19 的 AI 建议中加入切换 ②NG-1 中写明可以修改场景切换的位置 ③在 §10 的 `PATCH /api/editplans/{id}` 中增加 `add_switch`・`move_switch`・`remove_switch`，并增加 `GET /api/editplans/{id}/switch-candidates` ④新增 AT-24 | ①〜④反映已实现的内容。AT-24 通过自动测试（`ExistingVideoEditTests`） |
+| 1.3.2 | 2026-12-25 | 为语音清晰化加入 Windows ARM64 原生 CPU 和 NVIDIA CUDA，并在 §7.9、§12、§14 记录需求和验收标准 | [实现与验证](IMPLEMENTATION.md#30-windows-arm64-上的语音清晰化) |
 
 ---
 
@@ -484,6 +485,13 @@ ID 格式 `FR-<领域>-<编号>`，M=Must、S=Should、C=Could。
 | FR-AUD-05 | 不自动添加商业曲目；用户添加的曲目须确认使用权利。 | M | C-2,R§5.7 |
 | FR-CLG-01〜08 | 在 Windows x64 的 NVIDIA CUDA 上用 GPU 计算语音清晰化的特征与推理，并按可用显存对窗口分批。使用 FP32；显存不足时缩小批量，必要时整个文件在 CPU 上重做。生成前显示计划设备和时间估算，结果记录实际设备、显存、耗时和回退原因。维持处理顺序和与设备无关的缓存。 | M/S | [验证步骤](../../../audio-repair/bench/README.md) |
 
+语音清晰化（Windows 11）：
+
+- FR-CLG-01～04：在 NVIDIA CUDA 上计算特征、STFT 和逆 STFT，根据可用显存分批处理。显存不足时将批量减半，仍失败则从头在 CPU 上处理整个音频（包括 Sidon）。
+- FR-CLG-05～08：默认使用 FP32。记录设备、批量、显存、耗时和回退原因，生成前显示设备和时间估算，并在面部检测等分析前完成清晰化。半精度须经质量和速度验证后才可启用。
+- FR-CLA-01～05、FR-CLA-08：使用不依赖 torchaudio 的共用 DSP。以 SHA-256 锁文件准备 ARM64 原生 CPU 环境，失败或 `Arm64Native=off` 时使用 x64 模拟。在准备时验证 DSP，并在估算和结果中标明模拟运行。
+- FR-CLA-06～07：在兼容的 ARM64 NVIDIA 设备上验证 CUDA 和 Sidon。不自动删除未用环境，设置界面提供删除是可选项。
+
 ### 7.10 渲染与导出（RND / EXP）
 
 | ID | 需求 | 优先 | 依据 |
@@ -810,6 +818,8 @@ EditPlan为**核心产物**，全部人工修改记录为差异。
 
 ---
 
+语音清晰化：NFR-CLG-01～08 的目标是降噪 RTF ≤0.05，总体 ≤0.10（用 Sidon 时 ≤0.30），加载 ≤30 秒，4 GB GPU 可完成，8 GB GPU 预留不大于空闲显存的 70%，同环境具备确定性，CPU 性能衰退 ≤5%。NFR-CLA-01～07 的目标是 Snapdragon X Elite 原生 CPU RTF ≤2.0 且不超过模拟的 0.7 倍、环境 ≤1.5 GB、验证所有 wheel 的 SHA-256、保持修复质量。等价标准为相对参考波形的 SI-SDR ≥40 dB；指标差 SI-SDR ±0.1 dB、STOI/ESTOI ±0.005、LSD ±0.3 dB；频带补全判定一致、临场感 ±0.05 dB、去齿音时长 ±5%。
+
 ## 13. 自动 QA 规格
 
 H硬性，失败禁导；S软性，仅警告。
@@ -934,6 +944,8 @@ H11为保守词语比对，不是完整语义事实核查；验证数字单位�
 | QG-04 | 人工正解10素材①字幕CER−单ASR CER的素材bootstrap95%CI上限≤+0.5**百分点**，初提未校正§15.6；同段同正规化 |
 
 ---
+
+语音清晰化验收：AT-CLG-01～06 验证五种条件和一小时音频的质量及速度、输出哈希、显存受限、估算和日志、指定 CPU 与缓存复用。AT-CLA-01～07 验证与 torchaudio 数值等价、首次原生准备与升级、准备失败和 `off` 时的模拟、Snapdragon 性能与 ARM64 CUDA。
 
 ## 15. KPI 与评价计划
 

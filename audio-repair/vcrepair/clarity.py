@@ -14,6 +14,7 @@ import json
 import os
 import platform
 import sys
+import sysconfig
 import time
 from contextlib import contextmanager, nullcontext
 
@@ -49,7 +50,11 @@ def checkpoint_path():
 
 
 def cuda_acceleration_supported():
-    return sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64")
+    return sys.platform == "win32" and sysconfig.get_platform() in ("win-amd64", "win-arm64")
+
+
+def worker_arch():
+    return {"win-amd64": "amd64", "win-arm64": "arm64"}.get(sysconfig.get_platform()) or platform.machine().lower()
 
 
 class Profile:
@@ -74,13 +79,13 @@ class Denoiser:
     def __init__(self, device=None, *, profile=None, batch=None, legacy=False):
         import torch
         from clearvoice.models.mossformer2_se.mossformer2_se_wrapper import TestNet
+        from .dsp import Fbank
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
         if self.dev not in ("cuda", "cpu"):
             raise ValueError(f"Unknown audio repair device: {self.dev}")
         if self.dev == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA was selected for audio repair, but PyTorch cannot use it")
-        # Leave the existing ARM64 and non-Windows execution paths alone.
         self.batched = self.dev == "cuda" and not legacy and cuda_acceleration_supported()
         self.profile = profile
         self.batch = batch if self.batched else 1
@@ -106,48 +111,30 @@ class Denoiser:
             raise RuntimeError(f"The speech clarity model is incomplete ({len(missing)} weights missing, e.g. {missing[0]})")
         model.load_state_dict(loaded)
         self.model = model.to(self.dev).eval()
-        self.window = torch.hamming_window(WIN_LEN, periodic=False)
-        if self.batched:
-            from .dsp import Fbank
-            self.fbank = Fbank(SR, WIN_LEN, WIN_INC, NUM_MELS, self.dev)
-            self.cuda_window = self.window.to(self.dev)
+        self.dsp_device = self.dev if self.batched else "cpu"
+        self.window = torch.hamming_window(WIN_LEN, periodic=False).to(self.dsp_device)
+        self.fbank = Fbank(SR, WIN_LEN, WIN_INC, NUM_MELS, self.dsp_device)
 
     def measure(self, stage, gpu=False):
         return self.profile.measure(stage, gpu) if self.profile else nullcontext()
 
     def _segment(self, seg, seed):
         """seg: 1-D float32 numpy, scaled like 16-bit PCM. Returns the enhanced segment, same length."""
-        t = self.torch
-        import torchaudio
-        with self.measure("features", gpu=True):
-            a = t.from_numpy(np.ascontiguousarray(seg, dtype=np.float32))
-            t.manual_seed(seed)   # kaldi fbank dithers; keep the CPU reference unchanged
-            fb = torchaudio.compliance.kaldi.fbank(a.unsqueeze(0), dither=1.0, frame_length=WIN_LEN / SR * 1000, frame_shift=WIN_INC / SR * 1000,
-                                                   num_mel_bins=NUM_MELS, sample_frequency=SR, window_type="hamming")
-            d1 = torchaudio.functional.compute_deltas(fb.transpose(0, 1))
-            d2 = torchaudio.functional.compute_deltas(d1)
-            feats = t.cat([fb, d1.transpose(0, 1), d2.transpose(0, 1)], dim=1).unsqueeze(0).to(self.dev)
-            spec = t.stft(a, WIN_LEN, WIN_INC, WIN_LEN, center=False, window=self.window, return_complex=True)
-        with self.measure("model", gpu=True):
-            mask = self.model(feats)[-1].permute(2, 1, 0).float().cpu()
-        with self.measure("istft_ola"):
-            frames = min(spec.shape[1], mask.shape[1])
-            out = spec[:, :frames] * mask[:, :frames, 0]
-            return t.istft(out, WIN_LEN, WIN_INC, WIN_LEN, window=self.window, center=False, length=len(seg)).numpy()
+        return self._segments(np.ascontiguousarray(seg, dtype=np.float32)[None, :], (seed,))[0]
 
     def _segments(self, segments, seeds):
         from .dsp import features
         t = self.torch
         with self.measure("features", gpu=True):
-            a = t.from_numpy(segments).to(self.dev)
-            feats = features(self.fbank(a, seeds))
-            spec = t.stft(a, WIN_LEN, WIN_INC, WIN_LEN, center=False, window=self.cuda_window, return_complex=True)
+            a = t.from_numpy(segments).to(self.dsp_device)
+            feats = features(self.fbank(a, seeds)).to(self.dev)
+            spec = t.stft(a, WIN_LEN, WIN_INC, WIN_LEN, center=False, window=self.window, return_complex=True)
         with self.measure("model", gpu=True):
-            mask = self.model(feats)[-1].transpose(1, 2).float()
-        with self.measure("istft_ola", gpu=True):
+            mask = self.model(feats)[-1].transpose(1, 2).float().to(self.dsp_device)
+        with self.measure("istft_ola", gpu=self.batched):
             frames = min(spec.shape[-1], mask.shape[-1])
             out = spec[..., :frames] * mask[..., :frames]
-            return t.istft(out, WIN_LEN, WIN_INC, WIN_LEN, window=self.cuda_window, center=False, length=a.shape[-1]).cpu().numpy()
+            return t.istft(out, WIN_LEN, WIN_INC, WIN_LEN, window=self.window, center=False, length=a.shape[-1]).cpu().numpy()
 
     def _batch(self, segments, start):
         while True:
@@ -467,16 +454,8 @@ def cuda_oom(error, torch):
         phrase in str(error) for phrase in ("CUDA out of memory", "CUDA error: out of memory"))
 
 
-def _process(job, device, profile, models, retries, notify):
-    work = job["work_dir"]
-    channels = int(job["channels"])
-    opts = job.get("options", {})
-    out_path = os.path.join(work, "clear.f32")
-    with profile.measure("io"):
-        x = open_f32(job["input"], channels)
-        n = len(x)
-        same = channels == 2 and all(np.array_equal(x[s:s + BLOCK, 0], x[s:s + BLOCK, 1]) for s in range(0, n, BLOCK))
-        out = np.memmap(out_path, dtype=np.float32, mode="w+", shape=(n, channels))
+def _process(x, out, same, opts, device, profile, models, retries, notify):
+    channels = x.shape[1]
     if "den" not in models:
         notify("denoise", 0.0, "音声のクリア化モデルを読み込んでいます")
         with profile.measure("load", gpu=True):
@@ -517,7 +496,6 @@ def _process(job, device, profile, models, retries, notify):
         _log(f"clarity channel {c}: {json.dumps(info, ensure_ascii=False)}")
     with profile.measure("io"):
         out.flush()
-    result.update(samples=n, output=out_path)
     return result, den
 
 
@@ -526,7 +504,8 @@ def run(job, *, models=None, notify=progress, publish=True):
     t_start = time.perf_counter()
     work = job["work_dir"]
     os.makedirs(work, exist_ok=True)
-    device = job.get("options", {}).get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
+    opts = job.get("options", {})
+    device = opts.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
     models = {} if models is None else models
     if "den" in models and models["den"].dev != device:
         models.clear()
@@ -536,9 +515,17 @@ def run(job, *, models=None, notify=progress, publish=True):
     gpu = torch.cuda.get_device_name() if cuda else None
     if cuda:
         torch.cuda.reset_peak_memory_stats()
+    with profile.measure("io"):
+        channels = int(job["channels"])
+        x = open_f32(job["input"], channels)
+        n = len(x)
+        same = channels == 2 and all(np.array_equal(x[s:s + BLOCK, 0], x[s:s + BLOCK, 1]) for s in range(0, n, BLOCK))
+        out_path = os.path.join(work, "clear.f32")
+        # A failed CUDA forward can retain its traceback; do not truncate a still-mapped file on Windows.
+        out = np.memmap(out_path, dtype=np.float32, mode="w+", shape=(n, channels))
     fallback = None
     try:
-        result, used = _process(job, device, profile, models, retries, notify)
+        result, used = _process(x, out, same, opts, device, profile, models, retries, notify)
     except RuntimeError as error:
         if not cuda or not cuda_acceleration_supported() or not cuda_oom(error, torch):
             raise
@@ -551,12 +538,11 @@ def run(job, *, models=None, notify=progress, publish=True):
         models.clear()
         torch.cuda.empty_cache()
         profile.cuda = False
-        # Do not keep CUDA models (or a failed CUDA run's partial output) for either channel.
-        result, used = _process(job, "cpu", profile, models, retries, notify)
+        result, used = _process(x, out, same, opts, "cpu", profile, models, retries, notify)
     elapsed = time.perf_counter() - t_start
-    result.update(seconds={"total": elapsed}, timing=profile.seconds, rtf=elapsed * SR / result["samples"],
+    result.update(samples=n, output=out_path, seconds={"total": elapsed}, timing=profile.seconds, rtf=elapsed * SR / n,
                   sidon_used=profile.seconds["sidon"] > 0, vram_peak_mb=vram,
-                  runtime={"torch": str(torch.__version__), "arch": platform.machine().lower(),
+                  runtime={"torch": str(torch.__version__), "arch": worker_arch(),
                            "gpu": gpu, "batch": used.batch_used, "precision": "fp32",
                            "fallback": fallback, "retries": retries})
     with open(os.path.join(work, "result.json"), "w", encoding="utf-8") as f:

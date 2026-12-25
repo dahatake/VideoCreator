@@ -1,5 +1,6 @@
 import json
 import sys
+from importlib.metadata import PackageNotFoundError, version
 
 
 def main(argv):
@@ -27,10 +28,13 @@ def main(argv):
                 if not info["cuda"]:
                     raise RuntimeError("CUDA was selected for audio repair, but PyTorch cannot use it")
                 torch.ones(1, device="cuda").item()
-            import torchaudio
-            info["torchaudio"] = torchaudio.__version__
-            if torchaudio.functional.resample(torch.zeros(48), 48000, 16000).numel() != 16:
-                raise RuntimeError("torchaudio resampling failed its setup check")
+            from . import dsp
+            dsp.check(device)
+            info["dsp"] = "ready"
+            try:
+                info["torchaudio"] = version("torchaudio")
+            except PackageNotFoundError:
+                pass
             import numpy as np
             import soxr
             if len(soxr.resample(np.zeros(4800, dtype=np.float32), 48000, 48000 * 1.00001, quality="VHQ")) != 4800:

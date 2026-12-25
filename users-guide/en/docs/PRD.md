@@ -11,9 +11,9 @@
 | Item | Value |
 |---|---|
 | Document ID | VC-PRD-001 |
-| Version | 1.2.9 (exports stay hidden until committed and never overwrite a same-name file, free space is checked up front, and reading the post copy is read-only) |
+| Version | 1.3.2 (speech clarity on Windows ARM64) |
 | Created | 2026-11-07 |
-| Updated | 2026-12-15 |
+| Updated | 2026-12-25 |
 | Status | Draft, awaiting review |
 | Evidence | [Research report](VideoCreator-AnalyticsReport.md), called “report”; its sections use `R§x.y` |
 | Audience | Product owners, developers, QA, designers |
@@ -36,6 +36,7 @@
 | 1.2.9 | 2026-12-15 | Audit findings. (1) FR-EXP-02: if a file with the same name (including its `.srt`, thumbnails, etc.) already exists, `_2`, `_3` … is appended instead of overwriting; the file being rendered is placed in `.videocreator/staging` and moved to the output only after the export is recorded; a recorded export not yet moved is moved on the next start (2) §10: `GET /api/renders/{id}/post` is read-only and returns 404 `E-POST-NOT-MADE` when nothing was made yet; creating and regenerating use `POST` (3) E-DISK-SPACE and NFR-PERF-06: free space is checked when a generation starts and when an export (single or batch) is admitted, with the export size estimate | (1)–(3) are code changes. The file-name format, approval/QA decisions and screen operations are unchanged. All pass automated tests (`ApprovalExportTests`, `ExportArtifactTests`) |
 | 1.3.0 | 2026-12-20 | Existing videos can now be edited inside the project's Review step. (1) Added FR-REV-16 (edit without analysis), FR-REV-17 (delete a chosen range), FR-REV-18 (telop colour) and FR-REV-19 (AI edit suggestions with reasons) (2) NG-1 now names deleting ranges from the body as the only exception (cut-and-paste, rearranging, multitrack and keyframes stay out of scope) (3) §10: `cut_range`, `restore_cut` and `set_telop_color` on `PATCH /api/editplans/{id}`, plus `POST /api/editplans/{id}/suggestions` and `options.skip_analysis` for generation (4) Added AT-22 and AT-23 | (1)–(4) describe implemented behaviour. AT-22 and AT-23 pass as automated tests (`ExistingVideoEditTests`) |
 | 1.3.1 | 2026-12-21 | Scene switches where the topic changes ("OK, next…") can now be fixed by hand in Review. (1) Added FR-REV-20 (editing where scene switches go) and added switches to the AI suggestions of FR-REV-19 (2) NG-1 now names moving scene switches (3) §10: `add_switch`, `move_switch` and `remove_switch` on `PATCH /api/editplans/{id}`, and `GET /api/editplans/{id}/switch-candidates` (4) Added AT-24 | (1)–(4) describe implemented behaviour. AT-24 passes as an automated test (`ExistingVideoEditTests`) |
+| 1.3.2 | 2026-12-25 | Add native Windows ARM64 CPU and NVIDIA CUDA for speech clarity, with requirements and acceptance criteria in §§7.9, 12 and 14 | [Implementation and verification](IMPLEMENTATION.md#30-speech-clarity-on-windows-arm64) |
 
 ---
 
@@ -476,6 +477,13 @@ Types: ①verbatim speech,②emphasis,③reaction/inner voice,④context heading
 | FR-AUD-05 | Never add commercial tracks automatically;require rights confirmation for user-provided music. | M | C-2/R§5.7 |
 | FR-CLG-01〜08 | On Windows x64 with NVIDIA CUDA, compute speech-clarity features and inference on the GPU and batch windows based on available VRAM. Use FP32; on VRAM exhaustion, shrink the batch or restart the whole file on CPU. Show the planned device and estimated time before generation, and record the actual device, VRAM, timings, and fallback reason. Keep the processing order and device-independent cache. | M/S | [Verification](../../../audio-repair/bench/README.md) |
 
+Speech clarity (Windows 11):
+
+- FR-CLG-01–04: Calculate features, STFT and inverse STFT on NVIDIA CUDA and batch windows according to available memory. Halve the batch under memory pressure, then restart the entire file, including Sidon, on CPU if needed.
+- FR-CLG-05–08: Default to FP32. Record device, batch, memory, timings and fallback reason; estimate device and time before generation. Complete clarity before analysis such as face detection. Enable half precision only after quality and speed validation.
+- FR-CLA-01–05, FR-CLA-08: Use shared DSP without torchaudio. Prepare native ARM64 CPU with a SHA-256-pinned lock; use x64 emulation if setup fails or `Arm64Native=off`. Test DSP during setup and disclose emulation in estimates and results.
+- FR-CLA-06–07: Verify CUDA and Sidon on supported ARM64 NVIDIA hardware. Do not automatically delete unused environments. Deletion from settings is optional.
+
 ### 7.10 Rendering/export (RND/EXP)
 
 | ID | Requirement | Priority | Basis |
@@ -801,6 +809,8 @@ Reference:8-coreCPU,16GBRAM,SSD,noGPU,cloud ASR/LLM.
 
 ---
 
+Speech clarity: NFR-CLG-01–08 target denoising RTF ≤0.05, overall ≤0.10 (≤0.30 with Sidon), loading ≤30 s, completion on 4 GB GPUs, reservation ≤70% of free memory on 8 GB GPUs, determinism, and CPU regression ≤5%. NFR-CLA-01–07 target native CPU RTF ≤2.0 and ≤0.7× emulation on Snapdragon X Elite, environment size ≤1.5 GB, SHA-256 verification for all wheels, and preservation of repair quality. Equivalence means reference waveform SI-SDR ≥40 dB, metric deltas SI-SDR ±0.1 dB, STOI/ESTOI ±0.005 and LSD ±0.3 dB, identical band-extension decisions, presence ±0.05 dB and de-essing duration ±5%.
+
 ## 13. Automatic QA
 
 Hard checks H block export; soft checks S warn.
@@ -923,6 +933,8 @@ Repair classes are deterministic `rule`, LLM plus QA `ai`, or `manual`. Even rul
 | QG-04 |Ten human-reference sources:CER(captions)−CER(ASR),same ranges/normalization;source-bootstrap95%upper≤+.5**percentage points**,uncalibrated initial proposal§15.6|
 
 ---
+
+Speech clarity acceptance: AT-CLG-01–06 check quality and speed on five conditions and one hour of audio, hashes, constrained memory, estimates and logs, forced CPU and cache reuse. AT-CLA-01–07 check numerical parity with torchaudio, native first use and upgrade, emulation after setup failure and with `off`, Snapdragon performance, and ARM64 CUDA.
 
 ## 15. KPIs and evaluation
 

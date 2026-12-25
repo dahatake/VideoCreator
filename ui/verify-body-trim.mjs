@@ -20,6 +20,7 @@ let analyzeCount = 0, slowResolve;
 let sceneReply = { time: 5 }, sceneFailure = false, sceneWait = null, frameWait = null;
 const detected = [{ x: .14, y: .18, width: .24, height: .6 }, { x: .60, y: .18, width: .16, height: .6 }, { x: .77, y: .18, width: .16, height: .6 }];
 let regionReply = { regions: detected };
+let clarityRuntime = { device: 'cuda', arch: 'arm64' };
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
@@ -69,7 +70,7 @@ const server = createServer(async (req, res) => {
       '/api/settings': { local_only: true, llm_provider: 'none', asr_configured: false, transmission: { llm_disabled: true } },
       '/api/projects': [],
       '/api/projects/p-trim': { project, assets, rights, rights_statement: '', jobs: [], resume_state: { step: 'project' } },
-      '/api/projects/p-trim/estimate': { duration: 20, clarity: { device: 'cuda', seconds: 355, measured: true, setup_pending: true },
+      '/api/projects/p-trim/estimate': { duration: 20, clarity: { ...clarityRuntime, seconds: 355, measured: true, setup_pending: true },
         scopes: ['economy', 'balanced', 'full'].map((scope, i) => ({ scope, share: 1, cost: { estimated_jpy: i + 1, asr_minutes: 0 } })) },
       '/api/presets': [preset, secondPreset, shortPreset],
       '/api/bgm': [], '/api/bgm/shared': [],
@@ -128,7 +129,12 @@ try {
   let savedClarity = claritySaved(true);
   await clarity.press('Space');
   await savedClarity;
-  assert.match(await clarityEstimate.textContent(), /GPU \(CUDA\) で約 6 分.*初回の取得・セットアップ時間は含みません/);
+  assert.match(await clarityEstimate.textContent(), /GPU \(CUDA\) \(ARM64\) で約 6 分.*初回の取得・セットアップ時間は含みません/);
+  clarityRuntime = { device: 'cpu', arch: 'amd64', emulated: true };
+  await page.reload();
+  await clarityGroup.evaluate(el => { el.open = true; });
+  await clarityEstimate.waitFor();
+  assert.match(await clarityEstimate.textContent(), /CPU（x64 互換実行） で約 6 分/);
   savedClarity = claritySaved(false);
   await clarity.press('Space');
   await savedClarity;

@@ -148,7 +148,8 @@ dotnet test --project tests\VideoCreator.Tests
 | 準備 | `PythonAudioRepairer` | 初回に uv で専用の Python 3.12 と PyTorch を用意します。Windows では CUDA ドライバーと GPU の対応を確認し、x64 は対応する CUDA 12.8 / 12.4 / 11.8 版、ARM64 は対応時にネイティブ CUDA 13.4 版を選びます。ARM64 でネイティブ版に対応しない場合は、対応する x64 GPU 版を互換実行します。利用できる CUDA GPU がなければ CPU 版を使います。GPU・CPU とバージョンごとに環境を分け、配布物の SHA-256 とモデルの実行デバイスを確認します。クリア化の `clearvoice` は依存関係を固定するため `--no-deps` で入れます。クリア化より前に準備した環境は、次の準備で不足分だけを追加します |
 
 - 設定は `VideoCreator:AudioRepair`（`Enabled`、`PythonExe`、`AutoSetup`、`Adapt`、`Device`、`BalanceChannels`）です。`Enabled=false` では警告だけを出します。`BalanceChannels=false` では左右の音量をそろえません（既定は `true`。`Enabled` とは別に効きます）。クリア化はプロジェクトごとの編集設定 `speech_clarity`（既定オフ）で選びます。`Enabled=false` ではクリア化もできず、その旨を警告します。`Device=cpu` は CPU を指定し、`Device=cuda` は CUDA が使えなければエラーにします。`PythonExe` を指定した場合は、その Python の環境を使います。
-- Windows x64 の NVIDIA CUDA では、音声のクリア化の特徴量・STFT・逆 STFT を GPU 上で計算し、空き VRAM に合わせて窓をまとめます。精度は FP32 です。GPU メモリが不足するとバッチを縮小し、それでも処理できない場合は Sidon を含め音声全体を CPU でやり直します。実際のデバイス、VRAM のピーク、段階別の時間、切り替え理由は処理結果とログに残ります。開始前の目安に初回のダウンロード時間は含みません。
+- Windows ARM64 の CPU は、既定で `env-arm64-cpu`（PyTorch 2.15.0、torchaudio 不要）を使います。準備に失敗すると理由を表示して `env-x64-cpu` の互換実行に切り替えます。`VideoCreator:AudioRepair:Arm64Native=off` で CPU の互換実行を指定できます。ARM64 環境は SHA-256 付きの依存関係ロックを使います。
+- Windows x64／ARM64 の NVIDIA CUDA では、音声のクリア化の特徴量・STFT・逆 STFT を GPU 上で計算し、空き VRAM に合わせて窓をまとめます。精度は FP32 です。GPU メモリが不足するとバッチを縮小し、それでも処理できない場合は Sidon を含め音声全体を CPU でやり直します。実際のデバイス、アーキテクチャ、VRAM のピーク、段階別の時間、切り替え理由は処理結果とログに残ります。開始前の目安に初回のダウンロード時間は含みません。
 - ソース版で先に準備する場合はアプリを終了して `run.cmd --setup --with-audio-repair --no-start`、または `powershell -File scripts\get-audio-repair.ps1` を実行します。通常は修復が必要になったときに自動準備します。
 - 判定はメモリー上で行い、ファイルを書き出しません。13 GB・37分の実録音で約8秒でした。
 - 追加学習は Sidon の特徴抽出（w2v-BERT 2.0）の中身を変えません。配布版は重みが固定されているためです。学習するのは、その出力とボコーダーの間の残差ネットワークです。

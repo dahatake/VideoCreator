@@ -67,10 +67,9 @@ class Sidon:
 
     def to_16k(self, x, sr=48000):
         t = self.torch
-        import torchaudio
+        from . import dsp
         w = t.tensor(x, dtype=t.float32).view(1, -1)
-        w = torchaudio.functional.highpass_biquad(w, sr, 50)
-        return torchaudio.functional.resample(w, sr, 16000).view(-1)
+        return dsp.resample(dsp.highpass_biquad(w, sr, 50), sr, 16000).view(-1)
 
     def restore(self, x, on_progress=None, use_adapter=True):
         """x: 1-D float32 at 48 kHz. Returns the restored signal, same length and level."""

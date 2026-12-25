@@ -452,6 +452,7 @@ export const additional = {
   'peopleFocus.help': ['対談向けのパターンで、顔の位置と長い発話をもとに画角を切り替えます。判別が難しいときは全員または元の画角を表示します。視線は判定しないため、必ずプレビューで確認してください。', 'For conversation patterns, reframe using face positions and long speech turns. If uncertain, keep everyone or the original framing. Gaze is not detected; always review the preview.', '在对话模式中，根据人脸位置和较长的发言调整画面。不确定时保留所有人或原画面。不检测视线，请务必检查预览。', '대화 패턴에서 얼굴 위치와 긴 발화를 바탕으로 구도를 바꿉니다. 판단이 어려우면 모두 또는 원래 화면을 유지합니다. 시선은 판별하지 않으므로 반드시 미리보기를 확인하세요.'],
   'clarity.title': ['音声のクリア化', 'Speech clarity', '语音清晰化', '음성 선명화'],
   'clarity.cached': ['音声のクリア化：処理済みの音声を再利用します。', 'Speech clarity: reuses processed audio.', '语音清晰化：复用已处理的音频。', '음성 선명화: 처리된 음성을 재사용합니다.'],
+  'clarity.emulatedDevice': ['{0}（x64 互換実行）', '{0} (x64 emulation)', '{0}（x64 模拟）', '{0}(x64 에뮬레이션)'],
   'clarity.measuredEstimate': ['音声のクリア化：{0} で約 {1} 分（この PC の実測値から推定）。', 'Speech clarity: about {1} min on {0} (based on this PC).', '语音清晰化：使用 {0} 约需 {1} 分钟（根据此电脑实测估算）。', '음성 선명화: {0}에서 약 {1}분(이 PC의 실측값 기준).'],
   'clarity.standardEstimate': ['音声のクリア化：{0} で約 {1} 分（暫定目安）。', 'Speech clarity: about {1} min on {0} (provisional).', '语音清晰化：使用 {0} 约需 {1} 分钟（暂定估算）。', '음성 선명화: {0}에서 약 {1}분(잠정 예상).'],
   'clarity.noEstimate': ['音声のクリア化：この素材・環境の時間は見積もれません。', 'Speech clarity: no time estimate for this source or environment.', '语音清晰化：无法估算此素材或环境所需的时间。', '음성 선명화: 이 소스 또는 환경의 소요 시간을 예상할 수 없습니다.'],

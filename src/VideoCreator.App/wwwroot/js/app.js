@@ -1633,8 +1633,10 @@ async function project(id, showSettings = false) {
     el.hidden = !opts.speech_clarity || skipAnalysis;
     if (el.hidden) { el.textContent = ''; return; }
     const c = estimate?.clarity;
+    const device = c?.device === 'cuda' ? 'GPU (CUDA)' : 'CPU';
+    const deviceLabel = c?.emulated ? trUi('clarity.emulatedDevice', [device]) : c?.arch === 'arm64' ? `${device} (ARM64)` : device;
     const args = c?.seconds > 0
-      ? [c.device === 'cuda' ? 'GPU (CUDA)' : 'CPU', formatNumber(Math.max(1, Math.ceil(c.seconds / 60)))]
+      ? [deviceLabel, formatNumber(Math.max(1, Math.ceil(c.seconds / 60)))]
       : null;
     el.textContent = c?.device === 'cached' ? trUi('clarity.cached')
       : args ? (c.measured ? trUi('clarity.measuredEstimate', args) : trUi('clarity.standardEstimate', args))
