@@ -354,7 +354,10 @@ public class PackagingTests : IAsyncLifetime
         };
         var events = AssWriter.Write(plan, p).Split('\n').Where(l => l.StartsWith("Dialogue:")).Select(l => l.Split(',', 10)).ToList();
         (TimeSpan Start, TimeSpan End) Times(string[] e) => (TimeSpan.Parse(e[1], IC), TimeSpan.Parse(e[2], IC));
-        var text = Assert.Single(events, e => e[3] is "Card" or "CardPause");
+        var cardEvents = events.Where(e => e[3] is "Card" or "CardPause").ToList();
+        Assert.InRange(cardEvents.Count, 1, 2);   // a regular card draws its white rim first, then the text
+        Assert.All(cardEvents, e => Assert.Equal(Times(cardEvents[0]), Times(e)));
+        var text = cardEvents[^1];
         Assert.EndsWith("NEXT TOPIC", text[9].TrimEnd('\r'));
         var card = Times(text);
         var descriptions = events.Where(e => e[3] == "SceneDescription").ToList();
@@ -412,13 +415,28 @@ public class PackagingTests : IAsyncLifetime
         for (int frame = 0; frame < 75; frame++)
         {
             int offset = frame * frameSize, white = 0, yellow = 0;
+            int x0 = width, y0 = height, x1 = -1, y1 = -1;
             for (int i = 0; i < frameSize; i += 3)
             {
-                if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 160 && bytes[offset + i + 2] > 160) white++;
-                if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 140 && bytes[offset + i + 2] < 80) yellow++;
+                if (bytes[offset + i] > 160 && bytes[offset + i + 1] > 140 && bytes[offset + i + 2] < 80)
+                {
+                    yellow++;
+                    int px = i / 3 % width, py = i / 3 / width;
+                    x0 = Math.Min(x0, px); x1 = Math.Max(x1, px); y0 = Math.Min(y0, py); y1 = Math.Max(y1, py);
+                }
+            }
+            // the card text's own white rim (plus its tilt) is not a scene description
+            int rim = (AssWriter.CardRimOutline + 40) / scale, rimWhite = 0;
+            for (int i = 0; i < frameSize; i += 3)
+            {
+                int px = i / 3 % width, py = i / 3 / width;
+                bool isWhite = bytes[offset + i] > 160 && bytes[offset + i + 1] > 160 && bytes[offset + i + 2] > 160;
+                if (yellow > 10 && px >= x0 - rim && px <= x1 + rim && py >= y0 - rim && py <= y1 + rim) { if (isWhite) rimWhite++; continue; }
+                if (isWhite) white++;
             }
             bool cardWithText = transitionText && frame is >= 30 and < 45;
             Assert.Equal(cardWithText, yellow > 10);
+            if (cardWithText) Assert.True(rimWhite > yellow / 4, $"frame {frame}: the card text needs its white rim ({rimWhite} white / {yellow} yellow)");
             // Opening, closing and a transition with its own text show no scene description.
             if (frame < 15 || frame >= 60 || cardWithText) Assert.True(white <= 5, $"frame {frame} must not show a scene description");
             else if (frame is >= 20 and < 45 or >= 50 and < 60) Assert.True(white > 5, $"frame {frame} has no readable card text");
@@ -790,8 +808,8 @@ public class PackagingTests : IAsyncLifetime
                     Width = 1080, Height = 1920, Text = text, Bgm = "upbeat" }],
             };
             int m = p.Telop.Caption.MarginR, safe = 1080 - 2 * Math.Max(AssWriter.MarginL, m);
-            int fit = AssWriter.FitFontSize(text, AssWriter.CardFontPx, AssWriter.CardOutline, safe + AssWriter.MarginL + m, m);
-            Assert.True(fit > AssWriter.FitFontSize(text, AssWriter.CardFontPx, AssWriter.CardOutline, 540 + AssWriter.MarginL + m, m), "wider than the old half-height image");
+            int fit = AssWriter.FitFontSize(text, AssWriter.CardFontPx, AssWriter.CardRimOutline, safe + AssWriter.MarginL + m, m);
+            Assert.True(fit > AssWriter.FitFontSize(text, AssWriter.CardFontPx, AssWriter.CardRimOutline, 540 + AssWriter.MarginL + m, m), "wider than the old half-height image");
             var ass = AssWriter.Write(plan, p);
             Assert.Contains($@"\fs{fit}", ass);
             Assert.Contains(@"\pos(540,806)", ass);
@@ -922,6 +940,12 @@ public class PackagingTests : IAsyncLifetime
         var ass = AssWriter.Write(plan, p);
         Assert.Contains("Style: Card,", ass);
         Assert.Contains(",Card,,0,0,0,,", ass);
+        // the card text is drawn twice: a white rim underneath, then the yellow text with its black outline on top
+        var cardLines = ass.Split('\n').Where(l => l.Contains(",Card,,")).ToList();
+        Assert.Equal(2, cardLines.Count);
+        Assert.Contains($@"\3c&HFFFFFF&\bord{AssWriter.CardRimOutline}}}さて、次！", cardLines[0]);
+        Assert.Contains(@"\shad0}さて、次！", cardLines[1]);
+        Assert.Equal(cardLines[0].Split(',')[0], cardLines[1].Split(',')[0]);
         var hook = telops.First(t => t.Type == TelopType.Hook);
         Assert.Contains($"{AssWriter.Time(hook.Start + 3)},", ass);                  // shifted past the 3 s opening
         Assert.DoesNotContain($"Dialogue: 2,{AssWriter.Time(hook.Start)},", ass);

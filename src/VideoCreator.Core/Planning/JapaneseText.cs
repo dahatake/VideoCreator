@@ -260,12 +260,42 @@ public static partial class JapaneseText
     public static List<long> NumberValues(string text)
     {
         var res = new List<long>();
-        foreach (Match m in NumberToken().Matches(Fold(text)))
+        foreach (var token in NumberTokens(text))
         {
-            var v = ParseNumber(m.Value);
+            var v = ParseNumber(token);
             if (v is long x) res.Add(x);
         }
         return res;
+    }
+
+    static IEnumerable<string> NumberTokens(string text) => NumberToken().Matches(Fold(text)).SelectMany(m => SplitListedNumbers(m.Value));
+
+    /// <summary>
+    /// In one number the big units (万億兆) only go down, and so do the small units (十百千) within each big-unit section
+    /// (1億2000万, 千五百万, 千一億); a unit that does not is the start of the next number said right after it
+    /// (「1億10億」 is 1億 and 10億, not 11億). A small unit before a big one is that big unit's multiplier (2千万), not an ascent.
+    /// </summary>
+    internal static IEnumerable<string> SplitListedNumbers(string token)
+    {
+        int start = 0, runStart = 0, bigEnd = 0;
+        long lastBig = long.MaxValue, lastSmall = long.MaxValue;
+        for (int i = 0; i < token.Length; i++)
+        {
+            bool big = BigUnits.TryGetValue(token[i], out var unit);
+            if (!big && !SmallUnits.TryGetValue(token[i], out unit)) continue;
+            if (unit >= (big ? lastBig : lastSmall) && runStart > start)
+            {
+                // small units since the last big unit multiply this big unit, so they belong to the next number (一万|一千万)
+                int cut = big ? bigEnd : runStart;
+                yield return token[start..cut];
+                start = cut;
+                lastBig = long.MaxValue;
+            }
+            if (big) { lastBig = unit; bigEnd = i + 1; }
+            lastSmall = big ? long.MaxValue : unit;
+            runStart = i + 1;
+        }
+        if (start < token.Length) yield return token[start..];
     }
 
     static string Fold(string s)
@@ -316,8 +346,8 @@ public static partial class JapaneseText
         internal List<string> Ungrounded(string telop, IEnumerable<string>? additionalNames = null)
         {
             var problems = new List<string>();
-            foreach (Match m in NumberToken().Matches(Fold(telop)))
-                if (ParseNumber(m.Value) is long v && !numbers.Contains(v)) problems.Add(m.Value);
+            foreach (var token in NumberTokens(telop))
+                if (ParseNumber(token) is long v && !numbers.Contains(v)) problems.Add(token);
             foreach (var tok in ProperTokens(telop))
             {
                 var t = tok.ToLowerInvariant();

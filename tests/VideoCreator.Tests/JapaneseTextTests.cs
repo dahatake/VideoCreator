@@ -20,6 +20,17 @@ public class JapaneseTextTests
     public void NumberValues_finds_all_quantities() =>
         Assert.Equal([1, 10_000, 100], JapaneseText.NumberValues("一時間で1万円、百円のもの"));
 
+    [Fact] // 「1億10億」 lists two amounts; 1億2000万 and 二千万 stay one number
+    public void NumberValues_splits_numbers_said_one_after_another()
+    {
+        Assert.Equal([100_000_000, 1_000_000_000, 120_000_000, 20_000_000, 3_000, 5_000],
+            JapaneseText.NumberValues("1億10億、1億2000万、二千万、三千五千"));
+        // small units before a bigger unit multiply it (千一億 = 1001億), so they are not an ascent between two numbers
+        Assert.Equal([100_100_000_000, 15_000_000, 10_000, 10_000_000],
+            JapaneseText.NumberValues("1千1億、千五百万、一万一千万"));
+        Assert.Empty(JapaneseText.UngroundedClaims("1億", "1億10億ってなんかゴミみたいな会社もあるじゃないですか。"));
+    }
+
     [Fact] // AT-05: a number that is not in the transcript is flagged
     public void UngroundedClaims_flags_invented_numbers()
     {

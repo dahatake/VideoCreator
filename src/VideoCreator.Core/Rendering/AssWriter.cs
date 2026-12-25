@@ -588,7 +588,11 @@ public static partial class AssWriter
         int x = card.Bgm != null ? plan.Canvas.Width / 2 : (g.MarginL + plan.Canvas.Width - g.MarginR) / 2;
         int y = (int)(plan.Canvas.Height * (card.Path != null && card.Bgm == null ? 0.62 : 0.42));
         var fs = fit < CardFontPx ? $@"\fs{fit}" : "";
-        return $@"Dialogue: {layer},{Time(s)},{Time(e)},Card,,0,0,0,,{{\an5\pos({x},{y})\frz4{fs}\fscx60\fscy60\t(0,120,\fscx115\fscy115)\t(120,220,\fscx100\fscy100)}}{Escape(card.Text)}";
+        var pop = $@"\an5\pos({x},{y})\frz4{fs}\fscx60\fscy60\t(0,120,\fscx115\fscy115)\t(120,220,\fscx100\fscy100)";
+        // a thick white rim under the black outline keeps the yellow text readable on dark and busy card images alike
+        // (same layer: the earlier event is drawn underneath)
+        return $@"Dialogue: {layer},{Time(s)},{Time(e)},Card,,0,0,0,,{{{pop}\1c&HFFFFFF&\3c&HFFFFFF&\bord{CardRimOutline}}}{Escape(card.Text)}" + Environment.NewLine
+            + $@"Dialogue: {layer},{Time(s)},{Time(e)},Card,,0,0,0,,{{{pop}\shad0}}{Escape(card.Text)}";
     }
 
     static string WriteStandard(EditPlan plan, Preset p, IReadOnlyDictionary<string, TelopLayout.Placement> layout, SpeakerPalette colors)
@@ -641,6 +645,8 @@ public static partial class AssWriter
     }
 
     public const int CardFontPx = 120, CardOutline = 12;
+    /// <summary>Outer extent of the card text's white rim drawn around the black outline (black 12 px + white 12 px).</summary>
+    public const int CardRimOutline = CardOutline + 12;
 
     /// <summary>Ticker colours (&amp;HBBGGRR): navy strip, red label, white text, light-grey source line.</summary>
     public const string TickerStrip = "&H402010&", TickerLabel = "&H2020D0&", TickerText = "&HFFFFFF&", TickerSource = "&HD0D0D0&";
@@ -726,10 +732,10 @@ public static partial class AssWriter
 
     static int CardFontSize(Insert card, Canvas canvas, Geometry g, string language)
     {
-        if (card.Bgm == null) return FitFontSize(card.Text, CardFontPx, CardOutline, canvas.Width, g.MarginR, language: language, marginL: g.MarginL);
+        if (card.Bgm == null) return FitFontSize(card.Text, CardFontPx, CardRimOutline, canvas.Width, g.MarginR, language: language, marginL: g.MarginL);
         // the card image fills the screen, so the text may use the whole safe width
         double width = canvas.Width - 2 * Math.Max(g.MarginL, g.MarginR);
-        return FitFontSize(card.Text, CardFontPx, CardOutline, (int)width + g.MarginL + g.MarginR, g.MarginR, language: language, marginL: g.MarginL);
+        return FitFontSize(card.Text, CardFontPx, CardRimOutline, (int)width + g.MarginL + g.MarginR, g.MarginR, language: language, marginL: g.MarginL);
     }
 
     public static string Time(double s)
